@@ -59,6 +59,23 @@ export function loadBlocklist(file = DEFAULT_BLOCKLIST) {
 }
 export const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 
+// 同一份已提交的文本，Windows 上 autocrlf 检出是 CRLF、Linux / CI 上是 LF，字节不同；视觉清单与已知第三方哈希可能是在
+// 任一边算的。文本按「原样 / 全 LF / 全 CRLF」三种写法比对；前 8000 字节有 NUL 的（git 判二进制的同一条线）只比原样。
+// latin1 往返逐字节不变，只动 \r\n / \n。
+const looksBinary = (buf) => buf.subarray(0, 8000).includes(0);
+export function eolCanonical(buf) {
+  if (looksBinary(buf) || !buf.includes(13)) return buf;
+  return Buffer.from(buf.toString('latin1').replace(/\r\n/g, '\n'), 'latin1');
+}
+export function eolVariants(buf) {
+  if (looksBinary(buf)) return [buf];
+  const s = buf.toString('latin1');
+  const lf = s.replace(/\r\n/g, '\n');
+  return [...new Set([s, lf, lf.replace(/\n/g, '\r\n')])].map((v) => (v === s ? buf : Buffer.from(v, 'latin1')));
+}
+/** 清单里记的内容哈希：文本按全 LF 算，二进制原样算——在哪个平台上生成都一样。 */
+export const contentHash = (buf) => sha256(eolCanonical(buf));
+
 // 文件大类（公开单子里只留这个，不留原路径与说明）
 export function fileType(rel) {
   const ext = path.extname(String(rel || '')).toLowerCase().slice(1);
@@ -393,16 +410,20 @@ export function scanTree(root, { mode = 'source', git = false, leaks = [], allow
     try { st = statSync(abs); } catch { continue; }
     if (!st.isFile()) continue;
     const inDeps = /(^|\/)node_modules\//.test(rel);
-    let buf = null;
+    let buf = null, vs = null, hs = null;
     const read = () => (buf ||= readFileSync(abs));
-    // 仅固定快照的精确字节可作为发行素材。个人信息与密钥仍走下方完整扫描。
-    const visual = visualHashes.size > 0 && !inDeps && st.size <= 8 * 1024 * 1024 && visualHashes.has(sha256(read()));
+    const variants = () => (vs ||= eolVariants(read()));
+    const hashes = () => (hs ||= variants().map(sha256));
+    // 仅固定快照的精确字节可作为发行素材（文本不计换行符写法，见 eolVariants）。个人信息与密钥仍走下方完整扫描。
+    const small = st.size <= 8 * 1024 * 1024;
+    const visual = visualHashes.size > 0 && !inDeps && small && hashes().some((h) => visualHashes.has(h));
     if (mode === 'source' && !visual) {
       const fp = forbiddenPath(rel);
       if (fp) errors.push({ rule: 'path', rel, detail: '保留路径，不进公开树：' + fp });
     }
-    if (!visual && sizes.has(st.size)) {
-      const hit = block.get(sha256(read()));
+    // 依赖目录（npm 包，不经 autocrlf）只按原样大小预筛，免得出包扫描把 node_modules 每个文件都读一遍
+    if (!visual && (sizes.has(st.size) || (small && !inDeps && variants().some((b) => sizes.has(b.length))))) {
+      const hit = hashes().map((h) => block.get(h)).find(Boolean);
       if (hit) {
         const kind = hit.kind === 'source' ? 'source' : 'asset';
         const orig = hit.path || null;

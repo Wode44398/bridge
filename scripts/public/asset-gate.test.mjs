@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, deflateSync } from 'node:zlib';
 import {
   readFontNames, judgeFont, scanTree, scanText, sha256, forbiddenPath, loadBlocklist, publicBlocklist, redact, pruneCopies, RESERVED_PATHS,
+  contentHash, eolVariants,
 } from './asset-gate.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -32,6 +33,33 @@ test('固定发行素材只豁免素材规则；篡改字节仍拦截，个人�
     writeFileSync(path.join(root, 'visual.js'), text + '\n');
     const changed = new Map([[sha256(Buffer.from(text + '\n')), { size: Buffer.byteLength(text + '\n'), kind: 'source' }]]);
     assert.ok(scanTree(root, { blocklist: changed, visualHashes: allowed }).errors.some((e) => e.rule === 'hash'));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+// 2026-11-21 公开仓首次跑 CI：清单是在 Windows（autocrlf 检出 CRLF）上算的，Linux 检出是 LF，31 个文本视觉文件全对不上
+test('换行符：同一份文本 CRLF / LF 两种检出，视觉清单与已知第三方哈希都认；二进制只认原样', () => {
+  const lf = 'a = 1;\nb = 2;\n';
+  const crlf = lf.replace(/\n/g, '\r\n');
+  const root = tree({ 'lf.js': lf, 'crlf.js': crlf });
+  const hashErrs = (r) => r.errors.filter((e) => e.rule === 'hash').map((e) => e.rel).sort();
+  try {
+    assert.equal(contentHash(Buffer.from(crlf)), sha256(Buffer.from(lf)), '清单按全 LF 记，在哪个平台生成都一样');
+    // 按 CRLF 字节记的黑名单：LF 检出也抓得到
+    const block = new Map([[sha256(Buffer.from(crlf)), { size: Buffer.byteLength(crlf), kind: 'source' }]]);
+    assert.deepEqual(hashErrs(scanTree(root, { blocklist: block, visualHashes: new Set() })), ['crlf.js', 'lf.js']);
+    // 新清单（LF）与旧清单（CRLF 原样）两种检出都放行
+    for (const h of [contentHash(Buffer.from(crlf)), sha256(Buffer.from(crlf))]) {
+      assert.deepEqual(hashErrs(scanTree(root, { blocklist: block, visualHashes: new Set([h]) })), []);
+    }
+    // 改了内容（不只是换行符）照样拦
+    writeFileSync(path.join(root, 'lf.js'), lf + 'c = 3;\n');
+    const allowed = new Set([contentHash(Buffer.from(lf))]);
+    const changed = new Map([[sha256(Buffer.from(lf + 'c = 3;\n')), { size: Buffer.byteLength(lf + 'c = 3;\n'), kind: 'source' }]]);
+    assert.deepEqual(hashErrs(scanTree(root, { blocklist: changed, visualHashes: allowed })), ['lf.js']);
+    // 二进制（前 8000 字节有 NUL）不做换行符换算
+    const bin = Buffer.from([0, 13, 10, 1]);
+    assert.deepEqual(eolVariants(bin), [bin]);
+    assert.equal(contentHash(bin), sha256(bin));
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
