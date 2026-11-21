@@ -1,0 +1,76 @@
+# bridge 一键部署。完整步骤见 docs/deploy-docker.md：
+#   cp .env.example .env   # 选「给谁用」，填 Claude 的认证（也可以装好后在设置里加）
+#   docker compose up -d --build
+#   docker compose exec bridge node src/cli.mjs pair --wait     # 手机扫码配对（终端里出二维码）
+#   docker compose exec bridge node src/cli.mjs access          # 访问地址、令牌与配对的取法
+#
+# 从旧版升级（镜像里还没设 DIMENSIO_DATA_DIR 的版本，只需做一次）：dimensio 设置页填过的厂商 key 与自定义服务
+# 以前存在容器里的 /app/harness/custom-providers，新版改存卷里的 /data/dimensio/custom-providers。重建会换掉旧容器，
+# 所以先趁旧容器还在把它拷进卷（加密密钥在同一目录里，拷过去就能解开；没填过的会报找不到，忽略即可），再重建：
+#   docker compose exec bridge sh -c 'test -e /data/dimensio/custom-providers || cp -a /app/harness/custom-providers /data/dimensio/'
+#   docker compose up -d --build
+# 已有数据卷升级不改「给谁用」：卷里 config.json 生成得早（没有 defaultsVersion）的，照旧按老规矩开着多用户。
+#
+# 默认只在本机 127.0.0.1:8787 开放。要从外网访问，三选一：
+#   · 控制台「服务控制 → 公网访问」：登录后在网页里直接开（临时地址 trycloudflare 免注册，或 Cloudflare 命名隧道），
+#     服务端在容器里自己托管 cloudflared（第一次要从 GitHub 下载）。用命名隧道时 Public Hostname 的服务填
+#     http://localhost:8787（cloudflared 和 bridge 在同一个容器里）
+#   · Cloudflare Tunnel 侧车容器：在 .env 里填 TUNNEL_TOKEN，然后 docker compose --profile tunnel up -d
+#     （同一条隧道别和上面的「公网访问」同时开，两边会抢着接同一个 Public Hostname）
+#   · 你自己的反向代理（Caddy / Nginx）转发到 127.0.0.1:8787，保留 Host 头、打开 WebSocket / 长连接
+
+services:
+  bridge:
+    build:
+      context: .
+      args:
+        WITH_OFFICE: ${WITH_OFFICE:-0}
+        WITH_CLAUDE_CLI: ${WITH_CLAUDE_CLI:-0}
+    image: bridge-server:local
+    restart: unless-stopped
+    # 只把 bridge 用得到的变量传进容器（agent 在容器里跑命令看得见环境变量——隧道 token 之类的别给它）。
+    # 值来自同目录的 .env，没填的就是空串，等于不开。
+    environment:
+      # 给谁用：self = 只给我自己（默认）；shared = 也给别人用（开注册与邀请码）。只决定新数据卷的默认值，控制台里的开关为准
+      BRIDGE_AUDIENCE: ${BRIDGE_AUDIENCE:-}
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      BRIDGE_PUBLIC_ORIGIN: ${BRIDGE_PUBLIC_ORIGIN:-}
+      # 宿主机这边的端口映射，只用于日志与 access 命令里写对访问地址（容器里看不到宿主机）
+      BRIDGE_BIND: ${BRIDGE_BIND:-127.0.0.1}
+      BRIDGE_PUBLISH_PORT: ${BRIDGE_PUBLISH_PORT:-8787}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      KIMI_API_KEY: ${KIMI_API_KEY:-}
+      ZHIPU_API_KEY: ${ZHIPU_API_KEY:-}
+      QWEN_API_KEY: ${QWEN_API_KEY:-}
+      MIMO_API_KEY: ${MIMO_API_KEY:-}
+      VERTEX_PROJECT: ${VERTEX_PROJECT:-}
+      GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}
+    ports:
+      - "${BRIDGE_BIND:-127.0.0.1}:${BRIDGE_PUBLISH_PORT:-8787}:8787"
+    volumes:
+      - bridge-data:/data
+    # Chromium 需要比默认更大的 /dev/shm，否则大页面截图会崩
+    shm_size: 1gb
+    # agent 的浏览器（Chromium）要带沙箱跑：Docker 默认的 seccomp 规则不许普通用户建用户命名空间，
+    # 这份规则 = Docker 官方默认规则（moby/profiles）+ 只多放行 clone / unshare / setns 三个调用。
+    security_opt:
+      - seccomp=./docker/seccomp-chromium.json
+    init: false   # 镜像里已经用 tini 当 PID 1
+
+  # 可选：Cloudflare Tunnel。在 Cloudflare 控制台 Zero Trust → Networks → Tunnels 建一条隧道，
+  # Public Hostname 的服务地址填 http://bridge:8787，把给你的 token 填进 .env 的 TUNNEL_TOKEN。
+  cloudflared:
+    profiles: ["tunnel"]
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    depends_on:
+      - bridge
+
+volumes:
+  bridge-data:

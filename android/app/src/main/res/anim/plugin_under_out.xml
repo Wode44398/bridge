@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 插件页推入时底下的主界面：轻微往左视差（-20%），时长与曲线和 plugin_enter 一致，
+     这样主界面右边露出来的那条始终被推入的插件页盖着，不会露出窗口底。 -->
+<translate xmlns:android="http://schemas.android.com/apk/res/android"
+    android:fromXDelta="0" android:toXDelta="-20%p"
+    android:duration="480"
+    android:interpolator="@anim/plugin_ease_open" />

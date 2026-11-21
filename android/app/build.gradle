@@ -1,0 +1,114 @@
+plugins {
+    id 'com.android.application'
+}
+
+// 版本号单一来源：src/config/versions.mjs（server 的 /api/app/version 读同一份常量）。
+// 之前 gradle 里手写一份、versions.mjs 一份，忘改任何一边都会让自动更新链失灵
+// （无限重下载循环 / 永不提示更新）。这里在构建期解析出来注入。
+def versionsSrc = new File(projectDir, '../../src/config/versions.mjs').getText('UTF-8')
+def vCodeM = (versionsSrc =~ /APP_VERSION_CODE\s*=\s*(\d+)/)
+def vNameM = (versionsSrc =~ /APP_VERSION_NAME\s*=\s*'([^']+)'/)
+if (!vCodeM.find() || !vNameM.find()) throw new GradleException('versions.mjs 里找不到 APP_VERSION_CODE / APP_VERSION_NAME')
+def appVersionCode = vCodeM.group(1) as Integer
+def appVersionName = vNameM.group(1)
+
+// 正式签名（审查 D16）：给了签名配置，release 包就用它签（不可调试）；没给（fork、本地随手构建）就退回 debug 签名——
+// 照样能装，只是和官方包签名不同、不能互相覆盖安装。密钥库与口令永远不进代码库，两种给法：
+//   ① 本机：环境变量 BRIDGE_ANDROID_SIGNING = 一个 .properties 文件（storeFile / storePassword / keyAlias / keyPassword，
+//      storeFile 相对该文件所在目录）。build-apk.ps1 从私有 overlay 找到它再传进来，见那里的说明。
+//   ② CI：BRIDGE_KEYSTORE（密钥库文件路径，workflow 把 secrets 里的 base64 解出来）+ BRIDGE_KEYSTORE_PASSWORD
+//      + BRIDGE_KEY_ALIAS + BRIDGE_KEY_PASSWORD（没给就用库口令）。
+// 指明了要正式签名、配置却不全（文件不在、缺口令），直接报错，不悄悄降级成 debug 包。
+def releaseSigning = null
+def signingFile = System.getenv('BRIDGE_ANDROID_SIGNING') ?: ''
+if (signingFile) {
+    def f = new File(signingFile)
+    if (!f.isFile()) throw new GradleException("BRIDGE_ANDROID_SIGNING 指向的签名配置不存在：${signingFile}")
+    def p = new Properties()
+    f.withInputStream { p.load(it) }
+    def store = p.getProperty('storeFile', '').trim()
+    def storeF = store ? (new File(store).isAbsolute() ? new File(store) : new File(f.parentFile, store)) : null
+    releaseSigning = [
+        storeFile    : storeF,
+        storePassword: p.getProperty('storePassword', ''),
+        keyAlias     : p.getProperty('keyAlias', ''),
+        keyPassword  : p.getProperty('keyPassword', '') ?: p.getProperty('storePassword', ''),
+    ]
+} else if (System.getenv('BRIDGE_KEYSTORE')) {
+    releaseSigning = [
+        storeFile    : new File(System.getenv('BRIDGE_KEYSTORE')),
+        storePassword: System.getenv('BRIDGE_KEYSTORE_PASSWORD') ?: '',
+        keyAlias     : System.getenv('BRIDGE_KEY_ALIAS') ?: 'claude-bridge',
+        keyPassword  : System.getenv('BRIDGE_KEY_PASSWORD') ?: (System.getenv('BRIDGE_KEYSTORE_PASSWORD') ?: ''),
+    ]
+}
+if (releaseSigning != null) {
+    if (releaseSigning.storeFile == null || !releaseSigning.storeFile.isFile()) throw new GradleException('正式签名：密钥库文件不存在')
+    if (!releaseSigning.storePassword || !releaseSigning.keyAlias) throw new GradleException('正式签名：缺库口令或别名')
+}
+
+// 包名后缀（发行渠道身份）：BRIDGE_APP_ID_SUFFIX=.dev 之类——自己编译的包和官方包能装在同一台手机上、互不覆盖。
+// 默认不加：已装用户的包名就是 com.claudebridge.app，改了就不能覆盖升级。FileProvider 的 authority 跟着包名走（见清单）。
+def appIdSuffix = (System.getenv('BRIDGE_APP_ID_SUFFIX') ?: '').trim()
+if (appIdSuffix && !(appIdSuffix ==~ /^(\.[a-z][a-z0-9_]*)+$/)) throw new GradleException("BRIDGE_APP_ID_SUFFIX 要像 .dev 这样：${appIdSuffix}")
+
+android {
+    namespace 'com.claudebridge.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.claudebridge.app'
+        // 桌面图标、系统无障碍列表显示的应用名（清单 android:label="${appLabel}"）：官方包照旧 @string/app_name；
+        // 带后缀的包叫「Bridge (dev)」之类，和官方包同机共存时分得清
+        manifestPlaceholders = [appLabel: '@string/app_name']
+        if (appIdSuffix) {
+            applicationIdSuffix appIdSuffix
+            manifestPlaceholders = [appLabel: "Bridge (${appIdSuffix.substring(1).replace('.', ' ')})".toString()]
+        }
+        minSdk 24            // Android 7.0+ — covers essentially every phone in use
+        targetSdk 34
+        versionCode appVersionCode
+        versionName appVersionName
+    }
+
+    signingConfigs {
+        if (releaseSigning != null) {
+            release {
+                storeFile releaseSigning.storeFile
+                storePassword releaseSigning.storePassword
+                keyAlias releaseSigning.keyAlias
+                keyPassword releaseSigning.keyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig releaseSigning != null ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // 资源合并的忽略规则：AGP 默认是 !.svn:!.git:!.ds_store:!*.scc:.*:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~
+    // （sdk-common PatternBasedFileFilter），其中 <dir>_* 会把「下划线开头的目录」整个悄悄丢掉、不报错。
+    // v6.53 就因为这条，当时放在 assets/www/app/_ov/ 的原版素材一个都没进 apk（离线壳退回简化玻璃、原版图标裂图）。
+    // 现在原版素材随 vite 进 assets/，但前端产物里的目录名不受这里管，规则留着防同类事故：
+    // 照抄默认规则、只去掉 <dir>_*；其余（点开头文件、版本库目录、系统垃圾文件）照旧忽略。
+    // 写了这个就整份替换默认规则（不是追加），以后改要整串一起改。build-apk.ps1 出包后会逐项比对暂存目录与 apk，再有被吞的文件当场报错。
+    androidResources {
+        ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+    }
+}
+
+// No network dependencies on purpose: this is a single Activity hosting the framework
+// android.webkit.WebView, so there's nothing to pull from the network at build time.
+// The only library is vendored: ZXing core 3.5.3 (Apache-2.0, pure Java, from Maven Central,
+// sha1 ca1349214a356cd7958651b2d5a0e1f3811a9c4b) for the native QR scanner (ScanCamera).
+dependencies {
+    implementation files('libs/zxing-core-3.5.3.jar')
+}

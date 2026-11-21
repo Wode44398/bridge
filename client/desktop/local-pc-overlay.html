@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>bridge-local-pc-overlay</title>
+<!-- 本机 Agent 操作桌面时每块屏幕一层的全屏覆盖：边缘陶土色微光 + Claude 的指针 + 点击/输入/按键/截图的动效。
+     窗口全程鼠标穿透、不进截图（setContentProtection），坐标一律是本屏 DIP、原点为本屏左上角。
+     事件由 main 经 BridgeDesktop.localPc.onIndicator 推来，见 apply() 里的 type 分支。 -->
+<style>
+  :root {
+    --clay: #d97757;
+    --clay-rgb: 217, 119, 87;
+    --ivory: rgba(250, 249, 245, 0.97);
+    --ink: #1f1e1d;
+    --hair: rgba(31, 30, 29, 0.10);
+    --ease-out: cubic-bezier(0.33, 1, 0.68, 1);
+  }
+  html, body { margin: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; pointer-events: none; user-select: none; }
+  body { font: 12px/1.35 "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif; color: var(--ink); }
+
+  /* —— 边缘微光（只在可操作档）—— */
+  #glow { position: fixed; inset: 0; opacity: 0; transition: opacity 0.4s ease;
+    box-shadow: inset 0 0 0 1.5px rgba(var(--clay-rgb), 0.55), inset 0 0 40px rgba(var(--clay-rgb), 0.38), inset 0 0 90px rgba(var(--clay-rgb), 0.18); }
+  body.glow #glow { opacity: 1; animation: breathe 2.4s ease-in-out infinite; }
+  @keyframes breathe {
+    0%, 100% { box-shadow: inset 0 0 0 1.5px rgba(var(--clay-rgb), 0.55), inset 0 0 40px rgba(var(--clay-rgb), 0.38), inset 0 0 90px rgba(var(--clay-rgb), 0.18); }
+    50% { box-shadow: inset 0 0 0 1.5px rgba(var(--clay-rgb), 0.75), inset 0 0 52px rgba(var(--clay-rgb), 0.5), inset 0 0 110px rgba(var(--clay-rgb), 0.24); }
+  }
+
+  /* —— Claude 的指针：盖在真鼠标上（热点对齐），旁边挂名字签 —— */
+  #ptr { position: fixed; left: 0; top: 0; width: 0; height: 0; opacity: 0; transition: opacity 0.2s ease; will-change: transform; }
+  #ptr.on { opacity: 1; }
+  #ptr svg { position: absolute; left: -2px; top: -1px; width: 26px; height: 30px; overflow: visible;
+    filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.35)) drop-shadow(0 4px 10px rgba(var(--clay-rgb), 0.35));
+    transform-origin: 2px 1px; transition: transform 0.12s ease; }
+  #ptr.press svg { transform: scale(0.84); }
+  #tag { position: absolute; left: 20px; top: 24px; padding: 3px 8px 4px; border-radius: 7px; background: var(--clay); color: #fff;
+    font-weight: 600; font-size: 11px; white-space: nowrap; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18); }
+
+  /* —— 一次性动效 —— */
+  .fx { position: fixed; left: 0; top: 0; }
+  .ripple { width: 0; height: 0; }
+  .ripple i { position: absolute; left: -22px; top: -22px; width: 44px; height: 44px; border-radius: 50%; box-sizing: border-box;
+    border: 2px solid rgba(var(--clay-rgb), 0.9); background: rgba(var(--clay-rgb), 0.16); animation: ripple 0.5s var(--ease-out) forwards; }
+  .ripple.right i { border-style: dashed; background: transparent; }
+  @keyframes ripple { from { transform: scale(0.25); opacity: 1; } to { transform: scale(1.25); opacity: 0; } }
+
+  .chip { position: fixed; display: flex; align-items: center; gap: 6px; max-width: 420px; padding: 6px 10px; border-radius: 10px;
+    background: var(--ivory); box-shadow: 0 0 0 1px var(--hair), 0 8px 24px -6px rgba(0, 0, 0, 0.25);
+    opacity: 0; transform: translateY(4px); animation: chipIn 0.18s var(--ease-out) forwards; }
+  .chip.out { animation: chipOut 0.25s ease forwards; }
+  @keyframes chipIn { to { opacity: 1; transform: none; } }
+  @keyframes chipOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-4px); } }
+  .chip .ic { flex: none; width: 16px; height: 16px; color: var(--clay); }
+  .chip .txt { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; }
+  .chip .txt .caret { display: inline-block; width: 1.5px; height: 1em; margin-left: 1px; vertical-align: -2px; background: var(--clay); animation: blink 0.9s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .chip.dim .txt { color: #6b6a66; }
+  kbd { display: inline-flex; align-items: center; height: 22px; min-width: 22px; justify-content: center; padding: 0 7px; box-sizing: border-box;
+    border-radius: 6px; background: #fff; box-shadow: inset 0 -1.5px 0 rgba(31, 30, 29, 0.14), 0 0 0 1px rgba(31, 30, 29, 0.14);
+    font: 600 12px/1 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; color: var(--ink); }
+  .plus { color: #9a9893; font-weight: 600; }
+
+  .target { position: fixed; border-radius: 6px; box-shadow: 0 0 0 2px rgba(var(--clay-rgb), 0.95), 0 0 0 6px rgba(var(--clay-rgb), 0.18);
+    animation: target 1.3s ease forwards; }
+  @keyframes target { 0% { opacity: 0; transform: scale(1.06); } 14% { opacity: 1; transform: none; } 75% { opacity: 1; } 100% { opacity: 0; } }
+
+  /* 截图取景：四个角一闪 */
+  .shot { position: fixed; animation: shot 0.6s ease forwards; }
+  .shot b { position: absolute; width: 18px; height: 18px; border: 2.5px solid var(--clay); filter: drop-shadow(0 0 1.5px rgba(255, 255, 255, 0.9)) drop-shadow(0 1px 3px rgba(0, 0, 0, 0.3)); }
+  .shot b:nth-child(1) { left: 6px; top: 6px; border-right: 0; border-bottom: 0; border-top-left-radius: 6px; }
+  .shot b:nth-child(2) { right: 6px; top: 6px; border-left: 0; border-bottom: 0; border-top-right-radius: 6px; }
+  .shot b:nth-child(3) { left: 6px; bottom: 6px; border-right: 0; border-top: 0; border-bottom-left-radius: 6px; }
+  .shot b:nth-child(4) { right: 6px; bottom: 6px; border-left: 0; border-top: 0; border-bottom-right-radius: 6px; }
+  @keyframes shot { 0% { opacity: 0; transform: scale(1.015); } 25% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+
+  .scroll { width: 0; height: 0; }
+  .scroll svg { position: absolute; left: 14px; top: -14px; width: 20px; height: 28px; color: var(--clay); animation: scrollUp 0.6s var(--ease-out) forwards;
+    filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.35)); }
+  .scroll.down svg { animation-name: scrollDown; }
+  @keyframes scrollUp { from { opacity: 1; transform: translateY(6px); } to { opacity: 0; transform: translateY(-10px); } }
+  @keyframes scrollDown { from { opacity: 1; transform: translateY(-6px) rotate(180deg); } to { opacity: 0; transform: translateY(10px) rotate(180deg); } }
+
+  @media (prefers-reduced-motion: reduce) {
+    body.glow #glow { animation: none; }
+    #ptr { transition: none !important; }
+  }
+</style>
+</head>
+<body>
+  <div id="glow"></div>
+  <div id="ptr">
+    <svg viewBox="0 0 26 30" aria-hidden="true">
+      <path d="M2 1.5 L2 24.5 L8.2 18.6 L12.4 28 L16.6 26.1 L12.5 16.9 L21 16.9 Z" fill="#d97757" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/>
+    </svg>
+    <div id="tag">Claude</div>
+  </div>
+<script>
+  const api = (window.BridgeDesktop || {}).localPc || {};
+  const ptr = document.getElementById('ptr');
+  let pos = null;            // 指针当前位置（本屏 DIP）
+  let hideTimer = null;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const ICON = {
+    type: '<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="1.5" y="3.5" width="13" height="9" rx="2"/><path d="M4.5 6.5h.01M7 6.5h.01M9.5 6.5h.01M12 6.5h.01M5 9.5h6"/></svg>',
+    key: '<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="2" y="2" width="12" height="12" rx="3"/><path d="M6 10l2-4 2 4M6.7 8.6h2.6"/></svg>',
+  };
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  function place(el, x, y) { el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`; }
+  function showPointer() { ptr.classList.add('on'); clearTimeout(hideTimer); }
+
+  // 真鼠标在宿主里按 easeOutCubic 滑过去；这里用同一条曲线、同一个时长画 Claude 的指针，两者重合
+  function move(ev) {
+    const to = ev.to;
+    const from = ev.from || pos || to;
+    const ms = reduce ? 0 : Math.max(0, ev.ms || 0);
+    ptr.style.transition = 'none';
+    place(ptr, from.x, from.y);
+    showPointer();
+    ptr.getBoundingClientRect();
+    ptr.style.transition = ms ? `transform ${ms}ms var(--ease-out), opacity 0.2s ease` : 'opacity 0.2s ease';
+    place(ptr, to.x, to.y);
+    pos = to;
+  }
+
+  function fx(cls, x, y, html, ms) {
+    const el = document.createElement('div');
+    el.className = 'fx ' + cls;
+    el.innerHTML = html;
+    place(el, x, y);
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), ms);
+    return el;
+  }
+
+  function click(ev) {
+    if (!pos || Math.hypot(pos.x - ev.x, pos.y - ev.y) > 2) { pos = { x: ev.x, y: ev.y }; ptr.style.transition = 'none'; place(ptr, ev.x, ev.y); showPointer(); }
+    const n = Math.max(1, Math.min(3, ev.count || 1));
+    for (let i = 0; i < n; i++) setTimeout(() => fx('ripple' + (ev.button === 'right' ? ' right' : ''), ev.x, ev.y, '<i></i>', 600), i * 110);
+    ptr.classList.add('press');
+    setTimeout(() => ptr.classList.remove('press'), 110 * n + 40);
+  }
+
+  // 输入/按键的说明签：贴在输入光标（或焦点控件）下方，没有就挂在指针旁
+  let chip = null;
+  function chipAt(ev, inner, holdMs) {
+    if (chip) { const old = chip; old.classList.add('out'); setTimeout(() => old.remove(), 260); }
+    const el = document.createElement('div');
+    el.className = 'chip';
+    el.innerHTML = inner;
+    document.body.appendChild(el);
+    const r = el.getBoundingClientRect();
+    let x, y;
+    if (ev.rect) { x = ev.rect.x; y = ev.rect.y + ev.rect.h + 8; }
+    else if (pos) { x = pos.x + 18; y = pos.y + 46; }
+    else { x = innerWidth / 2 - r.width / 2; y = innerHeight - r.height - 80; }
+    x = Math.max(8, Math.min(innerWidth - r.width - 8, x));
+    if (y + r.height > innerHeight - 8) y = (ev.rect ? ev.rect.y : y) - r.height - 8;
+    el.style.left = Math.round(x) + 'px'; el.style.top = Math.round(Math.max(8, y)) + 'px';
+    chip = el;
+    setTimeout(() => { if (chip === el) chip = null; el.classList.add('out'); setTimeout(() => el.remove(), 260); }, holdMs);
+    return el;
+  }
+
+  function typed(ev) {
+    const full = ev.password ? '•'.repeat(Math.min(12, Math.max(4, ev.length || 8))) : String(ev.text || '');
+    const el = chipAt(ev, ICON.type + '<span class="txt"><span class="t"></span><span class="caret"></span></span>', 1400 + Math.min(1600, full.length * 25));
+    const t = el.querySelector('.t');
+    // 打字机效果：最多 600ms 打完，长文本按比例跳字
+    const total = [...full];
+    const steps = Math.min(total.length, 40);
+    const dur = reduce ? 0 : Math.min(600, total.length * 30);
+    if (!steps || !dur) { t.textContent = full; return; }
+    let i = 0;
+    const tick = () => { i++; t.textContent = total.slice(0, Math.ceil(total.length * i / steps)).join(''); if (i < steps) setTimeout(tick, dur / steps); };
+    tick();
+  }
+
+  function keys(ev) {
+    const parts = (ev.keys || []).map((k) => `<kbd>${esc(k)}</kbd>`).join('<span class="plus">+</span>');
+    chipAt(ev, ICON.key + parts, 1300);
+  }
+
+  function target(ev) {
+    const r = ev.rect;
+    if (!r || r.w < 2 || r.h < 2) return;
+    const el = document.createElement('div');
+    el.className = 'target';
+    Object.assign(el.style, { left: (r.x - 3) + 'px', top: (r.y - 3) + 'px', width: (r.w + 6) + 'px', height: (r.h + 6) + 'px' });
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 1350);
+    if (ev.label) { const c = chipAt({ rect: r }, `<span class="txt">${esc(ev.label)}</span>`, 1300); c.classList.add('dim'); }
+  }
+
+  function shot(ev) {
+    const r = ev.rect;
+    if (!r) return;
+    const el = document.createElement('div');
+    el.className = 'shot';
+    Object.assign(el.style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' });
+    el.innerHTML = '<b></b><b></b><b></b><b></b>';
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 650);
+  }
+
+  function scroll(ev) {
+    const up = (ev.amount || 0) > 0;
+    fx('scroll' + (up ? '' : ' down'), ev.x, ev.y, '<svg viewBox="0 0 20 28" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l6-6 6 6M4 21l6-6 6 6"/></svg>', 650);
+  }
+
+  function apply(ev) {
+    if (!ev || typeof ev !== 'object') return;
+    switch (ev.type) {
+      case 'state':
+        document.body.classList.toggle('glow', Boolean(ev.glow));
+        if (ev.tag) document.getElementById('tag').textContent = ev.tag;
+        if (!ev.active) { ptr.classList.remove('on'); pos = null; }
+        break;
+      case 'move': move(ev); break;
+      case 'click': click(ev); break;
+      case 'scroll': scroll(ev); break;
+      case 'type': typed(ev); break;
+      case 'key': keys(ev); break;
+      case 'target': target(ev); break;
+      case 'shot': shot(ev); break;
+      case 'leave': ptr.classList.remove('on'); pos = null; break;   // 指针去了别的屏
+    }
+  }
+  if (api.onIndicator) api.onIndicator(apply);
+  window.__indicator = apply;   // 预览/调试用
+</script>
+</body>
+</html>

@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title data-i18n>bridge 服务控制台</title>
+<!-- 界面语言（简体中文 / English）：字典与 PageI18n，见 page-i18n.js（同目录本地文件，不破「零网络请求」） -->
+<script src="page-i18n.js"></script>
+<!-- 窗口底色跟深浅色走、?theme= 预览：见 ink.js（这页不引 ink.css，样式自成一套） -->
+<script src="ink.js"></script>
+<style>
+/* 壳原生服务控制台。视觉跟本地页同一套「墨与象牙」（令牌复刻自 ink.css；这页的类名自成一套，所以不直接引 ink.css，
+   免得 .row / .btn 两套规则叠在一起）。浅色 / 深色跟随系统。
+   这一页刻意零外部依赖、零网络请求——它要在 bridge 完全停掉时照常打开。 */
+:root {
+  color-scheme: light;
+  --bg: #f2f0eb;
+  --panel: #fcfbf8;
+  --panel-strong: #ffffff;
+  --ink: #1d1b18;
+  --ink-2: rgba(29, 27, 24, .6);
+  --ink-3: rgba(29, 27, 24, .4);
+  --line: rgba(29, 27, 24, .085);
+  --line-strong: rgba(29, 27, 24, .16);
+  --hover: rgba(29, 27, 24, .045);
+  --active: rgba(29, 27, 24, .08);
+  --accent: #1d1b18;
+  --accent-hover: #34302a;
+  --accent-ink: #f6f3ec;
+  --ok: #4f8a5b; --warn: #b0741c; --crit: #c4473b;
+  --focus: 0 0 0 2px rgba(29, 27, 24, .35);
+  --log-bg: #1a1917; --log-ink: #e8e2d6; --log-dim: rgba(232, 226, 214, .5);
+  --toast-bg: #1d1b18; --toast-ink: #f6f3ec;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --font: var(--ov-font-sans, "Segoe UI Variable Text"), "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  --serif: var(--ov-font-serif, Georgia), "Songti SC", "SimSun", serif;
+  --mono: "Cascadia Mono", "Consolas", "Sarasa Mono SC", ui-monospace, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #100f0d;
+    --panel: #1a1917;
+    --panel-strong: rgba(241, 236, 226, .085);
+    --ink: #f1ece2;
+    --ink-2: rgba(241, 236, 226, .62);
+    --ink-3: rgba(241, 236, 226, .4);
+    --line: rgba(241, 236, 226, .07);
+    --line-strong: rgba(241, 236, 226, .14);
+    --hover: rgba(241, 236, 226, .05);
+    --active: rgba(241, 236, 226, .085);
+    --accent: #ebe5d8;
+    --accent-hover: #f6f1e6;
+    --accent-ink: #151412;
+    --ok: #85b78f; --warn: #d9a441; --crit: #e2725f;
+    --focus: 0 0 0 2px rgba(235, 229, 216, .55);
+    --log-bg: #0b0a09; --log-ink: #e8e2d6; --log-dim: rgba(232, 226, 214, .45);
+    --toast-bg: #ebe5d8; --toast-ink: #151412;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #100f0d; --panel: #1a1917; --panel-strong: rgba(241, 236, 226, .085);
+  --ink: #f1ece2; --ink-2: rgba(241, 236, 226, .62); --ink-3: rgba(241, 236, 226, .4);
+  --line: rgba(241, 236, 226, .07); --line-strong: rgba(241, 236, 226, .14);
+  --hover: rgba(241, 236, 226, .05); --active: rgba(241, 236, 226, .085);
+  --accent: #ebe5d8; --accent-hover: #f6f1e6; --accent-ink: #151412;
+  --ok: #85b78f; --warn: #d9a441; --crit: #e2725f;
+  --focus: 0 0 0 2px rgba(235, 229, 216, .55);
+  --log-bg: #0b0a09; --log-ink: #e8e2d6; --log-dim: rgba(232, 226, 214, .45);
+  --toast-bg: #ebe5d8; --toast-ink: #151412;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body {
+  font: 13px/1.45 var(--font); background: var(--bg); color: var(--ink);
+  -webkit-font-smoothing: antialiased; user-select: none; cursor: default;
+  display: flex; flex-direction: column; overflow: hidden;
+}
+main { flex: 1; overflow-y: auto; padding: 20px 22px 8px; display: flex; flex-direction: column; gap: 16px; }
+/* 列方向 flex 默认让子项收缩：卡片一多就被压扁，overflow:hidden 会把「看门狗」这种
+   靠下的行整行吃掉（第一次验收就是这么丢的）。所有卡片按内容高度站住。 */
+main > * { flex: none; }
+main::-webkit-scrollbar { width: 10px; }
+main::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 99px; border: 3px solid transparent; background-clip: content-box; }
+
+/* ── 顶部状态 ── */
+.hero { display: flex; align-items: center; gap: 14px; padding: 4px 2px 0; }
+.dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--ink-3); }
+.dot.up { background: var(--ok); box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 20%, transparent); }
+.dot.down { background: var(--crit); box-shadow: 0 0 0 4px color-mix(in srgb, var(--crit) 16%, transparent); }
+.dot.warn { background: var(--warn); box-shadow: 0 0 0 4px color-mix(in srgb, var(--warn) 18%, transparent); }
+.hero h1 { font-family: var(--serif); font-size: 21px; font-weight: 500; letter-spacing: -.01em; }
+.hero > div { min-width: 0; }
+.hero p { font-size: 12px; color: var(--ink-3); margin-top: 3px; user-select: text; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero .sp { flex: 1; }
+
+.card { background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); border-radius: 12px; overflow: hidden; }
+.card h2 { font-size: 12px; font-weight: 500; color: var(--ink-3); padding: 12px 14px 0; }
+.rows { padding: 4px 0 6px; }
+.row { position: relative; display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 7px 14px; }
+.row + .row::before { content: ''; position: absolute; top: 0; left: 14px; right: 14px; height: 1px; background: var(--line); }
+.row .name { font-size: 14px; min-width: 132px; flex: none; }
+/* 路径能有 200 字符（临时目录、深层工程）：单行省略，别把按钮挤成竖排。 */
+.row .meta { font-size: 12px; color: var(--ink-3); user-select: text; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .sp { flex: 1; min-width: 0; }
+.foot { font-size: 12px; color: var(--ink-3); padding: 0 14px 12px; line-height: 1.55; }
+
+.badge { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 99px; flex: none; }
+.badge.up { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
+.badge.down { background: color-mix(in srgb, var(--crit) 12%, transparent); color: var(--crit); }
+.badge.warn { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
+
+.btn {
+  height: 28px; padding: 0 12px; border: 0; border-radius: 9px;
+  background: var(--panel-strong); box-shadow: 0 0 0 1px var(--line);
+  font: 500 13px/1 var(--font); color: var(--ink); cursor: default;
+  flex: none; white-space: nowrap;
+  transition: background-color .11s var(--ease), transform .11s var(--ease), opacity .11s var(--ease);
+}
+.btn:hover:not(:disabled) { background: var(--active); }
+.btn:active:not(:disabled) { transform: scale(.97); }
+.btn:disabled { opacity: .4; }
+.btn:focus-visible { outline: none; box-shadow: var(--focus); }
+.btn.pri { background: var(--accent); box-shadow: none; color: var(--accent-ink); }
+.btn.pri:hover:not(:disabled) { background: var(--accent-hover); }
+.btn.dgr { background: color-mix(in srgb, var(--crit) 12%, transparent); box-shadow: none; color: var(--crit); }
+.btn.dgr:hover:not(:disabled) { background: color-mix(in srgb, var(--crit) 22%, transparent); }
+
+/* ── 日志 ── */
+.logtabs { display: inline-flex; gap: 2px; margin: 10px 14px 0; padding: 2px; border-radius: 9px; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line); flex-wrap: wrap; }
+.tab { height: 24px; padding: 0 10px; border-radius: 7px; border: 0; background: transparent; cursor: default; font: 500 12px/1 var(--font); color: var(--ink-2); }
+.tab:hover { color: var(--ink); }
+.tab.on { background: var(--panel-strong); color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, .14), 0 0 0 .5px var(--line); }
+pre.log {
+  margin: 10px 14px 14px; padding: 12px 14px; height: 190px; overflow: auto;
+  background: var(--log-bg); color: var(--log-ink); border-radius: 10px;
+  font: 11.5px/1.62 var(--mono); white-space: pre-wrap; word-break: break-all; user-select: text;
+}
+pre.log::-webkit-scrollbar { width: 9px; height: 9px; }
+pre.log::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .16); border-radius: 99px; }
+.empty { color: var(--log-dim); }
+
+/* ── 底栏 ── */
+footer {
+  flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 22px;
+  border-top: 1px solid var(--line); background: var(--bg);
+}
+footer .sp { flex: 1; }
+label.sw { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); cursor: default; }
+label.sw input { width: 15px; height: 15px; accent-color: var(--accent); cursor: default; }
+
+/* ── toast ── */
+#toast {
+  position: fixed; left: 50%; bottom: 74px; translate: -50% 0;
+  background: var(--toast-bg); color: var(--toast-ink); font-size: 13px; padding: 9px 14px; border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .24); opacity: 0; pointer-events: none;
+  transition: opacity .19s var(--ease), translate .19s var(--ease);
+  max-width: min(560px, calc(100vw - 60px)); user-select: text;
+}
+#toast.on { opacity: 1; translate: -50% -6px; }
+#toast.err { background: var(--crit); color: #fff; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="hero">
+    <span class="dot down" id="dot"></span>
+    <div>
+      <h1 id="headline" data-i18n>正在查看服务状态…</h1>
+      <p id="subline" data-i18n>bridge 服务控制台</p>
+    </div>
+    <span class="sp"></span>
+    <button class="btn" id="refresh" data-i18n>刷新</button>
+  </div>
+
+  <section class="card">
+    <h2 data-i18n>进程</h2>
+    <div class="rows" id="procRows"></div>
+    <div class="foot" id="procFoot" data-i18n>重启服务只换 node 进程、不动隧道（外网地址不变）。</div>
+  </section>
+
+  <section class="card" id="autoCard" hidden>
+    <h2 data-i18n>开机自启</h2>
+    <div class="rows" id="autoRows"></div>
+  </section>
+
+  <section class="card">
+    <h2 data-i18n>日志</h2>
+    <div class="logtabs" id="logTabs"></div>
+    <pre class="log" id="logBody"><span class="empty" data-i18n>读取中…</span></pre>
+  </section>
+
+  <section class="card">
+    <h2 data-i18n>位置</h2>
+    <div class="rows" id="pathRows"></div>
+  </section>
+</main>
+
+<footer>
+  <label class="sw"><input type="checkbox" id="autoOpen"><span data-i18n>服务掉线时自动打开本窗口</span></label>
+  <span class="sp"></span>
+  <button class="btn" id="backApp" data-i18n>回到 app</button>
+  <button class="btn" id="closeWin" data-i18n>关闭</button>
+</footer>
+
+<div id="toast"></div>
+
+<script>
+// 界面语言：静态文案按 data-i18n 换（中文不动 DOM）；表格整块 innerHTML 由 render() 按当前语言现拼，
+// 切语言时（托盘 / 网页设置页改了语言，主进程广播过来）重拼一遍并重新拿问法表与日志（标签是主进程翻好的）。
+const L = window.PageI18n;
+const T = L.T;
+L.apply();
+
+// 设计验收用的浏览器 mock（与 server-setup.html 的 ?demo= 同一惯例；?theme=light|dark 强制配色）：
+//   node build/serve-desktop.mjs → http://127.0.0.1:8124/console.html?mock=down
+// 只在 http(s) 下生效——壳里是 file://，打包形态永远走不到这里。
+if (location.protocol !== 'file:' && new URLSearchParams(location.search).has('mock') && !window.BridgeDesktop) {
+  const kind = new URLSearchParams(location.search).get('mock') || 'up';
+  const proc = (running, pid, up) => ({ running, pid: running ? pid : 0, uptimeSec: running ? up : 0 });
+  const own = kind === 'own';
+  window.BridgeDesktop = {
+    app: { messageBox: async () => ({ response: 0 }) },
+    serverProcess: {
+      status: async () => ({
+        mode: own ? 'own' : 'attach',
+        scriptAvailable: !own,
+        reachable: kind === 'up',
+        health: kind === 'up' ? 'up' : kind === 'unresponsive' ? 'unresponsive' : 'down',
+        url: 'http://127.0.0.1:8787/', port: 8787,
+        server: proc(kind === 'up' || kind === 'unresponsive', 4212, 90061),
+        tunnel: own ? null : proc(kind !== 'down', 8123, 3721),
+        watchdog: own ? null : proc(true, 9001, 120000),
+        autostart: own ? null : { server: true, tunnel: true, watchdog: false },
+        capabilities: own
+          ? { server: ['start', 'stop', 'restart'], tunnel: [], watchdog: [], both: [], autostart: [] }
+          : { server: ['start', 'stop', 'restart'], tunnel: ['start', 'stop', 'restart'], watchdog: ['start', 'stop', 'restart'], both: ['restart'], autostart: ['install', 'remove'] },
+        runtime: { state: kind === 'up' ? 'ready' : 'error', message: '' },
+        paths: { root: 'C:\\Users\\you\\claude-bridge', logFile: 'C:\\…\\desktop.log', serverLog: 'C:\\…\\server.out.log', adminScript: 'C:\\Users\\you\\claude-bridge\\admin.ps1' },
+        adminError: '',
+      }),
+      logs: async () => [
+        { label: T('桌面壳'), lines: ['2026-08-25T12:00:00.000Z [runtime] ready: 本机 bridge 已就绪', '2026-08-25T12:04:10.000Z [health] bridge 不再应答 http://127.0.0.1:8787/'] },   // i18n-ignore（日志行不翻）
+        { label: T('bridge 输出'), lines: ['bridge listening on 0.0.0.0:8787'] },
+      ],
+      prefs: async () => ({ autoOpen: true, prompts: { 'server:stop': { title: T('停止 bridge 服务？'), detail: T('手机、网页会立刻断连。') } } }),
+      setPrefs: async () => ({ autoOpen: true }),
+      action: async () => ({ ok: true }),
+      focusApp: async () => ({ ok: true, reachable: kind === 'up' }),
+      openPath: async () => ({ ok: true }),
+      close: async () => ({ ok: true }),
+      onHealth: () => () => {},
+    },
+  };
+}
+
+const dsk = window.BridgeDesktop;
+const sp = dsk && dsk.serverProcess;
+const $ = (id) => document.getElementById(id);
+let status = null;
+let prompts = {};
+let busy = false;
+let logTab = 0;
+let logs = [];
+let timer = null;
+
+function toast(text, isError = false) {
+  const el = $('toast');
+  el.textContent = text;
+  el.classList.toggle('err', !!isError);
+  el.classList.add('on');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove('on'), isError ? 5200 : 2600);
+}
+
+// 与 server-process.cjs 的 formatUptime 同一组字典键（中文输出与原先逐字相同）
+function uptime(sec) {
+  const s = Math.floor(Number(sec) || 0);
+  if (s <= 0) return '';
+  if (s < 60) return T('{n} 秒', { n: s });
+  const m = Math.floor(s / 60);
+  if (m < 60) return T('{n} 分钟', { n: m });
+  const h = Math.floor(m / 60);
+  if (h < 24) return m % 60 ? T('{h} 小时 {m} 分钟', { h, m: m % 60 }) : T('{n} 小时', { n: h });
+  const d = Math.floor(h / 24);
+  return h % 24 ? T('{n} 天 {h} 小时', { n: d, h: h % 24 }) : T('{n} 天', { n: d });
+}
+
+// 值是字典键（中文原文），显示处 T()。进行中 / 完成的 toast 沿用「正在」+ 动作 + 对象的拼法当整句键，
+// 英文逐句在 page-i18n.js 里（合法组合由 page-i18n.test.cjs 全部核对）。
+const OPS = { start: L.N('启动'), stop: L.N('停止'), restart: L.N('重启'), install: L.N('安装自启'), remove: L.N('移除自启') };
+const NAMES = { server: L.N('bridge 服务'), tunnel: L.N('Cloudflare 隧道'), watchdog: L.N('看门狗'), both: L.N('服务与隧道') };
+
+function procMeta(proc) {
+  if (!proc) return '';
+  if (proc.occupied) return T('端口被 {name}（PID {pid}）占着', { name: proc.processName || T('别的程序'), pid: proc.pid });
+  if (!proc.running) return '';
+  const parts = [];
+  if (proc.pid) parts.push('PID ' + proc.pid);
+  const up = uptime(proc.uptimeSec);
+  if (up) parts.push(T('已跑 {t}', { t: up }));
+  return parts.join(' · ');
+}
+
+function badgeFor(target, proc) {
+  if (target === 'both') return '';   // 「两个一起重启」不是一个进程，没有自己的状态
+  if (target === 'server' && status && status.health === 'unresponsive') {
+    return '<span class="badge warn">' + T('无响应') + '</span>';
+  }
+  if (proc && proc.occupied) return '<span class="badge warn">' + T('端口被占') + '</span>';
+  if (proc && proc.running) return '<span class="badge up">' + T('运行中') + '</span>';
+  return '<span class="badge down">' + T('已停止') + '</span>';
+}
+
+function buttonsFor(target, proc) {
+  const caps = (status.capabilities && status.capabilities[target]) || [];
+  const running = !!(proc && proc.running);
+  const wanted = target === 'both' ? ['restart'] : running ? ['restart', 'stop'] : ['start'];
+  return wanted.filter((op) => caps.includes(op)).map((op) => {
+    const cls = op === 'start' ? 'btn pri' : op === 'stop' ? 'btn dgr' : 'btn';
+    const label = target === 'both' ? T('全部重启') : T(OPS[op]);
+    return '<button class="' + cls + '" data-act="' + target + ':' + op + '">' + label + '</button>';
+  }).join('');
+}
+
+function row(name, target, proc, extraMeta = '') {
+  const meta = extraMeta || procMeta(proc);
+  return '<div class="row"><span class="name">' + name + '</span>' + badgeFor(target, proc)
+    + '<span class="meta">' + meta + '</span><span class="sp"></span>' + buttonsFor(target, proc) + '</div>';
+}
+
+function render() {
+  if (!status) return;
+  const st = status;
+  const health = st.health;
+  $('dot').className = 'dot ' + (health === 'up' ? 'up' : health === 'unresponsive' ? 'warn' : 'down');
+  if (health === 'up') L.text($('headline'), 'bridge 服务运行中');
+  else if (health === 'unresponsive') L.text($('headline'), 'bridge 进程在，但没有应答');
+  else L.text($('headline'), 'bridge 服务已停止');
+  const where = st.mode === 'attach' ? (st.paths.root || '') : T('本机运行时');
+  // adminError 是主进程按当前语言翻好的
+  const sub = st.adminError
+    ? T('{url}　·　{where}　·　admin.ps1：{error}', { url: st.url || '', where, error: st.adminError })
+    : T('{url}　·　{where}', { url: st.url || '', where });
+  L.textRaw($('subline'), sub);
+  $('subline').title = sub;
+
+  let html = row(T('bridge 服务'), 'server', st.server);
+  if (st.tunnel) html += row(T('Cloudflare 隧道'), 'tunnel', st.tunnel);
+  if (st.watchdog) html += row(T('看门狗'), 'watchdog', st.watchdog);
+  if ((st.capabilities.both || []).length) html += row(T('服务与隧道'), 'both', null, T('两个一起换，先服务后隧道'));
+  if (!st.scriptAvailable && st.mode === 'attach') {
+    html += '<div class="row"><span class="meta">' + T('这台机器上没有 admin.ps1，只能代为拉起服务；停止/重启请在 bridge 工程侧维护。') + '</span></div>';
+  }
+  $('procRows').innerHTML = html;
+  if (st.mode === 'attach') L.text($('procFoot'), '重启服务只换 node 进程、不动隧道（外网地址不变）；重启隧道会换 trycloudflare 地址（固定域名不受影响）。');
+  else L.text($('procFoot'), '本地运行时由这个 app 亲自托管：关掉 app 服务也会停。');
+
+  const auto = st.autostart;
+  $('autoCard').hidden = !auto;
+  if (auto) {
+    const mark = (v) => v ? '✓' : '✗';
+    $('autoRows').innerHTML =
+      '<div class="row"><span class="name">' + T('登录时自动拉起') + '</span>'
+      + (auto.server && auto.tunnel ? '<span class="badge up">' + T('已装') + '</span>' : '<span class="badge down">' + T('未装') + '</span>')
+      + '<span class="meta">' + T('服务 {server}　隧道 {tunnel}　看门狗 {watchdog}', { server: mark(auto.server), tunnel: mark(auto.tunnel), watchdog: mark(auto.watchdog) }) + '</span>'
+      + '<span class="sp"></span>'
+      + '<button class="btn" data-act="autostart:install">' + L.tc('admin', '安装自启') + '</button>'
+      + '<button class="btn dgr" data-act="autostart:remove">' + L.tc('admin', '移除自启') + '</button></div>';
+  }
+
+  const paths = st.paths || {};
+  const entries = [
+    [T('bridge 工程'), paths.root],
+    [T('桌面壳日志'), paths.logFile],
+    [T('服务输出日志'), paths.serverLog],
+    [T('维护脚本'), paths.adminScript],
+  ].filter(([, p]) => p);
+  $('pathRows').innerHTML = entries.map(([label, p]) =>
+    '<div class="row"><span class="name">' + label + '</span><span class="meta" title="' + p.replace(/"/g, '&quot;') + '">' + p + '</span>'
+    + '<span class="sp"></span><button class="btn" data-open="' + encodeURIComponent(p) + '">' + T('打开位置') + '</button></div>').join('');
+
+  document.querySelectorAll('button[data-act]').forEach((b) => { b.disabled = busy; });
+  $('backApp').disabled = busy;
+}
+
+function renderLogs() {
+  $('logTabs').innerHTML = logs.map((entry, i) =>
+    '<button class="tab' + (i === logTab ? ' on' : '') + '" data-tab="' + i + '">' + entry.label + '</button>').join('');
+  const cur = logs[logTab];
+  const body = $('logBody');
+  if (!cur) { body.innerHTML = '<span class="empty">' + T('没有日志') + '</span>'; return; }
+  if (!cur.lines.length) { body.innerHTML = '<span class="empty">' + (cur.error ? T('读不到：{error}', { error: cur.error }) : T('（空）')) + '</span>'; return; }
+  body.textContent = cur.lines.join('\n');
+  body.scrollTop = body.scrollHeight;
+}
+
+// fresh：用户点了「刷新」——主进程的进程状态（admin.ps1）有缓存（本窗口看得见时 8 秒），这一下要现查
+async function refresh(fresh = false) {
+  if (!sp) return;
+  try { status = await sp.status({ fresh }); render(); } catch (e) { toast(T('读状态失败：{error}', { error: String(e && e.message || e) }), true); }
+  try { logs = await sp.logs(); renderLogs(); } catch { /* 日志读不到不挡主功能 */ }
+}
+
+async function act(target, op) {
+  if (busy || !sp) return;
+  const prompt = prompts[target + ':' + op];
+  if (prompt && dsk.app && dsk.app.messageBox) {
+    // 英文确认按钮重复动词（Stop / Remove，与网页控制台一致），不用含糊的「执行」；中文照旧
+    const confirmLabel = L.isEn() ? L.tc('admin', OPS[op] || op) : '执行';   // i18n-ignore
+    const r = await dsk.app.messageBox({
+      type: 'warning', message: prompt.title, detail: prompt.detail,
+      buttons: [confirmLabel, T('取消')], defaultId: 1, cancelId: 1,
+    });
+    const idx = typeof r === 'object' && r ? (r.response != null ? r.response : r) : r;
+    if (idx !== 0) return;
+  }
+  busy = true;
+  render();
+  toast(T('正在' + (OPS[op] || op) + (NAMES[target] || '') + '…'));   // i18n-ignore（整句键，见 OPS 注释）
+  try {
+    const result = await sp.action(target, op);
+    if (result && result.ok) toast(T('完成：' + (OPS[op] || op) + (NAMES[target] || '')));   // i18n-ignore（同上）
+    else toast(T('失败：{error}', { error: (result && result.error) || T('未知错误') }), true);
+  } catch (e) {
+    toast(T('失败：{error}', { error: String(e && e.message || e) }), true);
+  }
+  busy = false;
+  await refresh();
+}
+
+document.addEventListener('click', (e) => {
+  const hit = e.target.closest('button[data-act]');
+  if (hit) { const [t, o] = hit.dataset.act.split(':'); act(t, o); return; }
+  const tab = e.target.closest('button[data-tab]');
+  if (tab) { logTab = Number(tab.dataset.tab) || 0; renderLogs(); return; }
+  const open = e.target.closest('button[data-open]');
+  if (open) { sp && sp.openPath(decodeURIComponent(open.dataset.open)); }
+});
+
+$('refresh').onclick = () => refresh(true);
+$('closeWin').onclick = () => sp && sp.close();
+$('backApp').onclick = async () => {
+  if (!sp) return;
+  const r = await sp.focusApp();
+  if (r && r.reachable === false) toast(T('服务还没起来，app 会停在离线缓存上'), true);
+};
+$('autoOpen').onchange = (e) => { sp && sp.setPrefs({ autoOpen: e.target.checked }); };
+
+// 危险动作问法由主进程按当前语言下发：开页时拿一次，语言变了再拿一次。
+const loadPrompts = () => sp.prefs().then((p) => {
+  $('autoOpen').checked = p.autoOpen !== false;
+  prompts = (p && p.prompts) || {};
+}).catch(() => {});
+
+if (sp) {
+  loadPrompts();
+  L.onChange(() => { render(); renderLogs(); loadPrompts(); refresh(); });
+  sp.onHealth(() => refresh());
+  refresh();
+  // 只在窗口看得见时轮询：admin.ps1 每次要 spawn 一个 powershell，藏起来还查纯属浪费。
+  const tick = () => { if (!document.hidden && !busy) refresh(); };
+  timer = setInterval(tick, 4000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+} else {
+  L.text($('headline'), '这个页面要在 bridge 桌面 app 里打开');
+  L.text($('subline'), '它依赖桌面壳的原生能力桥（BridgeDesktop）。');
+}
+</script>
+</body>
+</html>

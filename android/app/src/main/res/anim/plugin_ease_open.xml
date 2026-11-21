@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 插件页推入的曲线：与网页设置面板的 panel-in 同一条 cubic-bezier(.2,.95,.25,1)（Settings.svelte），
+     前段几乎一下就到位、尾巴慢慢收住，跟手感和主界面里的右滑面板一致。 -->
+<pathInterpolator xmlns:android="http://schemas.android.com/apk/res/android"
+    android:controlX1="0.2" android:controlY1="0.95"
+    android:controlX2="0.25" android:controlY2="1" />

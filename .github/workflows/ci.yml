@@ -1,0 +1,34 @@
+# 公开仓的必过检查（开源路线 2.7）。这一版只放素材闸门与泄漏扫描；单测、svelte-check、gitleaks、发版流水线（release.yml）
+# 由 CI 线补齐。
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  asset-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # 第三方素材（字体 name 表、已知文件哈希、照搬标记）+ 通用泄漏规则。维护者私有的泄漏规则（个人标识）不进公开仓：
+      # 存在仓库 secret BRIDGE_GATE_LEAKS（JSON 数组 [{ "re": "…", "flags": "i", "what": "…" }]），落成临时文件传进去；没配就只跑通用规则。
+      - name: 素材闸门与泄漏扫描
+        env:
+          GATE_LEAKS: ${{ secrets.BRIDGE_GATE_LEAKS }}
+        run: |
+          if [ -n "$GATE_LEAKS" ]; then
+            printf '%s' "$GATE_LEAKS" > "$RUNNER_TEMP/gate-leaks.json"
+            node scripts/public/asset-gate.mjs --git --leaks-file "$RUNNER_TEMP/gate-leaks.json"
+          else
+            node scripts/public/asset-gate.mjs --git
+          fi
+      - name: 闸门自测
+        run: node --test scripts/public/asset-gate.test.mjs

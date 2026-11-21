@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 8.0+ 自适应图标：背景/前景分层，各家桌面按自己的形状遮罩（圆/方/水滴/
+     squircle），并在长按、文件夹、最近任务里做视差。旧图标是一张 108dp 的普通 vector，
+     不分层——桌面只能把它整块塞进遮罩，圆形桌面上会被裁掉四角的内容。
+     <monochrome> 是 Android 13+ 的主题图标（Material You，跟着壁纸取色）；放在
+     anydpi-v26 里对 26–32 的系统是未知子元素、被忽略，不影响低版本。 -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_background" />
+    <foreground android:drawable="@drawable/ic_launcher_foreground" />
+    <monochrome android:drawable="@drawable/ic_launcher_monochrome" />
+</adaptive-icon>

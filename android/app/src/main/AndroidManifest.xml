@@ -1,0 +1,184 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 任务完成系统通知（Android 13+ 需运行时授权，onCreate 里请求一次） -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 前台服务：后台/锁屏/活动被杀后仍轮询 PC 跟踪 Claude 当前轮、跑完发通知。
+         【类型从 dataSync 改为 specialUse】：Android 14 起 dataSync 有「每 24 小时累计 6 小时」
+         的硬上限，到点系统直接 onTimeout→停服，且此后再 startForeground 会被拒——三个服务
+         （操控命令通道 / 悬浮胶囊 / 任务跟踪）都是用户主动开启的长驻服务，开一天必然撞上，
+         表现为「开着开着操控就连不上了、胶囊消失且拉不起来」。specialUse 无此上限。
+         本包自签侧载、不上 Google Play，没有 specialUse 的审核约束。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- 上传/下载传输期间持部分唤醒锁：锁屏后 CPU 不睡，传输不停（屏幕照样灭；传完即放）。普通权限自动授予。 -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 新版 apk 自动静默下载（DownloadManager 无通知模式，普通权限自动授予） -->
+    <uses-permission android:name="android.permission.DOWNLOAD_WITHOUT_NOTIFICATION" />
+    <!-- 路线B「授权整个手机存储」：全盘文件访问（Android 11+ 特殊权限，须用户去系统设置开；
+         自签封测不上架 Google Play，无审核障碍）。旧版兼容用 READ/WRITE_EXTERNAL_STORAGE。
+         maxSdkVersion 让 Android 11+ 只认 MANAGE_EXTERNAL_STORAGE。 -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+
+    <!-- 手机操控 Tier 2：直发短信 / 直接拨号（运行时危险权限，开启操控时请求）+ 震动 -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- 保活：请求忽略电池优化（国产 ROM 不豁免会把前台服务+无障碍杀掉，表现为「无法正常工作」） -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 按名称解析/启动任意已装 app（open_app 的标签搜索 + getInstalledApplications；Android 11+ 包可见性） -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- 悬浮外壳（Phase E）：「显示在其它应用上层」——纯黑胶囊浮在任意 app 之上（特殊权限，须用户去系统设置开）。 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- 「扫一扫」登录网页版：WebView 里 getUserMedia 开相机扫二维码（运行时权限，首次扫码时请求）。
+         required=false：没相机的设备照常安装，扫码入口退化为「从相册选择」。 -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+
+    <!-- 「打开方式」要能解析/列出能打开各类文件的第三方 app（Android 11+ 包可见性） -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="content" />
+        </intent>
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:label="${appLabel}"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:hardwareAccelerated="true"
+        android:usesCleartextTraffic="true"
+        android:theme="@style/Bridge.App">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize"
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 第三方插件的页面：干净 WebView（不挂任何原生桥），只由 MainActivity 的 AndroidStore.openPluginPage 打开。 -->
+        <activity
+            android:name=".PluginPageActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode" />
+
+        <!-- 后台跟踪 Claude 当前轮的前台服务（轮询 /api/active，跑完发完成通知）。 -->
+        <service
+            android:name=".AgentService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="tracking a long-running agent task on the user's own PC and notifying on completion" />
+        </service>
+
+        <!-- 内置下载器：「下载到本地」由 app 自己下到 Download/（不再跳系统浏览器）。有任务在下时挂前台
+             （通知栏进度条）保活，退后台/锁屏照样下完；全部下完自动停服。类型同上用 specialUse。 -->
+        <service
+            android:name=".DownloadService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="downloading files the user explicitly requested from their own PC into the phone's Downloads folder" />
+        </service>
+
+        <!-- 内置上传器：工作空间「上传文件」由 app 原生读文件、分块传到电脑。有任务时挂前台（通知栏进度条）
+             保活，退后台/锁屏照样传完；全部传完自动停服。类型同上用 specialUse。 -->
+        <service
+            android:name=".UploadService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="uploading files the user explicitly picked from the phone to their own PC" />
+        </service>
+
+        <!-- P8：后台跟踪 dimensio 的对话（轮询 /api/harness/pending，等你处理 / 跑完了发通知）。 -->
+        <service
+            android:name=".HarnessWatchService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="tracking agent conversations on the user's own PC and notifying when one needs the user or finishes" />
+        </service>
+
+        <!-- 「手机操控」前台服务：独立长轮询 PC 命令通道，操控时不依赖 WebView 在前台
+             （Tier 3 会把别的 app 切前台、WebView 的 JS 即被冻结，故必须原生常驻服务）。 -->
+        <service
+            android:name=".PhoneControlService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="persistent user-initiated remote-control channel to the user's own PC" />
+        </service>
+
+        <!-- 悬浮外壳（Phase E）：WindowManager 系统悬浮窗托管纯黑胶囊原生动画层，浮在任意 app 之上。
+             它压根不做数据同步，之前借用 dataSync 是类型错配、还白占那 6 小时配额；specialUse
+             才是「没有现成类型可套的长驻服务」的正解。用户从前台开启，规避后台 FGS 限制。 -->
+        <service
+            android:name=".FloatingShellService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="always-on floating assistant overlay shown over other apps" />
+        </service>
+
+        <!-- 手机操控 Tier 3 无障碍服务（读屏 + 手势）：用户须在系统设置里手动打开。
+             permission=BIND_ACCESSIBILITY_SERVICE 由系统强制；meta-data 指向能力声明。 -->
+        <service
+            android:name=".BridgeAccessibilityService"
+            android:exported="false"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_config" />
+        </service>
+
+        <!-- Bridge 隐形输入法（手机操控 Tier 3 文本注入）：commitText 一步把文字喂进任意 app 输入框，
+             解决无障碍 ACTION_SET_TEXT 对微信/游戏/自绘输入框无效的问题。用户须在系统设置「语言和输入法」
+             里启用并（#164 阶段手动）设为默认；permission=BIND_INPUT_METHOD 由系统强制。 -->
+        <service
+            android:name=".BridgeIME"
+            android:label="@string/ime_label"
+            android:exported="true"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/ime_config" />
+        </service>
+
+        <!-- 「打开方式」用：把 cache/openwith/ 的文件以 content:// 临时授权给其他 app 打开。
+             authority 跟着包名走（官方包 = com.claudebridge.app.files）：带包名后缀的自编译包与官方包能同机共存，见 app/build.gradle -->
+        <provider
+            android:name=".BridgeFileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

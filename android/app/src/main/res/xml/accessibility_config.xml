@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 手机操控 Tier 3 无障碍服务配置（设计文档 §4.2/§4.4）。
+     canRetrieveWindowContent=读屏；canPerformGestures=点按/滑动手势；
+     flagRetrieveInteractiveWindows 拿可交互窗口、flagReportViewIds 带 viewId 便于定位。 -->
+<!-- 读屏是按需 getRootInActiveWindow（不消费事件），但仍订阅 window 状态/内容变化以维持窗口缓存，
+     否则部分机型 getRootInActiveWindow 易拿到 null。flagRetrieveInteractiveWindows 供 getWindows() 兜底。
+     保活靠电池豁免+自启动，不靠砍事件（砍了反而读不到屏）。 -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/accessibility_desc"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagReportViewIds|flagIncludeNotImportantViews"
+    android:canRetrieveWindowContent="true"
+    android:canPerformGestures="true"
+    android:canTakeScreenshot="true"
+    android:notificationTimeout="100" />

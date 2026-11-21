@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>bridge-local-pc-banner</title>
+<!-- 本机 Agent / 远程操控时屏幕顶部的状态胶囊。窗口透明、比胶囊大一圈（给阴影留地方），
+     透明处鼠标穿透（main 里 setIgnoreMouseEvents forward），只有胶囊本身接鼠标。
+     状态由 main 经 BridgeDesktop.localPc.onIndicator 推来：{ type:'state'|'action'|'hide', … } -->
+<style>
+  :root {
+    --ivory: rgba(250, 249, 245, 0.97);
+    --ink: #1f1e1d;
+    --ink2: #6b6a66;
+    --hair: rgba(31, 30, 29, 0.10);
+    --clay: #d97757;
+    --red: #d6453a;
+    --dot: var(--clay);
+  }
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; -webkit-user-select: none; cursor: default; }
+  body { display: flex; justify-content: center; align-items: flex-start; padding-top: 10px; box-sizing: border-box;
+    font: 13px/1 "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif; color: var(--ink); }
+
+  #pill {
+    display: flex; align-items: center; gap: 10px; height: 40px; max-width: calc(100vw - 32px); box-sizing: border-box;
+    padding: 0 6px 0 14px; border-radius: 20px; background: var(--ivory);
+    box-shadow: 0 0 0 1px var(--hair), 0 1px 2px rgba(0, 0, 0, 0.06), 0 10px 30px -6px rgba(0, 0, 0, 0.22);
+    opacity: 0; transform: translateY(-10px) scale(0.98);
+    transition: opacity 0.18s ease, transform 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  body.on #pill { opacity: 1; transform: none; }
+
+  /* 状态点：控制档呼吸 + 外扩光环；只看档静止的墨灰点 */
+  #dot { position: relative; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--dot); }
+  #dot::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 1.5px solid var(--dot); opacity: 0; }
+  body.live #dot { animation: dot 1.8s ease-in-out infinite; }
+  body.live #dot::after { animation: halo 1.8s ease-out infinite; }
+  body.observe { --dot: #8a8984; }
+  body.remote { --dot: var(--red); }
+  @keyframes dot { 0%, 100% { transform: scale(1); } 50% { transform: scale(0.78); } }
+  @keyframes halo { 0% { opacity: 0.55; transform: scale(0.6); } 100% { opacity: 0; transform: scale(1.5); } }
+
+  #title { flex: none; font-weight: 600; letter-spacing: 0.01em; white-space: nowrap; }
+  #sep { flex: none; width: 1px; height: 14px; background: var(--hair); }
+  #sep.hidden, #action.hidden { display: none; }
+  #action { position: relative; min-width: 0; max-width: 300px; height: 16px; overflow: hidden; color: var(--ink2); }
+  #action span { position: absolute; left: 0; top: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 16px;
+    transition: opacity 0.16s ease, transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  #action span.out { opacity: 0; transform: translateY(-6px); }
+  #action span.in { opacity: 0; transform: translateY(6px); }
+  /* 隐形的撑宽元素：交叉淡入的两段文字都是绝对定位，宽度靠它 */
+  #action #sizer { position: static; visibility: hidden; white-space: nowrap; line-height: 16px; display: block; transition: none; }
+
+  #stop {
+    flex: none; display: flex; align-items: center; gap: 8px; height: 28px; margin-left: 4px; padding: 0 12px; border: 0; border-radius: 14px;
+    background: var(--ink); color: #faf9f5; font: inherit; font-weight: 600; cursor: pointer;
+    transition: background 0.12s ease, transform 0.12s ease;
+  }
+  #stop:hover { background: #000; }
+  #stop:active { transform: scale(0.97); }
+  #stop kbd { font: 500 11px/1 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; opacity: 0.55; letter-spacing: 0.01em; }
+  #stop kbd:empty { display: none; }
+  #stop[disabled] { background: #8a8984; cursor: default; }
+
+  @media (prefers-reduced-motion: reduce) {
+    #pill, #action span { transition: none; }
+    body.live #dot, body.live #dot::after { animation: none; }
+  }
+</style>
+</head>
+<body>
+  <div id="pill">
+    <div id="dot"></div>
+    <div id="title"></div>
+    <div id="sep" class="hidden"></div>
+    <div id="action" class="hidden"><span id="sizer"></span></div>
+    <button id="stop"><span id="stopLabel"></span><kbd id="kbd"></kbd></button>
+  </div>
+<script>
+  const D = window.BridgeDesktop || {};
+  const api = D.localPc || {};
+  const $ = (id) => document.getElementById(id);
+  let variant = 'local';
+  let stopped = false;
+
+  // 只有胶囊本身接鼠标：进出胶囊时告诉 main 切换穿透
+  const pill = $('pill');
+  pill.addEventListener('mouseenter', () => api.indicatorHover && api.indicatorHover(true));
+  pill.addEventListener('mouseleave', () => api.indicatorHover && api.indicatorHover(false));
+
+  $('stop').addEventListener('click', () => {
+    if (stopped) return;
+    stopped = true;
+    $('stop').disabled = true;
+    $('stopLabel').textContent = window.__stoppedLabel || '已停止';
+    $('kbd').textContent = '';
+    if (variant === 'remote') D.control && D.control.stop && D.control.stop();
+    else api.stop && api.stop();
+  });
+
+  // 动作文字换掉时上下交叉淡入，不跳
+  let current = null;
+  function setAction(text) {
+    const box = $('action');
+    const show = Boolean(text);
+    box.classList.toggle('hidden', !show);
+    $('sep').classList.toggle('hidden', !show);
+    if (!show) { if (current) { current.remove(); current = null; } return; }
+    if (current && current.textContent === text) return;
+    $('sizer').textContent = text;
+    const next = document.createElement('span');
+    next.textContent = text;
+    next.className = 'in';
+    box.appendChild(next);
+    const prev = current;
+    current = next;
+    requestAnimationFrame(() => {
+      next.classList.remove('in');
+      if (prev) { prev.classList.add('out'); setTimeout(() => prev.remove(), 220); }
+    });
+  }
+
+  function apply(ev) {
+    if (!ev || typeof ev !== 'object') return;
+    if (ev.type === 'state') {
+      variant = ev.variant || 'local';
+      document.body.className = [variant === 'remote' ? 'remote' : '', ev.mode === 'observe' ? 'observe' : '', ev.mode === 'observe' ? '' : 'live', 'on'].filter(Boolean).join(' ');
+      $('title').textContent = ev.title || '';
+      window.__stoppedLabel = ev.stoppedLabel;
+      if (!stopped) {
+        $('stopLabel').textContent = ev.stopLabel || '停止';
+        $('kbd').textContent = ev.shortcut || '';
+        $('stop').title = ev.stopHint || '';
+      }
+      if ('action' in ev) setAction(ev.action);
+    } else if (ev.type === 'action') {
+      setAction(ev.text);
+    } else if (ev.type === 'reset') {
+      stopped = false;
+      $('stop').disabled = false;
+    } else if (ev.type === 'hide') {
+      document.body.classList.remove('on');
+    }
+  }
+  if (api.onIndicator) api.onIndicator(apply);
+  window.__indicator = apply;   // 预览/调试用
+</script>
+</body>
+</html>

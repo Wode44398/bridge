@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title data-i18n>bridge-client</title>
+<!-- 界面语言（简体中文 / English）：字典与 PageI18n，见 page-i18n.js；视觉令牌与小工具见 ink.css / ink.js（墨与象牙） -->
+<script src="page-i18n.js"></script>
+<link rel="stylesheet" href="ink.css">
+<script src="ink.js"></script>
+<style>
+/* 启动页：服务就绪前的那几秒（连远端 / 拉起本机服务端）。出错时原地给出路：重试、换服务器、服务控制台、改本机服务端设置。 */
+body { display: grid; place-items: center; overflow: hidden; }
+.box { width: min(440px, calc(100vw - 48px)); }
+.box .title { margin-top: 20px; font-size: var(--fs-title); }
+.line { margin-top: 10px; display: flex; align-items: center; gap: 10px; font-size: var(--fs-body); color: var(--ink-2); min-height: 22px; }
+.line .bt { min-width: 0; }
+body.error .line .spin { display: none; }
+.banner { display: none; }
+body.error .banner { display: flex; }
+.banner > .ic { flex: none; display: inline-flex; }
+.actions { display: none; flex-wrap: wrap; justify-content: flex-end; gap: var(--s2); margin-top: var(--s4); }
+body.error .actions { display: flex; }
+.actions .sp { flex: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .box { animation: ink-in var(--t-slow) var(--ease-out) both; }
+}
+</style>
+</head>
+<body>
+<main class="box">
+  <span class="mark" data-mark="live"></span>
+  <h1 class="title" data-i18n>正在连接服务端</h1>
+  <div class="line"><span class="spin"></span><span class="bt" id="status" data-i18n>正在准备…</span></div>
+  <div class="banner" role="alert">
+    <span class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.8v5M12 16.2h.01"/></svg></span>
+    <span class="bt" id="errText" data-i18n>启动失败</span>
+  </div>
+  <div class="actions">
+    <button class="btn ghost lg" id="folder" data-i18n>打开日志位置</button>
+    <span class="sp"></span>
+    <!-- 服务起不来时的正门：壳原生控制台不依赖 bridge，能直接启停进程、看日志。 -->
+    <button class="btn secondary lg" id="console" data-i18n>服务控制台</button>
+    <!-- 本机服务端（端口被占、工作空间不对）：回设置向导改 -->
+    <button class="btn secondary lg" id="setupEdit" hidden data-i18n>修改设置</button>
+    <button class="btn secondary lg" id="server" data-i18n>换服务器</button>
+    <button class="btn primary lg" id="retry" data-i18n>重试</button>
+  </div>
+</main>
+<script>
+  // 界面语言：静态文案按 data-i18n 换；运行时状态（s.message）是主进程按当前语言翻好的，原样显示。
+  const L = window.PageI18n;
+  L.apply();
+  const D = window.BridgeDesktop;
+  const status = document.getElementById('status');
+  const errText = document.getElementById('errText');
+  const showError = (s) => {
+    document.body.classList.add('error');
+    if (s.message) L.textRaw(errText, s.message); else L.text(errText, '启动失败');
+  };
+  D?.runtime.onState((s) => {
+    if (!s) return;
+    if (s.state === 'error') {
+      showError(s);
+    } else {
+      document.body.classList.remove('error');
+      if (s.message) L.textRaw(status, s.message);
+    }
+  });
+  D?.runtime.state().then((s) => {
+    if (s?.state === 'error') showError(s);
+    else if (s?.message) L.textRaw(status, s.message);
+  }).catch(() => {});
+  document.getElementById('retry').onclick = () => {
+    document.body.classList.remove('error');
+    L.text(status, '正在重新连接…');
+    D?.runtime.restart();
+  };
+  // 服务控制台只管本机服务端；连远端服务器时它没东西可管
+  try { if (!D?.connection?.isLocal?.()) document.getElementById('console').style.display = 'none'; } catch {}
+  // 本机服务端的设置通道只对它自己开放（远端 / 本机工程会被主进程拒掉）：问得通才摆「修改设置」
+  try {
+    if (D?.connection?.isLocal?.()) D.serverSetup?.state?.().then((s) => { if (s && s.initialized) document.getElementById('setupEdit').hidden = false; }).catch(() => {});
+  } catch {}
+  document.getElementById('setupEdit').onclick = () => { D?.serverSetup?.open?.('edit'); };
+  document.getElementById('server').onclick = () => {
+    location.href = 'connect.html' + location.search;
+  };
+  document.getElementById('console').onclick = () => {
+    D?.serverProcess?.open();
+  };
+  document.getElementById('folder').onclick = async () => {
+    const s = await D?.runtime.state();
+    if (s?.logFile) D.app.showInFolder(s.logFile);
+  };
+</script>
+</body>
+</html>

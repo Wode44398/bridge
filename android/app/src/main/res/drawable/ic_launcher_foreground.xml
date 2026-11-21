@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 自适应图标·前景层：bridge「月桥」标记——一道拱、一条水面线、一道渐隐的倒影；
+     拱与倒影合成一个完整的圆：你在外面看到的，就是家里那台机器上真实发生的。
+     与官网 / 桌面 / 网页图标同一套几何（母版脚本见官网仓库 scripts/brand/）。
+     安全区：前景在各家桌面被裁到中心直径 66dp 的圆内（108 画布上以 (54,54) 为心、半径 33）。
+     水面线端点 (23,55)/(85,55) 距中心 31，加圆头 1.1 仍 < 33；拱顶外沿距中心 21.7。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 拱：半圆，平头落在水面上 -->
+    <path
+        android:pathData="M35 55A19 19 0 0 1 73 55"
+        android:strokeColor="#FFF3EEE4"
+        android:strokeWidth="7.4" />
+
+    <!-- 水面：比拱宽，两端伸出去，读作「路继续通向两岸」 -->
+    <path
+        android:pathData="M23 55H85"
+        android:strokeColor="#FFF3EEE4"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round" />
+
+    <!-- 倒影：同半径的下半圆，离水面留一道缝，自上而下渐隐 -->
+    <path
+        android:pathData="M72.651 58.625A19 19 0 0 1 35.349 58.625"
+        android:strokeWidth="2.8"
+        android:strokeLineCap="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="0" android:startY="55"
+                android:endX="0" android:endY="75.4">
+                <item android:offset="0" android:color="#94F3EEE4" />
+                <item android:offset="1" android:color="#1FF3EEE4" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

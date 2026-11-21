@@ -1,0 +1,167 @@
+# deps
+node_modules/
+
+# web frontend build output (regenerate with: cd web && npm run build)
+public/app/
+web/dist/
+
+# secrets & local config (token / oauthToken / geminiApiKey live here)
+config.json
+# config.json 的手工备份（键名同 config.json：令牌、oauthToken、各家 key、号池）
+config.json.bak*
+.env
+# 贡献者自己的 agent 规则（CONTRIBUTING / AGENTS.md：只对自己有用的写这里，不提交）
+CLAUDE.local.md
+AGENTS.local.md
+# 本机出图的模型目录（约 33 GB 权重 + venv，数据根 = 程序目录时的默认位置，见 modules/vertex/server/local-image.mjs）
+/local-image/
+# 设备审计等运行日志（含来源 IP）
+/logs/
+# 公网访问（runtime/public-access.mjs）：token 模式下含 Cloudflare 隧道令牌；数据根 = 程序根时落在这里
+/public-access.json
+/public-access.json.tmp
+/public-access.pid
+# 服务器身份（runtime/server-address.mjs）：含 ECDSA 私钥，设备换候选地址时据它验明正身；数据根 = 程序根时落在这里
+/server-identity.json
+/server-identity.json.tmp
+# 从公开发布页按 sha256 缓存下来的手机 App（runtime/apk-source.mjs；*.apk 已忽略，.partial 是下到一半的）
+/app/*.partial
+# Claude 分页会话级选择器记忆（sidecar，用户数据）——见 src/runtime/chat-prefs.mjs
+claude-chat-prefs.json
+# 每条消息发自哪台客户端（按会话）——见 src/runtime/client-origins.mjs
+claude-msg-origins.json
+
+# user uploads & generated media (can be large: video/audio/image)
+uploads/
+media/
+genmedia/
+# 扩展中心数据（用户上传的技能/插件/连接器，DATA_ROOT/extensions）——锚定根，别误伤 harness/server/extensions.ts
+/extensions/
+# 插件（2026-10-26）：开关与配置（plugins.json）、装的第三方插件（plugins/）、插件自己的数据（plugin-data/）——都是运行时数据
+/plugins.json
+/plugins.json.tmp
+/plugins/
+/plugin-data/
+
+# office→PDF conversion cache (LibreOffice output, regenerated on demand)
+office-cache/
+
+# folder-delivery zip staging (attachment cards; each zip is deleted after streaming)
+zip-cache/
+
+# workspace image thumbnails (sharp output for the material picker, regenerated)
+thumb-cache/
+
+# runtime side-car data (histories, session pointers, status)
+# 反馈汇总通道的队列（runtime/feedback-upstream.mjs）：outbox 里有用户原话与图片——锚定根，别误伤 src 下同名
+/feedback/
+# 调试模式反馈（agent-api/ops/feedback.mjs feedback.harness）：本机 harness 改进素材，不进库
+/harness-feedback/
+agy-history/
+agy-calls/
+vertex-history/
+codex-history/
+chat-snapshots/
+chat-snapshots.json
+claude-projects.json
+desktop-lineage-cache.json
+desktop-lineage-cache.json.tmp
+codex-projects.json
+agy-projects.json
+/agy/
+# 快照对话：当前那只一次性桶的指针 + 桶本身（用户数据，见 src/claude-quick.mjs）
+claude-quick.json
+quickchat/
+agy-response.md
+agy-session.json
+bridge-sessions.json
+routine-sessions.json
+routines.json
+share-links.json
+share-spaces.json
+share-spaces/
+status.json
+# 5 小时限额重置后自动继续的待续会话（含重放用的身份头，见 src/runtime/limit-resume.mjs）
+claude-limit-resume.json
+claude-limit-resume.json.tmp
+# 服务意外重启后待自动继续的会话（同样含重放用的身份头，见 src/runtime/restart-resume.mjs）
+claude-restart-resume.json
+claude-restart-resume.json.tmp
+# 会话 ↔ 拉取请求绑定台账（含 Auto-fix 唤醒用的身份头，见 src/runtime/pr-monitor.mjs）
+claude-session-prs.json
+claude-session-prs.json.tmp
+# Claude 分页的其余按身份 / 全服数据（管理员的 dataDir 就是程序根）：全文索引（全服所有身份的对话正文）、设置、
+# 按文件夹的权限模式、归档 / 活跃 / 移出、提议卡（含任务说明）、家族台账、跨会话来源……一律不进 git
+/claude-*.json
+/claude-*.json.tmp
+# 自定义 API 模型服务：配置 + 加密的 API Key（runtime/claude-providers.mjs）
+/claude-providers/
+# 模型中心：两边共用的模型服务配置 + 加密的 Key（runtime/model-hub/registry.mjs）
+/model-hub/
+# Media Studio 的媒体服务：配置 + 加密的 Key / 服务账号、个人设置、任务记录（modules/studio/server/providers.mjs）
+/studio-providers/
+ctx-usage.json
+code-stats-cache.json
+code-stats-cache.json.tmp
+local-pc-broker.json
+desktop-host.json
+remote-control.state.json
+escalated-sessions.json
+# 在跑轮台账 + 上一条命留下的中断标记（runtime/inflight.mjs），纯运行时状态
+inflight-runs.json
+interrupted-runs.json
+# 全服忙闲信号（runtime/live-runs-file.mjs，给空闲重启脚本看）
+live-runs.json
+live-runs.json.tmp
+harness/projects.json
+# harness 的临时脚本 / 探针输出；已下线的 Cloudflare 中继留下的本地状态与密钥
+harness/tmp/
+cf-relay/.wrangler/
+cf-relay/.relay-key
+knowledge/
+memory/.workspace-isolation-migrated
+
+# per-worktree port allocation, written by setup-worktree.ps1
+.worktree-ports.json
+
+# logs
+*.log
+*.log.[0-9]
+# Windows 启动器（scripts/server/win/bridge-service.mjs）在数据根写的状态文件
+/bridge-service.pid
+/bridge-service.stop
+/bridge-service.restart
+/bridge-service.deps
+# 设备：登记表与端口转发（DATA_ROOT 就是程序根时）
+/devices.json
+/device-forwards.json
+/phone-clients.json
+cloudflared-bridge.yml.bak-*
+
+# runtime state: checkpoint-rewind pending marker
+rewind-pending.json
+
+# android client: source is tracked; toolchain/build output excluded by android/.gitignore
+*.apk
+# 安卓正式签名：密钥库与口令只放私有 overlay（android-signing/），任何位置都不许进本仓库（build-apk.ps1 / app/build.gradle）
+*.jks
+*.keystore
+signing.properties
+gradle-build.log
+
+# bundled cloudflared binary (54MB, downloaded) — not source
+.bin/
+
+# scratch: shader/screenshot dumps from the assistant-ball reverse engineering
+_shaderdump/
+
+# 官网下载区的事实快照：由 scripts/sync-site-releases.mjs 生成，带主机绝对路径
+/site-releases.json
+
+# 崩溃转储 / Node 诊断报告(WER dump + report*.json),只在本机留痕
+crashdumps/
+
+# 堆近上限自动快照（fatal-guard.mjs，几个 GB）
+*.heapsnapshot
+# 无头浏览器的持久配置档（runtime/claude-browser.mjs profileDirFor：主机身份的网站登录态）；数据根 = 程序根时落在这里
+/browser-profile/

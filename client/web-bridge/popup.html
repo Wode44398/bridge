@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Web Bridge</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="icons/icon-48.png" alt="" width="28" height="28">
+    <div class="brand">
+      <div class="name">Web Bridge</div>
+      <div class="sub" id="sub">bridge 的浏览器通道</div>
+    </div>
+    <label class="switch" title="允许 bridge 的 agent 使用这个浏览器">
+      <input id="enabled" type="checkbox" checked>
+      <span></span>
+    </label>
+  </header>
+
+  <section class="status" id="status" data-s="offline">
+    <span class="lamp"></span>
+    <div>
+      <div class="line" id="statusLine">正在连接…</div>
+      <div class="hint" id="statusHint"></div>
+    </div>
+  </section>
+
+  <section class="sessions" id="sessionBox" hidden>
+    <div class="label">正在用这个浏览器的会话</div>
+    <ul id="sessions"></ul>
+    <button class="stop" id="stopAll" hidden>全部停止</button>
+  </section>
+
+  <section class="tab" id="tabBox" hidden>
+    <div class="tabTitle" id="tabTitle"></div>
+    <button class="primary" id="share">把这个标签分享给 agent</button>
+    <button class="ghost" id="unshare" hidden>收回这个标签</button>
+    <div class="note" id="tabNote"></div>
+  </section>
+
+  <form class="nameForm" id="nameForm">
+    <label for="name">这个浏览器在 agent 眼里叫</label>
+    <div class="row">
+      <input id="name" spellcheck="false" autocomplete="off" maxlength="40" placeholder="例如：工作 Edge">
+      <button type="submit" class="ghost">保存</button>
+    </div>
+    <div class="note" id="nameNote"></div>
+  </form>
+
+  <p class="rule">agent 只碰两种标签：它自己开的（在以会话命名的标签组里），和你放进「Web Bridge」组的。拖出组＝收回。它在操作时，页面四边会亮起朱色的光，底部有「停止」。</p>
+
+  <div class="meta" id="meta"></div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

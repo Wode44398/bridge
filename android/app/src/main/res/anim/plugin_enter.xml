@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 插件页（PluginPageActivity）进入：从右边整页推入。
+     zAdjustment=top：选择器切回插件页时它是「被提到前台」的那一方，照样要画在主界面上面。 -->
+<translate xmlns:android="http://schemas.android.com/apk/res/android"
+    android:fromXDelta="100%p" android:toXDelta="0"
+    android:duration="480"
+    android:zAdjustment="top"
+    android:interpolator="@anim/plugin_ease_open" />

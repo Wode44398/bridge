@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bridge 隐形输入法声明（手机操控文本注入）。
+     supportsSwitchingToNextInputMethod=true：让本 IME 能切回上一个输入法（无感自动切换收尾用，#165）。
+     一个键盘 subtype（zh_CN）即可——本 IME 不做真键盘、只做 commitText 注入。 -->
+<input-method xmlns:android="http://schemas.android.com/apk/res/android"
+    android:supportsSwitchingToNextInputMethod="true"
+    android:isDefault="false">
+    <subtype
+        android:label="@string/ime_subtype"
+        android:imeSubtypeMode="keyboard"
+        android:imeSubtypeLocale="zh_CN" />
+</input-method>

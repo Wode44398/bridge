@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 英文系统（en-*）下的系统层面标签：桌面图标名、系统设置里的无障碍说明、输入法名称与子类型。
+     这些由系统设置页读取，只能跟随【系统语言】，不跟 app 内的界面语言；默认（values/，中文）保持原样，
+     非中文、非英文的系统照旧显示中文。app 内的通知 / 悬浮胶囊 / Toast 跟网页的界面语言走，见 java/…/L.java。
+     PhoneControlService 在输入法选择器里按 getString(ime_label) 找 Bridge 输入法：与系统显示同一套资源、同一语言，天然一致。 -->
+<resources>
+    <string name="app_name">Bridge</string>
+    <!-- 无障碍服务（手机操控 Tier 3 读屏/点按）在系统设置里显示的说明 -->
+    <string name="accessibility_desc">When this is on, Claude can read what’s on your screen and tap, swipe, and type for you to handle tasks like opening an app and using it. It’s used only while “Phone control” is on. You can turn it off here at any time.</string>
+    <!-- Bridge 隐形输入法（手机操控文本注入）在系统设置里显示的名称与子类型 -->
+    <string name="ime_label">Bridge Keyboard</string>
+    <string name="ime_subtype">Bridge text input</string>
+</resources>
