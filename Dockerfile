@@ -10,6 +10,10 @@
 #                       专有二进制，公开发布的镜像不预装（开源路线 2.2 / N6）；服务端第一次启动时从官方 npm 源下载到
 #                       数据卷 /data/.bin/claude-code（按 SDK 自带的 sha256 校验，进度在「设置 › Claude」），只下一次。
 #                       自己构建、离线部署时可以设 1。
+#   WITH_CODEX_CLI=1    构建时就把 Codex 运行组件（OpenAI 的独立 codex-app-server 发行包，Apache-2.0，压缩包约 150MB）下进
+#                       镜像的 /app/.bin/codex。默认 0：镜像小一些，ChatGPT · Codex 分页第一次用到时由服务端从官方源
+#                       （releases.openai.com，不通走 GitHub Releases）下到数据卷 /data/.bin/codex，按固定的 sha256 校验，只下一次。
+#                       构建机要能连外网；走代理时照常传 --build-arg HTTPS_PROXY=...（Docker 预置的构建参数）。
 
 # ── 构建阶段：装全部依赖、编译原生模块、构建两套前端 ─────────────────────────────
 FROM node:24-bookworm-slim AS build
@@ -41,6 +45,14 @@ COPY . .
 RUN npm --prefix harness/web run build \
  && npm --prefix web run build \
  && rm -rf web/node_modules harness/web/node_modules
+
+# 参数在用到它的这一层才声明：切换它不会让上面的依赖层、前端层失效。构建阶段没设 BRIDGE_DATA_ROOT，数据根就是 /app，
+# 下好的落在 /app/.bin/codex，随 /app 拷进运行阶段；运行时数据卷里没有就认程序目录里这份。
+# NODE_USE_ENV_PROXY=1：让 Node 自带的 fetch 认 HTTPS_PROXY（服务端运行时由 net-proxy.mjs 接管，构建时没有它）。
+ARG WITH_CODEX_CLI=0
+RUN if [ "$WITH_CODEX_CLI" = "1" ]; then \
+      NODE_USE_ENV_PROXY=1 node --input-type=module -e "const m = await import('./src/runtime/codex-cli.mjs'); const p = await m.ensureCodexCli(); if (!p) { console.error('这个平台没有 Codex 运行组件'); process.exit(1); } console.log(p);"; \
+    fi
 
 # ── 运行阶段 ────────────────────────────────────────────────────────────────────
 FROM node:24-bookworm-slim

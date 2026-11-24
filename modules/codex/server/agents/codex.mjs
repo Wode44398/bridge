@@ -1,128 +1,42 @@
-// Codex chat branch. Drives the resident `codex app-server` (../codex.mjs) and
-// maps its JSON-RPC event stream onto the bridge's shared SSE shape. Codex owns the
-// real thread under CODEX_HOME, so unlike Vertex we don't replay history — we hand
-// back the thread_id to resume. The sidecar (codex-history.mjs) is only for the
-// phone's session list and for gating resume to threads the caller owns.
+// POST /api/chat agent:'codex' 的一轮：编排。
+//   选号（pool）→ 占 gen、开 SSE（codex/gen.mjs）→ 线程参数：工具与指令（tools）→ 服务端请求处理器：审批与工具调用
+//   （approvals、tools）→ 跑一轮（runtime/turn.mjs）→ 收尾落 sidecar 与终态事件（codex/finish.mjs）。
+// Codex 自己在 CODEX_HOME 里存真正的线程，续聊交回 thread id 由 thread/resume 接上；sidecar 只给会话列表、
+// 历史渲染与「只续自己的线程」的校验用。
 
-import * as codexHist from '../codex-history.mjs';
-import { writeSseHeaders, startMultiHeartbeat } from '@bridge/core/runtime/sse.mjs';
-import {
-  getCurrentGen, setCurrentGen, clearCurrentGenIfMatches,
-  genEmit, genSubscribe, genFinish,
-} from '@bridge/core/runtime/gen.mjs';
-import { readdirSync, realpathSync, statSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import os from 'node:os';
 import path from 'node:path';
-import { fileExtension, isPathInside, mimeType } from '@bridge/core/runtime/http-file.mjs';
+import { statSync } from 'node:fs';
+import { mimeType } from '@bridge/core/runtime/http-file.mjs';
+import * as codexHist from '../codex-history.mjs';
+import * as pool from '../pool/index.mjs';
+import * as tools from '../tools/index.mjs';
+import * as approvals from '../approvals/index.mjs';
+import { messageOf } from '../runtime/client.mjs';
+import { openCodexGen, runLimits } from './codex/gen.mjs';
+import { artifactCollector, kindOf } from './codex/artifacts.mjs';
+import { streamCallbacks } from './codex/stream.mjs';
+import { finishTurn, finishCrashed } from './codex/finish.mjs';
+import { limitHit, switchAfterLimit } from './codex/switch.mjs';
+import { threadSetup } from './codex/thread-setup.mjs';
+import { CODEX_MODEL_DEFAULT, CODEX_EFFORT_DEFAULT } from '@bridge/core/config/capabilities.mjs';
+import { clampTurn, modelsFor, cachedModels } from '../models/catalog.mjs';
+import { noteHealthy, markLimited, onLimitsChange, cachedLimits } from '../pool/limits.mjs';
+import { touch } from '../pool/hosts.mjs';
+import { installAdopter, rememberOwner } from './codex/adopt.mjs';
+import { effectiveSettings } from '../settings.mjs';
+import { poolSettings } from '../pool/accounts.mjs';
+import { HUB_ID, hubRoute, resolveHubModel } from '../hub/provider.mjs';
+import { ownsThread, threadAccount, claimThread } from '../ownership.mjs';
 
-const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'heic', 'heif', 'avif']);
-const VIDEO_EXT = new Set(['mp4', 'webm', 'mov', 'm4v', 'avi', 'mkv']);
-const AUDIO_EXT = new Set(['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'opus']);
-const ARTIFACT_EXT = 'png|jpe?g|gif|webp|bmp|heic|heif|avif|svg|pdf|md|txt|json|csv|tsv|html?|mp4|webm|mov|m4v|avi|mkv|mp3|wav|m4a|aac|ogg|flac|opus|docx?|xlsx?|pptx?|zip|tar|gz';
+export { codexGenKey } from './codex/gen.mjs';
+export { pathsFromText, pathsFromTool } from './codex/artifacts.mjs';
 
-function kindOf(name = '') {
-  const ext = fileExtension(name);
-  if (IMAGE_EXT.has(ext) || ext === 'svg') return 'image';
-  if (VIDEO_EXT.has(ext)) return 'video';
-  if (AUDIO_EXT.has(ext)) return 'audio';
-  if (ext === 'pdf') return 'pdf';
-  if (['md', 'txt', 'json', 'csv', 'tsv', 'html', 'htm', 'js', 'mjs', 'ts', 'tsx', 'jsx', 'css', 'py', 'ps1', 'sh', 'yaml', 'yml', 'xml', 'log'].includes(ext)) return 'text';
-  if (['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].includes(ext)) return 'office';
-  return 'file';
-}
-function artifactFor(file, source = 'generated') {
-  try {
-    const real = realpathSync(file);
-    const st = statSync(real);
-    if (!st.isFile()) return null;
-    return { name: path.basename(real), path: real, kind: kindOf(real), size: st.size, mime: mimeType(real, { fallback: '' }), source };
-  } catch { return null; }
-}
-function generatedFiles(threadId) {
-  if (!threadId) return [];
-  const dir = path.join(os.homedir(), '.codex', 'generated_images', threadId);
-  try {
-    return readdirSync(dir, { withFileTypes: true })
-      .filter((entry) => entry.isFile())
-      .map((entry) => path.join(dir, entry.name));
-  } catch { return []; }
-}
-function isInside(file, root) {
-  return isPathInside(file, root);
-}
-export function pathsFromText(value, cwd, source) {
-  const text = String(value || '');
-  const out = [];
-  // A bare path mentioned while explaining work is not a deliverable. Requiring
-  // an actual Markdown link makes the author's intent explicit and avoids turning
-  // every README/source path in a status report into an attachment card.
-  const linked = new RegExp('\\]\\(([^)\\r\\n]+?\\.(?:' + ARTIFACT_EXT + '))\\)', 'gi');
-  let match;
-  while ((match = linked.exec(text))) {
-    const raw = match[1].trim();
-    if (!raw || /^(?:https?|data):/i.test(raw)) continue;
-    out.push({ path: path.isAbsolute(raw) ? raw : path.resolve(cwd, raw), source });
-  }
-  return out;
-}
-export function pathsFromTool(tool, cwd) {
-  const out = [];
-  // Tool stdout and generic file-change lists are diagnostic evidence, not user
-  // deliverables. Only an explicit image content item is safe to surface here;
-  // other files must be linked from the final answer or come from generated_images.
-  if (tool?.kind === 'dynamic_tool' && tool.status === 'completed') {
-    for (const item of (tool.contentItems || [])) {
-      if (item?.type === 'inputImage' && /^file:/i.test(item.imageUrl || '')) {
-        try { out.push({ path: fileURLToPath(item.imageUrl), source: 'dynamic_tool' }); } catch {}
-      }
-    }
-  }
-  return out;
-}
+// 图片走 App Server 原生的 localImage；其余文件以已过守卫的绝对路径写进提示，由 Codex 用自己的工具去看。
+const IMAGE_ATTACHMENT = /\.(?:png|jpe?g|webp|gif)$/i;
 
-export function codexGenKey(key = 'admin') { return `codex:${key}`; }
-
-export async function runCodexChat(req, res, { message, sessionId, codexModel, codexEffort, codexServiceTier = null, codexProject, attachments, attachmentMeta, ctx }) {
-  const histDir = (ctx && ctx.codexHist) || undefined; // undefined -> default HIST (admin)
-  const genKey = codexGenKey(ctx?.key || 'admin');
-  const previous = getCurrentGen(genKey);
-  if (previous && !previous.done) {
-    res.writeHead(409, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: '已有 Codex 任务正在执行，请等待完成或先停止当前任务' }));
-    return;
-  }
-  writeSseHeaders(res);
-  const abort = new AbortController();
-  let settleGen;
-  const gen = {
-    agent: 'codex',
-    sessionId: sessionId || null,
-    projectId: codexProject?.id || null,
-    userText: message,
-    events: [],
-    subscribers: new Set(),
-    abort,
-    done: false,
-    startedAt: Date.now(),
-    settled: new Promise((resolve) => { settleGen = resolve; }),
-  };
-  setCurrentGen(genKey, gen);
-  genSubscribe(gen, res);
-  const send = (obj) => genEmit(gen, obj);
-  const hb = startMultiHeartbeat(gen.subscribers);
-
-  // Resume only a thread this caller owns (id present in their sidecar). A stale /
-  // unknown / cross-user id silently starts a fresh thread instead of leaking access.
-  const resumeId = (sessionId && codexHist.owns(sessionId, histDir)) ? sessionId : undefined;
-
-  // Image files use App Server's native localImage input; other files are passed as
-  // guarded absolute paths in the prompt so Codex can inspect them with its tools.
-  // The route has already proved every path belongs to this caller's uploads/cwd.
-  const imageExt = /\.(?:png|jpe?g|webp|gif)$/i;
-  const images = (attachments || []).filter((p) => imageExt.test(p));
+function userAttachmentsOf(attachments, attachmentMeta) {
   const metaByPath = new Map((attachmentMeta || []).map((item) => [path.resolve(item.path), item]));
-  const userAttachments = (attachments || []).map((file) => {
+  return (attachments || []).map((file) => {
     const meta = metaByPath.get(path.resolve(file)) || {};
     let size = Number(meta.size) || 0;
     if (!size) { try { size = statSync(file).size; } catch {} }
@@ -131,124 +45,177 @@ export async function runCodexChat(req, res, { message, sessionId, codexModel, c
       kind: kindOf(meta.name || file), size, mime: String(meta.mime || mimeType(meta.name || file, { fallback: '' })), source: 'upload',
     };
   });
+}
+
+/**
+ * @param {object} o  { message, sessionId, codexModel, codexEffort, codexServiceTier, codexProject, attachments, attachmentMeta, ctx,
+ *                      codexAccount?, codexApproval?, codexSandbox?, codexMode? }
+ */
+export async function runCodexChat(req, res, o) {
+  const { message, sessionId, codexProject, attachments, attachmentMeta, ctx } = o;
+  const histDir = (ctx && ctx.codexHist) || undefined; // undefined -> 管理员的默认目录
+  // 只续调用者自己的线程（sidecar 里有这个 id）；陌生 / 已删 / 别人的 id 一律另开新线程，不泄露访问
+  // 归属以号池目录里的台账为准（ownership.mjs）：sidecar 在成员自己的工作空间里，他写得到
+  const resumeId = (sessionId && ownsThread(ctx, sessionId)) ? sessionId : undefined;
+  const threadMeta = (resumeId && codexHist.readThreadMeta(resumeId, histDir)) || {};
+  // 已有会话钉在它的号上；台账里没记号的是翻修前的老会话，都在本机账号（不能按新会话选号——会被送到没有这个线程的号上）
+  const threadAcct = resumeId ? (threadAccount(resumeId) || pool.LOCAL_ID) : null;
+  // 没指定模型 / 强度的（无头转来的轮、前端没选）：续聊沿用这个会话上一轮实际用的
+  const wantModel = o.codexModel || threadMeta.model || CODEX_MODEL_DEFAULT;
+  const wantEffort = o.codexEffort || threadMeta.effort || CODEX_EFFORT_DEFAULT;
+  const wantTier = o.codexServiceTier !== undefined ? o.codexServiceTier : (threadMeta.serviceTier || null);
+  // 走模型中心：老会话记着 hub，或新会话选的是「<服务>/<模型>」
+  const viaHub = resumeId ? threadAcct === HUB_ID : !!resolveHubModel(wantModel, ctx);
+  let route;
+  try {
+    route = viaHub
+      ? hubRoute(ctx, { model: wantModel })
+      : await pool.serverForTurn(ctx, { accountId: resumeId ? threadAcct : (o.codexAccount || null), sessionId: resumeId || null, model: wantModel });
+  } catch (e) {
+    // 选号失败（成员没有共享号、号已删 / 停用、进程起不来）：还没开 SSE，直接回 JSON 让前端给出原因；无头的一轮（会话协作转来的）抛给调用方
+    if (!res) throw e;
+    res.writeHead(e?.status || 503, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: String(e?.message || e), code: e?.code || null }));
+    return;
+  }
+
+  // 先占 gen：设备马上看得到这一轮开跑了，无头转来的轮也不会等拉目录那几秒才登记
+  const run = openCodexGen(req, res, ctx, {
+    sessionId: resumeId || null, projectId: codexProject?.id || null, userText: message,
+    accountId: route.accountId, limits: runLimits(ctx, poolSettings()),
+  });
+  if (!run) return;
+  const { gen, send } = run;
+
+  // 按所选号的模型目录夹紧。各号目录不同（免费号不支持静态表里的默认模型），目录还没拉到就先把进程起来拉一次（限时），
+  // 拉不到才退回静态表；这一轮反正要起进程。模型中心：模型已在 hubRoute 里夹好，强度照传，没有 Fast
+  if (!viaHub && !cachedModels(route.accountId)) {
+    try {
+      await route.server.ensureStarted();
+      await Promise.race([modelsFor(route.accountId), new Promise((r) => setTimeout(r, 8000).unref?.())]);
+    } catch {}
+  }
+  const clampFor = (acct) => (viaHub
+    ? { model: route.model, effort: wantEffort, serviceTier: null }
+    : clampTurn(acct, { model: wantModel, effort: wantEffort, serviceTier: wantTier }));
+  let { model: codexModel, effort: codexEffort, serviceTier: codexServiceTier } = clampFor(route.accountId);
+  if (!viaHub) modelsFor(route.accountId).catch(() => {});
+
+  const cwd = codexProject?.path || (ctx ? ctx.cwd : process.cwd());
+  const userAttachments = userAttachmentsOf(attachments, attachmentMeta);
   const attNote = (attachments && attachments.length)
     ? '本轮附件（只处理这些已授权路径）：\n' + attachments.map((p) => '- ' + p).join('\n') + '\n\n' : '';
-  const userText = attNote + message;
-
-  // admin keeps full power (matches its shell access); sandboxed users are confined
-  // to workspace writes within their own folder.
-  const sandbox = ctx && ctx.kind === 'admin' ? 'danger-full-access' : 'workspace-write';
-
-  let sessionSent = false;
-  let acc = ''; // streamed assistant text — keep so a mid-stream cut still lands in history
-  const artifactCandidates = new Map();
-  const cwd = codexProject?.path || (ctx ? ctx.cwd : process.cwd());
-  const generatedBefore = new Set(generatedFiles(resumeId).map((file) => path.resolve(file)));
+  const titleHint = message || userAttachments.map((a) => a.name).join('、');
+  // 请求没指定就用设置里这个身份的默认档；都夹到身份允许的范围
+  const eff = effectiveSettings(ctx);
+  const policy = approvals.resolvePolicy(ctx, { approval: o.codexApproval || eff.approvalPolicy, sandbox: o.codexSandbox || eff.sandbox });
+  // 这一轮的上下文挂在 gen 上：工具中枢与审批桥按 gen 取（池键、相对路径、放不放行都看它）
+  Object.assign(gen, {
+    cwd, home: route.home, approvalPolicy: policy.approvalPolicy, sandbox: policy.sandbox,
+    ctxKey: ctx?.key || 'admin', turnOrigin: o.turnOrigin || null, vizPlatform: o.vizPlatform || null,
+    // 没有发起连接的轮（会话协作转来的、自动修复叫醒的）没人盯着：审批卡 30 分钟没人答就拒掉并停下
+    unattended: !res,
+  });
+  tools.turnStarted(ctx, gen);
+  // 这一轮所用号的额度推送转给前端（rate-limits 事件）：用量环实时走
+  const offLimits = onLimitsChange((id) => { if (id === route.accountId) { const v = cachedLimits(id); if (v) send({ type: 'rate-limits', accountId: id, limits: v }); } });
+  const artifacts = artifactCollector({ cwd, home: route.home, uploads: ctx?.uploads, threadId: resumeId || null });
+  // Codex 自己续跑的轮（排队消息、目标）由认领者按线程主人接住，见 codex/adopt.mjs
+  installAdopter(route.server);
+  const ownerInfo = () => ({ ctx, histDir, project: codexProject, cwd, approvalPolicy: policy.approvalPolicy, sandbox: policy.sandbox, accountId: route.accountId, home: route.home });
+  let threadTools = null;
+  const { callbacks, state } = streamCallbacks({
+    send, gen, cwd, artifacts,
+    meta: { model: codexModel, effort: codexEffort, serviceTier: codexServiceTier, accountId: route.accountId, sandbox: policy.sandbox, approvalPolicy: policy.approvalPolicy },
+    onThread: (tid) => {
+      rememberOwner(tid, ownerInfo());
+      // 新线程登记归属；老会话第一次续聊补登所属号
+      claimThread(ctx, tid, route.accountId);
+      if (resumeId) return;
+      codexHist.ensureConversation(tid, histDir, {
+        projectId: codexProject?.id, projectName: codexProject?.name, titleHint,
+        accountId: route.accountId, tooling: threadTools?.tooling || null,
+      });
+    },
+  });
+  const meta = () => ({
+    contextUsage: state.contextUsage, projectId: codexProject?.id, projectName: codexProject?.name, titleHint, userAttachments,
+  });
 
   try {
-    const codex = await import('../codex.mjs');
-    const r = await codex.runTurn({
-      message: userText,
-      threadId: resumeId,
-      model: codexModel,
-      effort: codexEffort,
-      serviceTier: codexServiceTier,
-      images,
-      cwd,
-      sandbox,
-      browserEnabled: !!ctx?.shell,
-      // 扩展中心注入仅 admin（连接器可能携带主机凭据，Pro/沙箱不吃）。
-      extensions: !!(ctx && ctx.kind === 'admin'),
-      signal: abort.signal,
-      onSession: (tid) => {
-        sessionSent = true;
-        gen.sessionId = tid;
-        send({ type: 'session', sessionId: tid, model: codexModel, effort: codexEffort, serviceTier: codexServiceTier });
-      },
-      onText: (d) => { acc += d; send({ type: 'text', text: d }); },
-      onUsage: (contextUsage) => send({ type: 'context-usage', sessionId: gen.sessionId, contextUsage }),
-      onCommentary: (d, meta = {}) => send({ type: 'commentary', itemId: meta.itemId || '', text: d }),
-      onThinking: (d, meta = {}) => send({
-        type: 'reasoning', itemId: meta.itemId || '', summaryIndex: meta.summaryIndex ?? 0, text: d,
-      }),
-      onTool: (t) => {
-        for (const candidate of pathsFromTool(t, cwd)) artifactCandidates.set(path.resolve(candidate.path), candidate.source);
-        const publicTool = t?.kind === 'dynamic_tool' ? { ...t, contentItems: undefined } : t;
-        send({ type: 'tool', tool: publicTool });
-        // 文件改动落盘（apply_patch 完成）→ 推 fs 事件：打开中的文档预览实时跟盘
-        //（与 Claude 分页同一事件形状，前端 fsSync 共用）。
-        if (t?.kind === 'file_change' && t.status === 'completed') {
-          for (const ch of (Array.isArray(t.changes) ? t.changes : [])) {
-            const p = ch && ch.path ? String(ch.path) : '';
-            if (p) send({ type: 'fs', path: path.isAbsolute(p) ? p : path.resolve(cwd, p) });
-          }
-        }
-      },
-    });
-
-    const convId = r.threadId || resumeId || null;
-    if (!sessionSent && convId) send({ type: 'session', sessionId: convId, model: codexModel, effort: codexEffort, serviceTier: codexServiceTier });
-    for (const file of generatedFiles(convId)) {
-      if (!generatedBefore.has(path.resolve(file))) artifactCandidates.set(path.resolve(file), 'generated');
-    }
-    for (const candidate of pathsFromText(r.text, cwd, 'assistant_link')) {
-      artifactCandidates.set(path.resolve(candidate.path), candidate.source);
-    }
-    const assistantAttachments = [];
-    const artifactRoots = [cwd, ctx?.uploads, convId ? path.join(os.homedir(), '.codex', 'generated_images', convId) : ''].filter(Boolean);
-    for (const [file, source] of artifactCandidates) {
-      const artifact = artifactFor(file, source);
-      if (!artifact) continue;
-      if (!artifactRoots.some((root) => isInside(artifact.path, root))) continue;
-      assistantAttachments.push(artifact);
-      if (assistantAttachments.length >= 12) break;
-    }
-
-    const commonMeta = {
-      contextUsage: r.contextUsage,
-      projectId: codexProject?.id,
-      projectName: codexProject?.name,
-      titleHint: message || userAttachments.map((a) => a.name).join('、'),
-      userAttachments,
-      assistantAttachments,
-    };
-    if (r.status === 'completed' && !r.isError && String(r.text || '').trim()) {
-      if (convId) { try { codexHist.appendTurn(convId, message, r.text || '', histDir, commonMeta); } catch {} }
-      send({ type: 'done', result: r.text || '', status: 'completed', isError: false, cost: 0, sessionId: convId, usage: r.usage || undefined, attachments: assistantAttachments });
-    } else if (r.status === 'interrupted') {
-      const stored = String(r.text || '').trim()
-        ? `${r.text}\n\n*（任务已停止）*`
-        : '*（任务已停止，尚未生成最终答复）*';
-      if (convId) { try { codexHist.appendTurn(convId, message, stored, histDir, commonMeta); } catch {} }
-      send({ type: 'interrupted', result: r.text || '', status: 'interrupted', sessionId: convId, usage: r.usage || undefined, attachments: assistantAttachments });
-    } else {
-      const why = r.errorMsg || 'Codex 未生成最终答复';
-      if (convId && String(r.text || '').trim()) {
-        try { codexHist.appendTurn(convId, message, `${r.text}\n\n*（任务失败：${why}）*`, histDir, commonMeta); } catch {}
-      }
-      send({ type: 'error', status: r.status || 'failed', message: 'Codex 调用失败：' + why, result: r.text || '', sessionId: convId, attachments: assistantAttachments });
-    }
-  } catch (err) {
-    // Disconnect/crash after some text streamed: persist the partial so reopening the
-    // conversation still shows it (needs a known thread id; on turn 1 a pre-id crash
-    // has nowhere to file it — acceptable, nothing was shown either).
-    if (acc.trim() && resumeId) {
+    const planExtra = o.codexMode === 'plan' && codexModel ? { collaborationMode: { mode: 'plan', settings: { model: codexModel } } } : {};
+    // 审批桥一轮一个：卡片挂在 gen 上，这一轮收尾时还挂着的一并收掉；它要先看到这一轮的原始通知（改文件的 diff、resolved 收卡）
+    const approve = approvals.approvalHandler(ctx, { getGen: () => gen, send, signal: gen.abort.signal });
+    const runOnce = async (threadId, tooling, text = attNote + message) => {
+      threadTools = await threadSetup(ctx, { cwd, server: route.server, tooling, resume: !!threadId });
+      // 逐轮上下文只给中枢的线程（要先知道这个线程的工具形态）
+      const additionalContext = tools.turnContext(ctx, gen, threadTools.tooling);
       try {
-        codexHist.appendTurn(resumeId, message, acc + '\n\n*（连接中断，回答到此截断）*', histDir, {
-          projectId: codexProject?.id,
-          projectName: codexProject?.name,
-          titleHint: message || userAttachments.map((a) => a.name).join('、'),
-          userAttachments,
+        return await route.server.runTurn({
+          message: text,
+          threadId,
+          model: codexModel,
+          effort: codexEffort,
+          serviceTier: codexServiceTier,
+          images: (attachments || []).filter((p) => IMAGE_ATTACHMENT.test(p)),
+          cwd,
+          sandbox: policy.sandbox,
+          approvalPolicy: policy.approvalPolicy,
+          thread: threadTools,
+          turn: { ...(additionalContext ? { additionalContext } : {}), ...planExtra },
+          onServerRequest: [
+            tools.toolCallHandler(ctx, () => gen),
+            approve,
+          ],
+          signal: gen.abort.signal,
+          ...callbacks,
+          onNotification: (method, params) => { approve.onNotification(method, params); callbacks.onNotification(method, params); },
+          onUsage: (contextUsage) => { state.contextUsage = contextUsage; callbacks.onUsage(contextUsage); },
         });
-      } catch {}
+      } catch (error) {
+        return { text: '', threadId: threadId || state.threadSeen || null, status: 'failed', isError: true, errorMsg: messageOf(error, 'Codex App Server 调用失败'), usage: null };
+      }
+    };
+
+    let r = await runOnce(resumeId, threadMeta.tooling || null);
+    // 撞线：原号冷却；开着无缝换号就迁到下一个号重跑一次（只换一次，换过去还撞就照实报错）
+    if (limitHit(r) && !gen.abort.signal.aborted) {
+      const tid = r.threadId || resumeId || state.threadSeen || null;
+      const sw = await switchAfterLimit(ctx, { route, threadId: tid, histDir, model: codexModel });
+      if (sw.route) {
+        send({ type: 'account-switch', sessionId: tid, from: route.accountId, to: sw.route.accountId, reason: 'rate-limit' });
+        route = sw.route;
+        ({ model: codexModel, effort: codexEffort, serviceTier: codexServiceTier } = clampFor(route.accountId));
+        installAdopter(route.server);
+        Object.assign(gen, { accountId: route.accountId, home: route.home });
+        artifacts.setHome(route.home);
+        const tooling = tid ? (codexHist.readThreadMeta(tid, histDir)?.tooling || null) : null;
+        // 撞线那一轮的用户消息已经在迁过去的历史里了：再发一遍原文就成了两条，这里只请它接着做
+        r = await runOnce(tid, tooling, tid ? '（上一条消息因为额度用尽没有完成，已换到另一个账号。请接着完成上面那条消息。）' : attNote + message);
+      } else {
+        r = { ...r, limit: sw.limit };
+      }
     }
-    send({ type: 'error', message: 'Codex 调用失败：' + String(err?.message ?? err) });
+
+    // Plan 模式只给出计划（没有正文）是正常完成，不是「Codex 无输出」
+    if (r.status === 'completed' && !String(r.text || '').trim() && state.planText) r = { ...r, text: state.planText, isError: false, errorMsg: '' };
+    // 一轮正常跑完：这个号没撞线（推送里没带撞线信息时冷却也该解开）；凭据失效的号冷却半小时，选号先绕开它
+    if (r.status === 'completed' && !r.isError && route.accountId !== HUB_ID) noteHealthy(route.accountId);
+    if (r.errorInfo === 'unauthorized' && route.accountId !== HUB_ID) markLimited(route.accountId, { until: Date.now() + 30 * 60_000, reason: 'auth' });
+    const convId = r.threadId || resumeId || state.threadSeen || null;
+    if (!state.sessionSent && convId) send({ type: 'session', sessionId: convId, model: codexModel, effort: codexEffort, serviceTier: codexServiceTier, accountId: route.accountId });
+    const assistantAttachments = artifacts.collect(convId, r.text);
+    if (r.contextUsage) state.contextUsage = r.contextUsage;
+    finishTurn({ send, histDir, convId, message, result: r, attachments: assistantAttachments, meta: { ...meta(), assistantAttachments } });
+    // 这一轮实际用的设置记进 sidecar：续聊、会话操作载线程、前端恢复选择器都看它
+    if (convId) codexHist.updateThreadMeta(convId, histDir, { model: codexModel, effort: codexEffort || null, serviceTier: codexServiceTier || null, sandbox: policy.sandbox, approvalPolicy: policy.approvalPolicy });
+    tools.turnEnded(ctx, gen, { text: r.text || '', status: r.status });
+  } catch (err) {
+    finishCrashed({ send, histDir, convId: resumeId || state.threadSeen, message, partial: state.acc, meta: meta(), error: err });
   } finally {
-    clearInterval(hb);
-    genFinish(gen);
-    if (settleGen) settleGen();
-    // Keep a completed Codex event buffer longer than Claude's default: mobile
-    // background/network transitions can easily last several minutes.
-    setTimeout(() => { clearCurrentGenIfMatches(genKey, gen); }, 5 * 60_000).unref?.();
+    offLimits();
+    // 最近使用记在收尾：长轮刚跑完别被空闲回收
+    touch(route.accountId);
+    run.close();
   }
 }

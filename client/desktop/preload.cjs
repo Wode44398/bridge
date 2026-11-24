@@ -25,6 +25,15 @@ const IS_WCO = process.argv.includes('--bridge-wco');
 const IS_QUICK = process.argv.includes('--bridge-quick');
 // 服务控制台窗口（console.html）——bridge 停着时唯一还活着的界面，同样共用这份 preload。
 const IS_CONSOLE = process.argv.includes('--bridge-console');
+// 独立分页窗口（?page=<key>）：主进程通过 additionalArguments 传入，前端据此同步识别并裁剪主页/预载。
+const PAGE_KEY = (() => {
+  const arg = process.argv.find((a) => typeof a === 'string' && a.startsWith('--bridge-page='));
+  return arg ? arg.slice('--bridge-page='.length) : '';
+})();
+const PAGE_ID = (() => {
+  const arg = process.argv.find((a) => typeof a === 'string' && a.startsWith('--bridge-page-id='));
+  return arg ? arg.slice('--bridge-page-id='.length) : '';
+})();
 
 // 界面语言（'zh' | 'en'，机制见 i18n.cjs 顶部）。页面脚本之前同步向主进程要一次：
 // 本地页面（boot / connect / server-setup / console）靠 BridgeDesktop.i18n.lang() 选文案，不用等异步。
@@ -113,10 +122,24 @@ ipcRenderer.on('local-pc:state', (_event, state) => {
     try { fn(state); } catch { /* renderer callback */ }
   }
 });
-// 主窗口焦点 / 可见性（失焦、最小化、藏进托盘）：前端常驻动画据此降帧
+// 主窗口 / 独立分页窗口焦点 / 可见性（失焦、最小化、藏进托盘）：前端常驻动画据此降帧
 const attentionListeners = new Set();
 ipcRenderer.on('window:attention', (_event, payload) => {
   for (const fn of attentionListeners) {
+    try { fn(payload); } catch { /* renderer callback */ }
+  }
+});
+// 独立分页窗口列表变化（打开 / 关闭）：主窗口 Dock 指示点与右键菜单实时跟随
+const pagesChangedListeners = new Set();
+ipcRenderer.on('window:pages-changed', (_event, payload) => {
+  for (const fn of pagesChangedListeners) {
+    try { fn(payload); } catch { /* renderer callback */ }
+  }
+});
+// 跨窗口投递动作（如在独立工作空间窗点「发给 Claude」、或在独立窗点击其它分页的通知横幅）
+const routeActionListeners = new Set();
+ipcRenderer.on('window:route-action', (_event, payload) => {
+  for (const fn of routeActionListeners) {
     try { fn(payload); } catch { /* renderer callback */ }
   }
 });
@@ -528,11 +551,20 @@ contextBridge.exposeInMainWorld('BridgeDesktop', Object.freeze({
     // （connection.isLocal()）时服务端才认得；远端服务端的项目目录要在它自己的文件夹里选。返回 { path } 或 { canceled:true }。
     pickDirectory: (defaultPath) => ipcRenderer.invoke('app:pick-directory', { defaultPath }),
   }),
-  // 把一个对话拖到主窗口外松手：新开一扇只放这个对话的窗口（{ url, key, title, x, y, width, height, bg }，
-  // url 必须与本窗口同源且带 ?solo=<会话 id>；同一个 key 已开着就聚焦它）。
+  // 窗口管理：单对话浮窗（openChat）、独立分页窗口（openPage/listPages/focusPage/closePage/focusMain/routeToPage）与窗口焦点。
   window: Object.freeze({
+    pageKey: PAGE_KEY,
+    pageId: PAGE_ID,
     openChat: (payload) => ipcRenderer.invoke('window:open-chat', payload || {}),
-    // 主窗口当前 { focused, visible }；onAttention 在焦点 / 可见性变化时回调同样的对象（只主窗口有）
+    openPage: (payload) => ipcRenderer.invoke('window:open-page', payload || {}),
+    listPages: () => ipcRenderer.invoke('window:list-pages'),
+    focusPage: (key) => ipcRenderer.invoke('window:focus-page', { key: String(key || '') }),
+    closePage: (key) => ipcRenderer.invoke('window:close-page', { key: String(key || '') }),
+    focusMain: () => ipcRenderer.invoke('window:focus-main'),
+    onPagesChanged: (fn) => subscribe(pagesChangedListeners, fn),
+    routeToPage: (payload) => ipcRenderer.invoke('window:route-to-page', payload || {}),
+    onRouteAction: (fn) => subscribe(routeActionListeners, fn),
+    // 当前窗口 { focused, visible }；onAttention 在焦点 / 可见性变化时回调同样的对象
     attention: () => ipcRenderer.invoke('window:attention'),
     onAttention: (fn) => subscribe(attentionListeners, fn),
   }),

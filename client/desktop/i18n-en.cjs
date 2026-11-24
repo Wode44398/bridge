@@ -486,4 +486,7 @@ module.exports = Object.freeze({
   '这个版本的服务端还不支持在这里设置公网访问': 'This server version doesn’t support setting up public access here',
   '本机服务端返回 {status}': 'The local server returned {status}',
   '本机服务端的旧实例（端口 {port}）没能退出，新配置还没生效。在任务管理器里结束 node.exe 后点重试。': 'The previous local server (port {port}) didn’t shut down, so the new settings haven’t taken effect. End node.exe in Task Manager, then click Retry.',
+
+  // —— 独立分页窗口（page-windows.cjs） ——
+  '工作空间': 'Workspace',
 });

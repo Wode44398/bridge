@@ -39,6 +39,12 @@
          required=false：没相机的设备照常安装，扫码入口退化为「从相册选择」。 -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- Antigravity 原生语音输入：原生 AudioRecord 录音频直发 Gemini（同时保留 WebView getUserMedia 兜底；
+         Chromium AudioManagerAndroid 要求与 RECORD_AUDIO 一并声明 MODIFY_AUDIO_SETTINGS，缺之会误报 NotReadableError）。
+         required=false：没麦克风的设备照常安装。 -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <!-- 「打开方式」要能解析/列出能打开各类文件的第三方 app（Android 11+ 包可见性） -->
     <queries>

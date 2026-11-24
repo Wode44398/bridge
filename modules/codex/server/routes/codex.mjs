@@ -4,13 +4,17 @@
 import { readBody } from '@bridge/core/runtime/body.mjs';
 import * as codexHist from '../codex-history.mjs';
 import * as codexProjects from '../codex-projects.mjs';
-import { requireCtx } from '@bridge/core/runtime/identity.mjs';
+import * as pool from '../pool/index.mjs';
+import { readLimits } from '../pool/limits.mjs';
+import { codexCtxOf } from './common.mjs';
+import { ownsThread, threadAccount, forgetThread } from '../ownership.mjs';
+import { forgetOwner } from '../agents/codex/adopt.mjs';
+import { generatedDir } from '../agents/codex/artifacts.mjs';
 import { writeSseHeaders } from '@bridge/core/runtime/sse.mjs';
-import { getCurrentGen, genWrite, genSubscribe } from '@bridge/core/runtime/gen.mjs';
+import { getCurrentGen, getLiveGens, findGenBySession, genWrite, genSubscribe } from '@bridge/core/runtime/gen.mjs';
 import { realpathSync, statSync } from 'node:fs';
 import { isPathInside, streamFile } from '@bridge/core/runtime/http-file.mjs';
 import { isHtmlFile, respondHtmlSite } from '@bridge/core/runtime/html-site.mjs';
-import os from 'node:os';
 import path from 'node:path';
 
 function streamArtifact(req, res, file, downloadName, download) {
@@ -27,15 +31,12 @@ function streamArtifact(req, res, file, downloadName, download) {
 }
 
 export function registerCodexHistoryRoutes(router, { authOk, identify }) {
-  const codexCtx = (req, res) => {
-    const ctx = requireCtx(identify, req, res);
-    if (!ctx) return null;
-    if (!ctx.allowCodex) {
-      res.writeHead(403, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'Codex 仅对 Pro 用户开放' }));
-      return null;
-    }
-    return ctx;
+  const codexCtx = codexCtxOf(identify);
+  // 会话所属号的 CODEX_HOME（生图目录在那里）。不是自己的会话（台账为准）或号够不着就没有——
+  // 别退回本机账号：那会把管理员线程的生图目录放进成员的取文件白名单
+  const homeOfSession = (ctx, id) => {
+    if (!ownsThread(ctx, id)) return null;
+    return pool.serverForThread(ctx, { accountId: threadAccount(id) })?.home || null;
   };
   const migrateLegacySessions = (ctx) => {
     const hasLoose = codexHist.listConversations(ctx.codexHist).some((session) => !session.projectId);
@@ -44,20 +45,34 @@ export function registerCodexHistoryRoutes(router, { authOk, identify }) {
     codexHist.assignUnassignedProject(ctx.codexHist, workspaceProject);
   };
 
-  const liveGen = (ctx) => getCurrentGen(`codex:${ctx.key}`);
+  const genKey = (ctx) => `codex:${ctx.key}`;
+  const liveGen = (ctx) => getCurrentGen(genKey(ctx));
+  // 指定会话：那个会话最新的一轮（在跑优先，否则刚结束的那轮）；不指定：最新的一轮（老调用点）
+  const genFor = (ctx, sessionId) => (sessionId ? findGenBySession(genKey(ctx), sessionId) : liveGen(ctx));
+  const sessionParam = (req) => {
+    try { return new URL(req.url, 'http://x').searchParams.get('session') || ''; } catch { return ''; }
+  };
 
-  router.on('GET', '/api/codex/usage', async (req, res) => {
+  // 额度：?account=<id> 看那个号（成员只能看共享号）；不给看当前号（成员看第一个共享号）。字段同号池快照里的 limits。
+  router.on('GET', '/api/codex/usage', async (req, res, url) => {
     const ctx = codexCtx(req, res); if (!ctx) return;
-    const { readUsage } = await import('../codex.mjs');
-    const usage = await readUsage();
+    const want = String(url.searchParams.get('account') || '');
+    const snap = await pool.poolSnapshot(ctx);
+    const ids = snap.accounts.map((a) => a.id);
+    const id = want && ids.includes(want) ? want : (ctx.kind === 'admin' ? snap.activeId : ids[0]);
+    const usage = id ? await readLimits(id, { force: ctx.kind === 'admin' && url.searchParams.get('force') === '1' }) : { available: false, buckets: [], updatedAt: null, reason: 'no-account' };
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    res.end(JSON.stringify(usage));
+    res.end(JSON.stringify({ ...usage, accountId: id || null }));
   });
 
   router.on('GET', '/api/codex/active', (req, res) => {
     const ctx = codexCtx(req, res); if (!ctx) return;
     const gen = liveGen(ctx);
     const active = !!(gen && !gen.done);
+    const runs = getLiveGens(genKey(ctx)).map((g) => ({
+      sessionId: g.sessionId || null, projectId: g.projectId || null, accountId: g.accountId || null,
+      userText: g.userText || '', startedAt: g.startedAt || 0, turnId: g.turnId || null,
+    }));
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
       active,
@@ -65,12 +80,13 @@ export function registerCodexHistoryRoutes(router, { authOk, identify }) {
       projectId: active ? (gen.projectId || null) : null,
       userText: active ? (gen.userText || '') : '',
       startedAt: active ? (gen.startedAt || 0) : 0,
+      runs,
     }));
   });
 
   router.on(['GET', 'POST'], '/api/codex/attach', (req, res) => {
     const ctx = codexCtx(req, res); if (!ctx) return;
-    const gen = liveGen(ctx);
+    const gen = genFor(ctx, sessionParam(req));
     if (!gen) { res.writeHead(204); res.end(); return; }
     writeSseHeaders(res);
     genWrite(res, {
@@ -83,9 +99,12 @@ export function registerCodexHistoryRoutes(router, { authOk, identify }) {
     genSubscribe(gen, res);
   });
 
-  router.on('POST', '/api/codex/stop', (req, res) => {
+  router.on('POST', '/api/codex/stop', async (req, res) => {
     const ctx = codexCtx(req, res); if (!ctx) return;
-    const gen = liveGen(ctx);
+    // 带 sessionId 只停那个会话；不带停最新一轮（老调用点）
+    let sid = sessionParam(req);
+    if (!sid) { try { sid = String(JSON.parse(await readBody(req) || '{}').sessionId || ''); } catch {} }
+    const gen = genFor(ctx, sid);
     if (gen && !gen.done) { try { gen.abort.abort(); } catch {} }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true }));
@@ -121,7 +140,8 @@ export function registerCodexHistoryRoutes(router, { authOk, identify }) {
   router.on('GET', '/api/codex/session', (req, res, url) => {
     const ctx = codexCtx(req, res); if (!ctx) return;
     migrateLegacySessions(ctx);
-    const data = codexHist.loadConversation(url.searchParams.get('id') || '', ctx.codexHist);
+    const sid = url.searchParams.get('id') || '';
+    const data = codexHist.loadConversation(sid, ctx.codexHist, { home: homeOfSession(ctx, sid) });
     if (!data) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('not found'); return; }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(data));
@@ -138,7 +158,8 @@ export function registerCodexHistoryRoutes(router, { authOk, identify }) {
       if (id) {
         const conversation = codexHist.loadConversation(id, ctx.codexHist);
         if (!conversation) throw Object.assign(new Error('not found'), { status: 404 });
-        roots.push(path.join(os.homedir(), '.codex', 'generated_images', id));
+        const dir = generatedDir(homeOfSession(ctx, id), id);
+        if (dir) roots.push(dir);
         if (conversation.projectId) {
           const project = codexProjects.getProject(ctx.codexProjects, conversation.projectId);
           if (project) roots.push(codexProjects.authorizeProjectPath(ctx, project.path));
@@ -158,13 +179,18 @@ export function registerCodexHistoryRoutes(router, { authOk, identify }) {
     const ctx = codexCtx(req, res); if (!ctx) return;
     let body; try { body = JSON.parse(await readBody(req)); } catch { res.writeHead(400); res.end('bad json'); return; }
     const id = String(body.id || '');
+    // 先核归属：以前只删 sidecar（不存在也回成功）再按本机账号删线程，成员按 id 就能删掉别人（含桌面版）的线程
+    if (!ownsThread(ctx, id)) { res.writeHead(404, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: '没有这个会话' })); return; }
+    // 在跑的会话先停再删：不然台账先清了、那一轮跑完又把 sidecar 写回来，留下一个删不掉也读不了的条目
+    const running = findGenBySession(`codex:${ctx.key}`, id);
+    if (running && !running.done) { res.writeHead(409, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: '这个会话还在跑，先停下再删' })); return; }
+    const route = pool.serverForThread(ctx, { accountId: threadAccount(id) });
     const ok = codexHist.removeConversation(id, ctx.codexHist);
     let codexDeleted = false;
     if (ok) {
-      try {
-        const codex = await import('../codex.mjs');
-        codexDeleted = await codex.deleteThread(id);
-      } catch {}
+      forgetThread(id);
+      forgetOwner(id);
+      try { if (route?.server) codexDeleted = await route.server.deleteThread(id); } catch {}
     }
     res.writeHead(ok ? 200 : 400, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok, codexDeleted }));

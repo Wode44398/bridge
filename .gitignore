@@ -67,6 +67,8 @@ claude-projects.json
 desktop-lineage-cache.json
 desktop-lineage-cache.json.tmp
 codex-projects.json
+# Codex 号池：注册表、每号的 CODEX_HOME（含 auth.json 登录凭据）、模型中心 hub home、删号留下的会话记录
+/codex/
 agy-projects.json
 /agy/
 # 快照对话：当前那只一次性桶的指针 + 桶本身（用户数据，见 src/claude-quick.mjs）

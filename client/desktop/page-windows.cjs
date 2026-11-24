@@ -1,0 +1,465 @@
+'use strict';
+
+// 独立分页窗口池（?page=<key>）：让任意 bridge 分页可以脱离主窗口独立打开、与主窗口和其他分页并存。
+// 与 ?solo= 单会话轻量窗不同，独立分页窗口挂载完整 preload.cjs、WCO 自绘标题栏、同层浏览器与原生文件桥，
+// 是一等公民桌面窗口。同一个分页键允许多次打开（每次新建一扇窗，级联错位）。
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const BUILTIN_PAGES = Object.freeze(['claude', 'chatgpt', 'agy', 'harness', 'studio', 'files']);
+const PAGE_ALIASES = Object.freeze({
+  vertex: 'studio',
+  gemini: 'studio',
+  dimensio: 'harness',
+  antigravity: 'harness',
+  codex: 'chatgpt',
+});
+const APP_KEY_RE = /^app:[a-z0-9._-]{1,64}:[a-z0-9._-]{1,64}$/i;
+const DEFAULT_SIZE = Object.freeze({ width: 1240, height: 860 });
+const CASCADE_STEP = 36;
+
+function normalizePageKey(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const low = s.toLowerCase();
+  const mapped = PAGE_ALIASES[low] || low;
+  if (BUILTIN_PAGES.includes(mapped)) return mapped;
+  if (APP_KEY_RE.test(s)) return s;
+  return '';
+}
+
+function minSizeForPage(key) {
+  if (key === 'files') return { width: 720, height: 520 };
+  if (String(key).startsWith('app:')) return { width: 760, height: 560 };
+  return { width: 860, height: 620 };
+}
+
+function defaultTitleForPage(key, tr = (s) => s) {
+  switch (key) {
+    case 'claude': return 'Claude';
+    case 'chatgpt': return 'ChatGPT';
+    case 'agy': return 'Antigravity';
+    case 'harness': return 'dimensio';
+    case 'studio': return 'Media Studio';
+    case 'files': return tr('工作空间');
+    default: return 'bridge';
+  }
+}
+
+function buildPageUrl(origin, key) {
+  const base = String(origin || '').replace(/\/+$/, '');
+  const k = normalizePageKey(key);
+  if (!base || !k) return '';
+  return `${base}/?page=${encodeURIComponent(k)}`;
+}
+
+function boundsVisibleOnDisplays(b, displays) {
+  if (!b || !Number.isFinite(b.x) || !Number.isFinite(b.y) || !Array.isArray(displays) || !displays.length) return false;
+  const w = Math.max(200, Number(b.width) || DEFAULT_SIZE.width);
+  return displays.some((d) => {
+    const a = d?.workArea;
+    if (!a) return false;
+    return b.x + w > a.x + 40 && b.x < a.x + a.width - 40 && b.y + 40 > a.y && b.y < a.y + a.height - 40;
+  });
+}
+
+function clampRectToWorkArea(rect, workArea) {
+  if (!workArea) return rect;
+  const width = Math.min(rect.width, workArea.width);
+  const height = Math.min(rect.height, workArea.height);
+  const maxX = workArea.x + Math.max(0, workArea.width - width);
+  const maxY = workArea.y + Math.max(0, workArea.height - height);
+  const x = Math.min(Math.max(rect.x, workArea.x), maxX);
+  const y = Math.min(Math.max(rect.y, workArea.y), maxY);
+  return { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) };
+}
+
+// 计算新分页窗口的初始几何：优先沿用该分页上次保存的位置；首次打开以主窗做 +36 级联；
+// 同分页开第 2、3… 扇窗时按 cascadeIndex 继续级联并钳回 workArea。
+function computePageBounds({
+  key,
+  saved = null,
+  anchorBounds = null,
+  workArea = { x: 0, y: 0, width: 1920, height: 1080 },
+  displays = null,
+  cascadeIndex = 0,
+} = {}) {
+  const min = minSizeForPage(key);
+  const dispList = Array.isArray(displays) && displays.length ? displays : [{ workArea }];
+  let width = DEFAULT_SIZE.width;
+  let height = DEFAULT_SIZE.height;
+  let maximized = false;
+  let x = null;
+  let y = null;
+
+  if (saved && typeof saved === 'object') {
+    const sw = Math.round(Number(saved.width) || 0);
+    const sh = Math.round(Number(saved.height) || 0);
+    if (sw >= min.width && sh >= min.height) { width = sw; height = sh; }
+    maximized = Boolean(saved.maximized) && cascadeIndex === 0;
+    const sx = Math.round(Number(saved.x));
+    const sy = Math.round(Number(saved.y));
+    if (Number.isFinite(sx) && Number.isFinite(sy) && boundsVisibleOnDisplays({ x: sx, y: sy, width, height }, dispList)) {
+      x = sx;
+      y = sy;
+    }
+  }
+
+  const step = Math.max(0, Number(cascadeIndex) || 0);
+  if (x == null || y == null) {
+    if (anchorBounds && Number.isFinite(anchorBounds.x) && Number.isFinite(anchorBounds.y)) {
+      x = anchorBounds.x + CASCADE_STEP * (step + 1);
+      y = anchorBounds.y + CASCADE_STEP * (step + 1);
+    } else {
+      x = workArea.x + Math.round((workArea.width - width) / 2) + CASCADE_STEP * step;
+      y = workArea.y + Math.round((workArea.height - height) / 2) + CASCADE_STEP * step;
+    }
+  } else if (step > 0) {
+    x += CASCADE_STEP * step;
+    y += CASCADE_STEP * step;
+  }
+
+  const clamped = clampRectToWorkArea({ x, y, width, height }, workArea);
+  return { ...clamped, maximized, minWidth: min.width, minHeight: min.height };
+}
+
+function pageKeyForAgentFunc(func) {
+  const f = String(func || '').toLowerCase();
+  if (f === 'agy' || f === 'antigravity') return 'agy';
+  if (f === 'codex' || f === 'chatgpt') return 'chatgpt';
+  if (f === 'dimensio' || f === 'harness') return 'harness';
+  if (f === 'studio') return 'studio';
+  return 'claude';
+}
+
+function pickBestPageRecord(records, key) {
+  const k = normalizePageKey(key);
+  if (!k || !Array.isArray(records)) return null;
+  const alive = records.filter((r) => r && r.key === k && r.win && !r.win.isDestroyed());
+  if (!alive.length) return null;
+  alive.sort((a, b) => (b.lastFocusedAt || 0) - (a.lastFocusedAt || 0) || (b.createdAt || 0) - (a.createdAt || 0));
+  return alive[0];
+}
+
+function createPageWindowManager({
+  BrowserWindow,
+  screen,
+  shell,
+  preloadPath,
+  windowStatePath,
+  appIconPath,
+  serverOrigin,
+  trustedPageUrl,
+  isAttach,
+  hasWco,
+  wcoHeight,
+  themeBg,
+  loadJson,
+  log,
+  redactUrl,
+  t,
+  onChanged,
+}) {
+  const records = new Map(); // id -> { id, key, win, restoredBounds, saveTimer, createdAt, lastFocusedAt }
+  let seq = 0;
+
+  function loadSavedPageState(key) {
+    const all = loadJson(windowStatePath, {});
+    const pages = all && typeof all.pages === 'object' ? all.pages : null;
+    return pages && pages[key] && typeof pages[key] === 'object' ? pages[key] : null;
+  }
+
+  function savePageState(rec) {
+    const w = rec?.win;
+    if (!w || w.isDestroyed() || w.isMinimized()) return;
+    try {
+      const maximized = w.isMaximized() || w.isFullScreen();
+      const b = w.getNormalBounds ? w.getNormalBounds() : w.getBounds();
+      const rb = rec.restoredBounds;
+      if (rb && maximized === rb.maximized
+        && ['x', 'y', 'width', 'height'].every((k) => Math.abs((b[k] ?? 0) - (rb[k] ?? b[k] ?? 0)) <= 4)) return;
+      const prev = loadJson(windowStatePath, {});
+      const pages = prev && typeof prev.pages === 'object' && !Array.isArray(prev.pages) ? { ...prev.pages } : {};
+      pages[rec.key] = { x: b.x, y: b.y, width: b.width, height: b.height, maximized };
+      fs.mkdirSync(path.dirname(windowStatePath), { recursive: true });
+      fs.writeFileSync(windowStatePath, JSON.stringify({ ...prev, pages }, null, 2));
+    } catch { /* 记不住不影响使用 */ }
+  }
+
+  function scheduleSave(rec) {
+    clearTimeout(rec.saveTimer);
+    rec.saveTimer = setTimeout(() => savePageState(rec), 500);
+    rec.saveTimer.unref?.();
+  }
+
+  function list() {
+    const counts = {};
+    const items = [];
+    for (const rec of records.values()) {
+      if (!rec.win || rec.win.isDestroyed()) continue;
+      counts[rec.key] = (counts[rec.key] || 0) + 1;
+      items.push({
+        id: rec.id,
+        key: rec.key,
+        title: rec.win.getTitle() || defaultTitleForPage(rec.key, t),
+        focused: rec.win.isFocused(),
+      });
+    }
+    return { counts, items };
+  }
+
+  function notifyChanged() {
+    try { onChanged?.(list()); } catch {}
+  }
+
+  function focusWindow(w) {
+    if (!w || w.isDestroyed()) return false;
+    try { w.flashFrame(false); } catch {}
+    if (w.isMinimized()) w.restore();
+    w.show();
+    w.focus();
+    return true;
+  }
+
+  function open(sender, payload = {}, anchorWin = null) {
+    const key = normalizePageKey(payload?.key);
+    if (!key) return { ok: false, error: 'invalid page key' };
+    const origin = serverOrigin();
+    if (!origin) return { ok: false, error: 'no server origin' };
+    const url = buildPageUrl(origin, key);
+    if (!url) return { ok: false, error: 'bad url' };
+
+    const senderWin = sender ? BrowserWindow.fromWebContents(sender) : null;
+    const refWin = (senderWin && !senderWin.isDestroyed() ? senderWin : null)
+      || (anchorWin && !anchorWin.isDestroyed() ? anchorWin : null);
+    const anchorBounds = refWin ? refWin.getBounds() : null;
+    let workArea = { x: 0, y: 0, width: 1920, height: 1080 };
+    let displays = [];
+    try {
+      displays = screen.getAllDisplays();
+      const disp = anchorBounds
+        ? screen.getDisplayMatching(anchorBounds)
+        : screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+      if (disp?.workArea) workArea = disp.workArea;
+    } catch {}
+
+    let sameKeyCount = 0;
+    for (const r of records.values()) if (r.key === key && r.win && !r.win.isDestroyed()) sameKeyCount++;
+
+    const bounds = computePageBounds({
+      key,
+      saved: loadSavedPageState(key),
+      anchorBounds,
+      workArea,
+      displays,
+      cascadeIndex: sameKeyCount,
+    });
+
+    const wco = Boolean(hasWco());
+    const bg = /^#[0-9a-f]{6}$/i.test(String(payload?.bg || '')) ? String(payload.bg) : themeBg();
+    const title = String(payload?.title || defaultTitleForPage(key, t)).slice(0, 120);
+    const icon = appIconPath();
+    const id = 'pg-' + (++seq);
+
+    const pw = new BrowserWindow({
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
+      minWidth: bounds.minWidth,
+      minHeight: bounds.minHeight,
+      show: false,
+      title,
+      ...(fs.existsSync(icon) ? { icon } : {}),
+      backgroundColor: bg,
+      autoHideMenuBar: true,
+      ...(wco ? {
+        titleBarStyle: 'hidden',
+        titleBarOverlay: { color: '#00000000', symbolColor: bg === '#100f0d' || bg === '#0a0a0a' || bg === '#1f1f1e' ? '#ebe5d8' : '#5b5b57', height: wcoHeight },
+      } : {}),
+      webPreferences: {
+        preload: preloadPath,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        spellcheck: false,
+        additionalArguments: [
+          `--bridge-page=${key}`,
+          `--bridge-page-id=${id}`,
+          ...(isAttach() ? ['--bridge-attach'] : []),
+          ...(wco ? ['--bridge-wco'] : []),
+        ],
+        backgroundThrottling: true,
+      },
+    });
+    pw.__hasWco = wco;
+    pw.__pageKey = key;
+    pw.__pageId = id;
+    pw.removeMenu();
+
+    const now = Date.now();
+    const rec = {
+      id,
+      key,
+      win: pw,
+      restoredBounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height, maximized: bounds.maximized },
+      saveTimer: null,
+      createdAt: now,
+      lastFocusedAt: now,
+    };
+    records.set(id, rec);
+
+    const guardNav = (event, navUrl) => {
+      if (trustedPageUrl(navUrl)) return;
+      event.preventDefault();
+      if (/^https?:/i.test(navUrl)) shell.openExternal(navUrl).catch(() => {});
+    };
+    pw.webContents.on('will-navigate', guardNav);
+    pw.webContents.on('will-redirect', guardNav);
+    pw.webContents.setWindowOpenHandler(({ url: openUrl }) => {
+      if (/^https?:/i.test(openUrl)) shell.openExternal(openUrl);
+      return { action: 'deny' };
+    });
+    pw.webContents.on('did-finish-load', () => {
+      try { pw.webContents.setZoomFactor(1); } catch {}
+    });
+    pw.webContents.on('render-process-gone', (_e, details) => {
+      log(`[page-win:${key}] 渲染进程退出：${details?.reason}（exitCode ${details?.exitCode}）`);
+    });
+    pw.webContents.on('console-message', (event, ...legacy) => {
+      const level = event?.level ?? legacy[0];
+      if (level !== 'error' && level !== 3) return;
+      const message = String(event?.message ?? legacy[1] ?? '');
+      const source = String(event?.sourceId ?? legacy[3] ?? '');
+      const line = event?.lineNumber ?? legacy[2] ?? '';
+      log(`[page-win:${key}] ${redactUrl(message).slice(0, 400)}${source ? `（${redactUrl(source).slice(-80)}:${line}）` : ''}`);
+    });
+
+    const emitAttention = () => {
+      if (pw.isDestroyed()) return;
+      if (pw.isFocused()) rec.lastFocusedAt = Date.now();
+      try { pw.webContents.send('window:attention', { focused: pw.isFocused(), visible: pw.isVisible() && !pw.isMinimized() }); } catch {}
+    };
+    for (const ev of ['focus', 'blur', 'minimize', 'restore', 'show', 'hide']) pw.on(ev, emitAttention);
+    for (const ev of ['resize', 'move', 'maximize', 'unmaximize']) pw.on(ev, () => scheduleSave(rec));
+
+    pw.on('close', () => {
+      clearTimeout(rec.saveTimer);
+      savePageState(rec);
+    });
+    pw.on('closed', () => {
+      clearTimeout(rec.saveTimer);
+      records.delete(id);
+      notifyChanged();
+    });
+
+    if (bounds.maximized) pw.maximize();
+    pw.once('ready-to-show', () => {
+      if (!pw.isDestroyed()) { pw.show(); pw.focus(); }
+    });
+    pw.loadURL(url).catch((error) => {
+      log(`[page-win:${key}] 加载失败：${error?.message || error}`);
+    });
+    notifyChanged();
+    return { ok: true, id, key };
+  }
+
+  function focusByKey(key) {
+    const k = normalizePageKey(key);
+    const alive = [...records.values()].filter((r) => r.key === k && r.win && !r.win.isDestroyed());
+    if (!alive.length) return { ok: false };
+    // 若最前那扇已经聚焦且有多扇同分页窗，轮换切到下一扇；否则聚焦最近活跃的一扇
+    alive.sort((a, b) => (b.lastFocusedAt || 0) - (a.lastFocusedAt || 0) || (b.createdAt || 0) - (a.createdAt || 0));
+    const pick = alive.length > 1 && alive[0].win.isFocused() ? alive[1] : alive[0];
+    pick.lastFocusedAt = Date.now();
+    return { ok: focusWindow(pick.win), id: pick.id };
+  }
+
+  function closeByKey(key) {
+    const k = normalizePageKey(key);
+    let closed = 0;
+    for (const rec of [...records.values()]) {
+      if (rec.key !== k) continue;
+      if (rec.win && !rec.win.isDestroyed()) {
+        try { rec.win.close(); closed++; } catch {}
+      }
+    }
+    return { ok: true, closed };
+  }
+
+  function closeAll(reason = '') {
+    if (!records.size) return;
+    if (reason) log(`[page-win] 关闭全部独立分页窗口（${reason}，共 ${records.size} 扇）`);
+    for (const rec of [...records.values()]) {
+      clearTimeout(rec.saveTimer);
+      try { if (rec.win && !rec.win.isDestroyed()) rec.win.destroy(); } catch {}
+    }
+    records.clear();
+    notifyChanged();
+  }
+
+  function anyFocused() {
+    for (const rec of records.values()) {
+      const w = rec.win;
+      if (w && !w.isDestroyed() && w.isVisible() && !w.isMinimized() && w.isFocused()) return true;
+    }
+    return false;
+  }
+
+  function findForKey(key) {
+    const rec = pickBestPageRecord([...records.values()], key);
+    return rec ? rec.win : null;
+  }
+
+  function ownsWebContents(wc) {
+    if (!wc) return false;
+    for (const rec of records.values()) {
+      if (rec.win && !rec.win.isDestroyed() && rec.win.webContents === wc) return true;
+    }
+    return false;
+  }
+
+  function broadcast(channel, payload) {
+    for (const rec of records.values()) {
+      if (rec.win && !rec.win.isDestroyed()) {
+        try { rec.win.webContents.send(channel, payload); } catch {}
+      }
+    }
+  }
+
+  function getAllWindows() {
+    const out = [];
+    for (const rec of records.values()) {
+      if (rec.win && !rec.win.isDestroyed()) out.push(rec.win);
+    }
+    return out;
+  }
+
+  return {
+    open,
+    list,
+    focusByKey,
+    closeByKey,
+    closeAll,
+    anyFocused,
+    findForKey,
+    ownsWebContents,
+    broadcast,
+    getAllWindows,
+  };
+}
+
+module.exports = {
+  BUILTIN_PAGES,
+  PAGE_ALIASES,
+  normalizePageKey,
+  minSizeForPage,
+  defaultTitleForPage,
+  buildPageUrl,
+  boundsVisibleOnDisplays,
+  computePageBounds,
+  pageKeyForAgentFunc,
+  pickBestPageRecord,
+  createPageWindowManager,
+};

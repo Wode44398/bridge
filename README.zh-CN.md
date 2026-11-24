@@ -126,10 +126,9 @@ docker compose exec bridge node src/cli.mjs users               # 查看已有�
 | dimensio 分页 | 任一厂商的 key：`ANTHROPIC_API_KEY` / `OPENAI_API_KEY`(+`OPENAI_BASE_URL`) / `GEMINI_API_KEY` / `KIMI_API_KEY` / `ZHIPU_API_KEY` / `QWEN_API_KEY` / `MIMO_API_KEY`；也可以进 dimensio 的设置里填 |
 | Gemini 分页、图像 / 视频 / 语音 / 音乐生成 | 开了 Vertex AI 的 GCP 项目和一份凭据：登录后在「设置 › Agent › Vertex」里上传服务账号 JSON（或自己电脑上 gcloud 生成的 application_default_credentials.json）、填项目 ID 即可，即时生效。也可以照旧用环境变量：`VERTEX_PROJECT`，服务账号 JSON 放进数据卷（如 `docker compose cp key.json bridge:/data/gcp-key.json`）并设 `GOOGLE_APPLICATION_CREDENTIALS=/data/gcp-key.json` |
 | Office 文档预览 | `WITH_OFFICE=1`，然后 `docker compose up -d --build` |
+| ChatGPT · Codex 分页 | 不用装 Codex：VPS 上会自动下载运行组件（第一次用到时从官方源下到数据卷 `/data/.bin/codex`，约 150MB，按固定的 sha256 校验，只下一次；离线部署把官方压缩包 `codex-app-server-package-<目标>.tar.gz` 放进 `/data/.bin/codex/`，或构建时 `WITH_CODEX_CLI=1` 直接装进镜像）。加 ChatGPT 账号走设备码登录：先在 ChatGPT 网页「设置 › 安全」里打开设备码登录 |
 
 以下功能依赖桌面系统或原主机环境，在 Linux 服务器上不可用：手机操控、本机 / 远程桌面操控、dimensio 的「本机模型」、删除进回收站。
-
-公开版首发不带 ChatGPT · Codex 分页。
 
 ## 日常维护
 

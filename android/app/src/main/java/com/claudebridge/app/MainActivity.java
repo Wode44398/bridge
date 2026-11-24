@@ -12,6 +12,7 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import android.database.Cursor;
+import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -95,6 +96,23 @@ public class MainActivity extends Activity {
     private static final int AGENT_NOTIF_ID = 7001;   // 固定 id：agent 进度快照（更新即替换、不堆叠）
 
     private WebView web;
+    // 系统启动画面（API 31+）：退场监听里接管它，等网页首帧画出（AndroidStore.bootPainted）再撤——
+    // 网页首帧画的是同一枚标记、同一个位置（index.html 问 splashMarkUnit 要大小），交接时画面不变。
+    private android.window.SplashScreenView splashView;
+    private float splashUnitSent = 0f;   // 已经告诉网页的标记大小（splashMarkUnit），启动画面交过来时核对
+    /** res/drawable/ic_splash_mark.xml 里标记相对 108 画布的缩放（两处必须一致） */
+    static final float SPLASH_MARK_SCALE = 0.8f;
+
+    /** 启动画面上标记每个 108 网格单位多少 dp。系统把启动图标视图的边长对应到画布中间那 72 格（自适应图标的可见区），
+        「无底色图标」的视图边长是 starting_surface_icon_size × 1.2（AOSP SplashscreenContentDrawer 的 NO_BACKGROUND_SCALE）。 */
+    private float splashUnitFor(float iconDp) { return iconDp / 72f * SPLASH_MARK_SCALE; }
+    private float splashIconDpGuess() {
+        try {
+            int id = Resources.getSystem().getIdentifier("starting_surface_icon_size", "dimen", "android");
+            if (id != 0) return Resources.getSystem().getDimension(id) / getResources().getDisplayMetrics().density * 1.2f;
+        } catch (Exception ignored) {}
+        return 192f;
+    }
     private ValueCallback<Uri[]> fileCallback;
     private boolean fileChooserPhotos;   // 本次选择走的是系统照片选择器（不记「上次所在文件夹」）
     // 文件选择器「上次所在文件夹」：记在 pref pickDir，下次经 EXTRA_INITIAL_URI 直接打开到那里。
@@ -104,6 +122,11 @@ public class MainActivity extends Activity {
     private static final String EXT_STORAGE_AUTH = "com.android.externalstorage.documents";
     private static final int CAMERA_PERM = 1006;      // 「扫一扫」相机运行时权限
     private PermissionRequest pendingCameraRequest;    // 等系统权限弹窗结果的 WebView 相机请求
+    private static final int AUDIO_PERM = 1022;        // Antigravity 原生语音输入 WebView 麦克风运行时权限
+    private PermissionRequest pendingAudioRequest;     // 等系统权限弹窗结果的 WebView 麦克风请求
+    private static final int VOICE_PERM = 1023;        // Antigravity 原生录音器（VoiceRecorder）运行时权限
+    private VoiceRecorder voiceRec;                    // 原生 AudioRecord 录音器（前端经 window.BridgeVoice 驱动）
+    private volatile String pendingVoiceToken = null;  // 等权限弹窗结果时要开始的原生录音 token
     private static final int SCAN_PERM = 1012;         // 原生「扫一扫」相机（ScanCamera）的运行时权限
     private ScanCamera scanCam;                        // 原生扫码相机（前端经 window.BridgeScan 驱动）
     private String pendingScanCam = null;              // 等权限弹窗结果时要开的相机
@@ -379,6 +402,29 @@ public class MainActivity extends Activity {
         FloatingShellService.refreshNotification(this);
     }
 
+    /** 撤掉系统启动画面。网页首帧和它是同一个画面，原地撤就行；短淡出只为万一某些系统改过启动图标的排版、两边差一点时不跳 */
+    private boolean pagePainted = false;
+    /** 网页里画好了不等于屏幕上有了：WebView 要再合成一帧才真把它显示出来（慢机上能差出三百毫秒），这时撤启动画面
+        会露一下空的暖墨底。等 WebView 报「这一刻的页面可以画了」，再隔两帧撤 */
+    private void releaseSplashWhenDrawn() {
+        if (web == null) { dropSplash(); return; }
+        try {
+            web.postVisualStateCallback(1, new WebView.VisualStateCallback() {
+                @Override public void onComplete(long id) { web.postOnAnimation(() -> web.postOnAnimation(MainActivity.this::dropSplash)); }
+            });
+        } catch (Exception e) { dropSplash(); }
+    }
+
+    private void dropSplash() {
+        runOnUiThread(() -> {
+            final android.window.SplashScreenView v = splashView;
+            if (v == null) return;
+            splashView = null;
+            try { v.animate().alpha(0f).setDuration(60).withEndAction(v::remove).start(); }
+            catch (Exception e) { try { v.remove(); } catch (Exception ignored) {} }
+        });
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -386,12 +432,29 @@ public class MainActivity extends Activity {
         // 全进程崩溃上报：任何未捕获异常把堆栈 POST 回 PC 记日志（无 adb 也能远程定位手机端崩溃）。
         PhoneControlService.installCrashReporter(this);
 
+        if (Build.VERSION.SDK_INT >= 31) {
+            getSplashScreen().setOnExitAnimationListener(v -> {
+                splashView = v;
+                // 网页多半已经按估算的大小画好了首帧（它问得比启动画面交过来早）；量出来不一样（改过启动画面排版的系统）就让它改
+                try {
+                    View icon = v.getIconView();
+                    if (icon != null && icon.getWidth() > 0) {
+                        float u = splashUnitFor(icon.getWidth() / getResources().getDisplayMetrics().density);
+                        if (splashUnitSent > 0 && Math.abs(u - splashUnitSent) > splashUnitSent * 0.01f && web != null)
+                            web.evaluateJavascript("window.__bootMarkFix&&window.__bootMarkFix(" + u + ")", null);
+                        splashUnitSent = u;
+                    }
+                } catch (Exception ignored) {}
+                if (pagePainted) releaseSplashWhenDrawn();   // 网页比启动画面交过来还早就画好了
+                v.postDelayed(this::dropSplash, 2500);   // 网页一直没报首帧也不许一直挡着
+            });
+        }
+
         web = new WebView(this);
         web.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        // WebView 默认白底：不设的话冷启动在「系统启动窗（已改成 #0A0A0A）」和「页面首帧」
-        // 之间还会插一帧白，白闪只堵住了一半。与 @color/bridge_boot 同值。
-        web.setBackgroundColor(0xFF0A0A0A);
+        // WebView 默认白底：不设的话冷启动在「系统启动窗」和「页面首帧」之间会插一帧白。与 @color/bridge_boot 同值。
+        web.setBackgroundColor(0xFF0F0E0C);
         setContentView(web);
 
         WebSettings s = web.getSettings();
@@ -427,6 +490,8 @@ public class MainActivity extends Activity {
                 if (uri == null || !APP_HOST.equals(uri.getHost())) return null;
                 // 本地工作空间文件原生流式（带 Range）：B6 让本地大视频/PDF/office 不走整段 base64。
                 if ("/__localfile".equals(uri.getPath())) return serveLocalFile(req, uri);
+                // Antigravity 原生语音输入 WAV 临时流式读取（零拷贝传回前端 Blob）。
+                if ("/__localvoice".equals(uri.getPath())) return voiceRec != null ? voiceRec.serve(uri.getQueryParameter("id")) : notFoundResp();
                 String path = uri.getPath();
                 if (path == null || path.equals("/")) path = "/app/index.html";
                 if (path.endsWith("/")) path += "index.html";
@@ -480,17 +545,38 @@ public class MainActivity extends Activity {
         });
 
         web.setWebChromeClient(new WebChromeClient() {
-            // 「扫一扫」登录网页版：前端 getUserMedia 开相机 → WebView 在这问宿主要不要给。
-            // 只放相机（RESOURCE_VIDEO_CAPTURE）、只给本地 appassets 源；麦克风等其它资源一律拒。
-            // 系统级 CAMERA 运行时权限没拿到时先挂起请求、弹系统授权框，结果在 onRequestPermissionsResult 里兑现。
+            // 「扫一扫」相机（RESOURCE_VIDEO_CAPTURE）与 Antigravity 原生语音输入麦克风（RESOURCE_AUDIO_CAPTURE）：
+            // 前端 getUserMedia → WebView 在这问宿主要不要给。只给本地 appassets 源，其它资源一律拒。
+            // 系统级运行时权限没拿到时先挂起请求、弹系统授权框，结果在 onRequestPermissionsResult 里兑现。
             @Override
             public void onPermissionRequest(final PermissionRequest request) {
                 boolean wantsCam = false;
-                for (String r : request.getResources()) if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) wantsCam = true;
+                boolean wantsMic = false;
+                for (String r : request.getResources()) {
+                    if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) wantsCam = true;
+                    else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) wantsMic = true;
+                }
                 Uri origin = request.getOrigin();
-                if (!wantsCam || origin == null || !APP_HOST.equals(origin.getHost())) { request.deny(); return; }
+                if ((!wantsCam && !wantsMic) || origin == null || !APP_HOST.equals(origin.getHost())) {
+                    request.deny();
+                    return;
+                }
+                if (wantsMic && !wantsCam) {
+                    if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        request.grant(new String[]{ PermissionRequest.RESOURCE_AUDIO_CAPTURE });
+                        return;
+                    }
+                    if (pendingAudioRequest != null) { try { pendingAudioRequest.deny(); } catch (Exception ignored) {} }
+                    pendingAudioRequest = request;
+                    requestPermissions(new String[]{ android.Manifest.permission.RECORD_AUDIO }, AUDIO_PERM);
+                    return;
+                }
                 if (checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                    request.grant(new String[]{ PermissionRequest.RESOURCE_VIDEO_CAPTURE });
+                    if (wantsMic && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        request.grant(new String[]{ PermissionRequest.RESOURCE_VIDEO_CAPTURE, PermissionRequest.RESOURCE_AUDIO_CAPTURE });
+                    } else {
+                        request.grant(new String[]{ PermissionRequest.RESOURCE_VIDEO_CAPTURE });
+                    }
                     return;
                 }
                 if (pendingCameraRequest != null) { try { pendingCameraRequest.deny(); } catch (Exception ignored) {} }
@@ -500,6 +586,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPermissionRequestCanceled(PermissionRequest request) {
                 if (pendingCameraRequest == request) pendingCameraRequest = null;
+                if (pendingAudioRequest == request) pendingAudioRequest = null;
             }
 
             @Override
@@ -570,6 +657,9 @@ public class MainActivity extends Activity {
         // 「扫一扫」原生相机：网页相机拿不到超广角 / 长焦（WebView 不给变焦能力），这里直接开 Camera2，见 ScanCamera
         scanCam = new ScanCamera(this, web);
         web.addJavascriptInterface(new BridgeScan(), "BridgeScan");
+        // Antigravity 原生语音输入：直接走 AudioRecord 录 16kHz PCM WAV，规避 WebView AudioManagerAndroid 误报 NotReadableError
+        voiceRec = new VoiceRecorder(this, web);
+        web.addJavascriptInterface(new BridgeVoice(), "BridgeVoice");
         UploadService.onChange = new java.lang.ref.WeakReference<>(upKick);
 
         // 恢复已授权的本地工作空间根列表（持久 URI 权限在 onActivityResult 里 take 过，重启仍有效）；
@@ -681,7 +771,9 @@ public class MainActivity extends Activity {
         if (p.endsWith(".wav")) return "audio/wav";
         if (p.endsWith(".m4a")) return "audio/mp4";
         if (p.endsWith(".aac")) return "audio/aac";
-        if (p.endsWith(".ogg") || p.endsWith(".opus")) return "audio/ogg";
+        if (p.endsWith(".ogg") || p.endsWith(".oga") || p.endsWith(".opus")) return "audio/ogg";
+        if (p.endsWith(".weba")) return "audio/webm";
+        if (p.endsWith(".amr")) return "audio/amr";
         if (p.endsWith(".flac")) return "audio/flac";
         if (p.endsWith(".mov")) return "video/quicktime";
         if (p.endsWith(".m4v")) return "video/x-m4v";
@@ -2274,6 +2366,40 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void again() { scanCam.again(); }
     }
 
+    /** Antigravity 原生语音输入的 JS 桥：start(token) / stop(token) / cancel(token) / level() / release(id)。
+        事件经 window.__bridgeVoice 回网页（started / stopped / autostop / error）。 */
+    public class BridgeVoice {
+        @JavascriptInterface public int version() { return 1; }
+        @JavascriptInterface public void start(String token) {
+            if (token == null || token.isEmpty()) return;
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                pendingVoiceToken = null;
+                voiceRec.start(token);
+                return;
+            }
+            pendingVoiceToken = token;
+            runOnUiThread(() -> requestPermissions(new String[]{ android.Manifest.permission.RECORD_AUDIO }, VOICE_PERM));
+        }
+        @JavascriptInterface public void stop(String token) {
+            if (token != null && token.equals(pendingVoiceToken)) {
+                pendingVoiceToken = null;
+                voiceRec.emitStoppedEmpty(token);
+                return;
+            }
+            voiceRec.stop(token);
+        }
+        @JavascriptInterface public void cancel(String token) {
+            if (token == null || token.equals(pendingVoiceToken)) pendingVoiceToken = null;
+            voiceRec.cancel(token);
+        }
+        @JavascriptInterface public float level() {
+            return voiceRec != null ? voiceRec.level() : 0.04f;
+        }
+        @JavascriptInterface public void release(String id) {
+            if (voiceRec != null) voiceRec.releaseFile(id);
+        }
+    }
+
     public class NativeStore {
         private final SharedPreferences sp;
         NativeStore(SharedPreferences sp) { this.sp = sp; }
@@ -2581,6 +2707,28 @@ public class MainActivity extends Activity {
             }).start();
         }
 
+        // 「分享」文字：触屏选中文字后工具条里的「分享」（lib/selection/touch.js），走系统 ACTION_SEND 文本
+        @JavascriptInterface public void shareText(String text) {
+            if (text == null || text.isEmpty()) return;
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(Intent.ACTION_SEND);
+                    i.setType("text/plain");
+                    i.putExtra(Intent.EXTRA_TEXT, text);
+                    Intent chooser = Intent.createChooser(i, L.t(MainActivity.this, "分享", "Share"));
+                    chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(chooser);
+                } catch (Exception e) { Toast.makeText(MainActivity.this, L.t(MainActivity.this, "分享失败", "Couldn’t share"), Toast.LENGTH_SHORT).show(); }
+            });
+        }
+        /** 读屏（TalkBack 一类「触摸浏览」）开着没有：开着时页面不接管长按选字，交还系统的选择。 */
+        @JavascriptInterface public boolean touchExploration() {
+            try {
+                android.view.accessibility.AccessibilityManager am = (android.view.accessibility.AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
+                return am != null && am.isEnabled() && am.isTouchExplorationEnabled();
+            } catch (Exception e) { return false; }
+        }
+
         // —— 视频播放器桥（VideoPlayer.svelte）——
         // setOrientation('landscape')：转横屏 + 沉浸隐藏系统栏（manifest 已配 configChanges，
         // 转屏不会重建 activity/WebView）；'portrait'：竖片全屏——方向不锁，只沉浸隐藏系统栏；
@@ -2649,6 +2797,10 @@ public class MainActivity extends Activity {
         /** 相机运行时权限是否已给（PairScan 判断 getUserMedia 被拒是「没给相机」还是「变焦能力没给」）。 */
         @JavascriptInterface public boolean cameraGranted() {
             return checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+        }
+        /** 麦克风运行时权限是否已给（Antigravity 原生语音输入诊断用）。 */
+        @JavascriptInterface public boolean micGranted() {
+            return checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
         }
         // haptic('text'|'done'|'error'|'heavy'|'click'|'tick')：text 是流式吐字的
         // 极轻脉冲，done 是克制的双段收尾；其余沿用系统预置触觉。
@@ -2823,6 +2975,24 @@ public class MainActivity extends Activity {
                     c.setSystemBarsAppearance(light ? mask : 0, mask);
                 } catch (Exception ignored) {}
             });
+        }
+
+        /** 开机入场：系统启动画面上月桥标记每个 108 网格单位多少 dp（= 网页 css px）。网页问得比启动画面交过来早，
+            先按系统尺寸算；交过来量出来不一样时再经 __bootMarkFix 改（见启动画面退场监听）。 */
+        @JavascriptInterface public float splashMarkUnit() {
+            if (Build.VERSION.SDK_INT < 31) return 0f;   // 没有系统启动画面：网页按自己的大小画
+            if (splashUnitSent <= 0) splashUnitSent = splashUnitFor(splashIconDpGuess());
+            return splashUnitSent;
+        }
+
+        /** 开机入场：网页首帧（与启动画面同一个画面）已经画出来，可以撤掉启动画面了 */
+        @JavascriptInterface public void bootPainted() {
+            runOnUiThread(() -> { pagePainted = true; if (splashView != null) releaseSplashWhenDrawn(); });
+        }
+
+        /** 开机入场：镜头穿过门洞那一拍的轻触感（系统关了触感就不震） */
+        @JavascriptInterface public void hapticTick() {
+            runOnUiThread(() -> { try { if (web != null) web.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK); } catch (Exception ignored) {} });
         }
 
         /** 隐藏/恢复系统状态栏：助手球展开输入/回复大窗口时隐藏，让球+卡片接管更干净；回休眠恢复。 */
@@ -3227,8 +3397,14 @@ public class MainActivity extends Activity {
     protected void onStop() {
         super.onStop();
         actStopped = true;
+        if (voiceRec != null) voiceRec.cancel(null);
         boolean inPip = Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode();
         if (!inPip && pipExitAt > 0 && SystemClock.uptimeMillis() - pipExitAt < 1500) { pipExitAt = 0; dispatchPip(false, true); }
+    }
+    @Override
+    protected void onDestroy() {
+        if (voiceRec != null) voiceRec.shutdown();
+        super.onDestroy();
     }
     // 自动进小窗开着时，app 自己调起的外部页面（分享、打开方式、设壁纸、文件管理器、选文件…）不算「用户离开」：
     // 带 FLAG_ACTIVITY_NO_USER_ACTION，系统就不回调 onUserLeaveHint，Android 12+ 的 auto-enter 也不触发
@@ -3292,6 +3468,26 @@ public class MainActivity extends Activity {
                 if (ok) req.grant(new String[]{ PermissionRequest.RESOURCE_VIDEO_CAPTURE });
                 else req.deny();   // 前端拿到 NotAllowedError → 提示去系统设置开相机 / 改走相册选图
             } catch (Exception ignored) {}
+            return;
+        }
+        if (requestCode == AUDIO_PERM) {
+            PermissionRequest req = pendingAudioRequest;
+            pendingAudioRequest = null;
+            if (req == null) return;
+            boolean ok = grantResults != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            try {
+                if (ok) req.grant(new String[]{ PermissionRequest.RESOURCE_AUDIO_CAPTURE });
+                else req.deny();   // 前端拿到 NotAllowedError → 提示去系统设置开麦克风
+            } catch (Exception ignored) {}
+            return;
+        }
+        if (requestCode == VOICE_PERM) {
+            String tok = pendingVoiceToken;
+            pendingVoiceToken = null;
+            if (tok == null) return;
+            boolean ok = grantResults != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (ok) voiceRec.start(tok);
+            else if (voiceRec != null) voiceRec.emitError(tok, "NotAllowedError", "RECORD_AUDIO denied");
             return;
         }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);

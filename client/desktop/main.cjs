@@ -15,6 +15,7 @@ const { getLru, setLru } = require('./bounded-map.cjs');
 const { appendRotatingLog } = require('./rotating-log.cjs');
 const { createCdpProxy } = require('./cdp-proxy.cjs');
 const { createTrayMenu, toNativeTemplate } = require('./tray-menu.cjs');
+const { createPageWindowManager, pageKeyForAgentFunc } = require('./page-windows.cjs');
 // 界面语言（简体中文默认 / English）：t(中文原文) 按当前语言出文案。机制与本地页面怎么接见 i18n.cjs 顶部。
 const i18n = require('./i18n.cjs');
 const { t } = i18n;
@@ -193,6 +194,9 @@ let deviceRegHold = '';
 let deviceRegHoldAt = 0;
 const DEVICE_REG_HOLD_RETRY_MS = 10 * 60_000;
 const holdDeviceReg = (origin) => { deviceRegHold = origin || ''; deviceRegHoldAt = Date.now(); };
+// 最近一次登记为什么没成（目前只记服务端明说的「已被吊销」）：device:refresh 带回给网页，网页据此提示用户重新登录，
+// 不然切换账号后电脑悄悄登记不上、界面毫无动静。每次登记开跑时清掉。
+let deviceRegRefusal = null;
 let localPcModulePromise = null;
 let localPcBannerTimer = null;
 let localPcIndicator = null;
@@ -407,8 +411,12 @@ async function setServerConnection(payload) {
   const ownToken = spec.kind === 'managed' ? String(serverConfig().token || '') : '';
   if (!saveServerChoice(server)) return { ok: false, error: t('写不进配置，看 desktop.log') };
   log(`[server] 改连 ${server.kind === 'managed' ? '本机服务端' : server.origin}`);
-  // 换了服务器：设备通道断开（令牌按 origin 各存一份，回到旧服务器时还认），本机服务端子进程按需停/起
-  if (before !== serverOrigin()) { deviceAgent?.stop('换了服务器'); deviceAgent?.forgetGrants(); }
+  // 换了服务器：设备通道断开（令牌按 origin 各存一份，回到旧服务器时还认），本机服务端子进程按需停/起，旧服的独立分页窗口一并收掉
+  if (before !== serverOrigin()) {
+    pageWinMgr?.closeAll('换了服务器');
+    deviceAgent?.stop('换了服务器');
+    deviceAgent?.forgetGrants();
+  }
   if (server.kind === 'remote') stopOwnRuntime({ token: ownToken }).catch((error) => log('[server] 停本机服务端失败：' + error.message));
   refreshTray();
   if (server.kind === 'managed' && !isServerInitialized()) {
@@ -454,6 +462,7 @@ function send(channel, payload) {
 
 function broadcast(channel, payload) {
   send(channel, payload);
+  pageWinMgr?.broadcast(channel, payload);
   if (quickWin && !quickWin.isDestroyed()) quickWin.webContents.send(channel, payload);
   // 服务控制台是掉线时唯一还活着的界面，运行时/健康状态必须也发给它。
   if (consoleWin && !consoleWin.isDestroyed()) consoleWin.webContents.send(channel, payload);
@@ -974,6 +983,7 @@ async function ensureDeviceRegistered(opts = {}) {
   if (deviceRegBusy) return opts.fromPage ? deviceRegBusy.catch(() => null).then(() => ensureDeviceRegistered(opts)) : deviceRegBusy;
   const { force = false, fromPage = false, cookieSwitch = false } = opts;
   deviceRegBusy = (async () => {
+    deviceRegRefusal = null;
     const origin = serverOrigin();
     if (!origin || !serverHas('devices')) return null;   // 服务端没有设备通道（Muse 现行版等）
     const me = await whoAmI(origin);
@@ -998,7 +1008,13 @@ async function ensureDeviceRegistered(opts = {}) {
     } catch (error) { log('[device] 登记失败：' + error.message); return null; }
     if (res.status === 404) { log('[device] 这台服务端还不支持设备（旧版 bridge），跳过登记'); return null; }
     // 409 = 这台电脑在这次登录之后被吊销过：重新登录前不再自动登记（S2-4），页面重新加载（比如重新登录后）或托盘里点一下再试
-    if (res.status === 409) { holdDeviceReg(origin); log('[device] 登记被拒：这台电脑已被吊销，重新登录后才能再登记'); return null; }
+    if (res.status === 409) {
+      const j = await res.json().catch(() => null);
+      holdDeviceReg(origin);
+      deviceRegRefusal = { reason: 'revoked', message: String(j?.error || '这台电脑已被吊销：重新登录后才能再登记') };
+      log('[device] 登记被拒：这台电脑已被吊销，重新登录后才能再登记');
+      return null;
+    }
     if (!res.ok) { log('[device] 登记被拒：HTTP ' + res.status); return null; }
     const j = await res.json().catch(() => null);
     if (!j || !j.token || !j.device?.id) return null;
@@ -1893,8 +1909,8 @@ async function warmWorkspace(locationId = 'primary') {
   setTimeout(step, 0);
 }
 
-async function chooseWorkspaceLocation() {
-  const result = await dialog.showOpenDialog(win, {
+async function chooseWorkspaceLocation(ownerWin = null) {
+  const result = await dialog.showOpenDialog(ownerWin || win, {
     title: t('添加到 Bridge 的位置'),
     buttonLabel: t('添加此文件夹'),
     properties: ['openDirectory', 'createDirectory'],
@@ -2143,10 +2159,10 @@ async function workspaceWriteB64(payload = {}) {
   return { ok: true, rel, name: path.basename(target) };
 }
 
-async function importWorkspaceSelection(payload = {}, directory = false) {
+async function importWorkspaceSelection(payload = {}, directory = false, ownerWin = null) {
   const dest = nativeWorkspacePayload(payload, { writable: true });
   await assertWorkspacePath(dest);
-  const result = await dialog.showOpenDialog(win, {
+  const result = await dialog.showOpenDialog(ownerWin || win, {
     title: directory ? t('选择要导入的文件夹') : t('选择要导入的文件'),
     buttonLabel: t('导入'),
     properties: directory ? ['openDirectory'] : ['openFile', 'multiSelections'],
@@ -2295,12 +2311,12 @@ async function workspaceRecent(payload = {}) {
   return { items, native: true };
 }
 
-async function exportWorkspaceFile(payload = {}) {
+async function exportWorkspaceFile(payload = {}, ownerWin = null) {
   const hit = nativeWorkspacePayload(payload, { allowRoot: false });
   await assertWorkspacePath(hit);
   const stat = await fsp.stat(hit.target);
   if (!stat.isFile()) throw new Error(t('只能另存文件'));
-  const result = await dialog.showSaveDialog(win, {
+  const result = await dialog.showSaveDialog(ownerWin || win, {
     title: t('另存到电脑'),
     defaultPath: path.basename(hit.target),
     buttonLabel: t('保存'),
@@ -3000,12 +3016,29 @@ async function startBridgeNow() {
   return finishBridgeUp(kind);
 }
 
-// 主窗口从本地页（启动页 / 设置向导）切到服务端页面：先把当前页淡出，避免生硬的白屏跳转。
+// 服务端页面的第一帧是开机入场「穿月」的首帧：暖墨底 + 月桥标记（web/index.html 的 #boot-cover，同一个大小与位置）。
+// 切过去之前先把本地页淡成同一个画面，切换那一下画面不变，接着就是入场演出。
+const BOOT_INK = '#0f0e0c';
+const BOOT_COVER_JS = `(() => {
+  const u = Math.min(innerWidth, innerHeight) < 600 ? 1.9 : 1.7, S = 108 * u, m = -54 * u + 'px';
+  const c = document.createElement('div');
+  c.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:${BOOT_INK};opacity:0;transition:opacity .24s cubic-bezier(.4,0,.2,1);pointer-events:none';
+  c.innerHTML = '<svg viewBox="0 0 108 108" width="' + S + '" height="' + S + '" style="position:absolute;left:50%;top:50%;margin:' + m + ' 0 0 ' + m + '">'
+    + '<defs><linearGradient id="bcr" x1="0" y1="55" x2="0" y2="75.4" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#F3EEE4" stop-opacity=".58"/><stop offset="1" stop-color="#F3EEE4" stop-opacity=".12"/></linearGradient></defs>'
+    + '<g fill="none" stroke="#F3EEE4"><path d="M35 55A19 19 0 0 1 73 55" stroke-width="7.4"/><path d="M23 55H85" stroke-width="2.2" stroke-linecap="round"/>'
+    + '<path d="M72.651 58.625A19 19 0 0 1 35.349 58.625" stroke="url(#bcr)" stroke-width="2.8" stroke-linecap="round"/></g></svg>';
+  document.documentElement.appendChild(c);
+  requestAnimationFrame(() => requestAnimationFrame(() => { c.style.opacity = '1'; }));
+})()`;
+
+// 主窗口从本地页（启动页 / 设置向导）切到服务端页面：先淡成入场首帧（见 BOOT_COVER_JS），再切。
 async function switchMainToBridge() {
   if (!win || win.isDestroyed()) return;
   try {
-    await win.webContents.insertCSS('html{transition:opacity .24s ease !important;opacity:0 !important}');
-    await new Promise((resolve) => setTimeout(resolve, 260));
+    // 两页之间若有空白帧，露出来的也是同一个暖墨
+    win.setBackgroundColor(BOOT_INK);
+    await win.webContents.executeJavaScript(BOOT_COVER_JS);
+    await new Promise((resolve) => setTimeout(resolve, 280));
   } catch { /* 页面可能已经不在，直接切 */ }
   try {
     await win.loadURL(bridgeUrl());
@@ -3088,6 +3121,7 @@ async function recreateMainWindow(reason) {
   const old = win;
   if (!old || old.isDestroyed()) return;
   log('[window] 换主窗口：' + reason);
+  pageWinMgr?.closeAll('主窗口形态切换');
   const visible = old.isVisible() && !old.isMinimized();
   let url = '';
   try { url = old.webContents.getURL(); } catch {}
@@ -3455,9 +3489,10 @@ async function pumpLayered(entry, targetId) {
   } finally { entry.inflight = false; }
 }
 
-// 谁能收画面 / 发输入：主窗（面板）与「这台电脑上的浏览器」窗口里的画布页。别的窗口（Quick Ask、卡片窗、对话窗）一概不认。
+// 谁能收画面 / 发输入：主窗、独立分页窗口（面板）与「这台电脑上的浏览器」窗口里的画布页。别的窗口（Quick Ask、卡片窗、对话窗）一概不认。
 function layeredSinkKind(sender) {
   if (win && !win.isDestroyed() && sender === win.webContents) return 'main';
+  if (pageWinMgr?.ownsWebContents(sender)) return 'page';
   if (deviceBrowserWin && !deviceBrowserWin.isDestroyed() && sender === deviceBrowserWin.webContents) return 'device';
   return '';
 }
@@ -4757,7 +4792,9 @@ function saveWindowState() {
     if (restoredBounds && maximized === restoredBounds.maximized
       && ['x', 'y', 'width', 'height'].every((k) => Math.abs((b[k] ?? 0) - (restoredBounds[k] ?? b[k] ?? 0)) <= 4)) return;
     fs.mkdirSync(path.dirname(WINDOW_STATE_PATH), { recursive: true });
-    fs.writeFileSync(WINDOW_STATE_PATH, JSON.stringify({ ...b, maximized }, null, 2));
+    const prev = loadJson(WINDOW_STATE_PATH, {});
+    const next = prev && typeof prev === 'object' ? { ...prev, ...b, maximized } : { ...b, maximized };
+    fs.writeFileSync(WINDOW_STATE_PATH, JSON.stringify(next, null, 2));
   } catch { /* 记不住不影响用 */ }
 }
 function scheduleSaveWindowState() {
@@ -4813,9 +4850,10 @@ function reloadMainIfStranded() {
   win.loadURL(bridgeUrl()).catch(() => {});
 }
 
-function windowAttention() {
-  if (!win || win.isDestroyed()) return { focused: false, visible: false };
-  return { focused: win.isFocused(), visible: win.isVisible() && !win.isMinimized() };
+function windowAttention(targetWin = win) {
+  const w = targetWin && !targetWin.isDestroyed() ? targetWin : null;
+  if (!w) return { focused: false, visible: false };
+  return { focused: w.isFocused(), visible: w.isVisible() && !w.isMinimized() };
 }
 
 // opts（只有 recreateMainWindow 用）：show = 建好要不要亮出来（沿用旧窗口的可见性）；url = 直接载这个服务端页面而不是启动页
@@ -4860,6 +4898,7 @@ function createWindow(opts = null) {
       backgroundThrottling: true,
     },
   });
+  win.__hasWco = wco;
   win.removeMenu();
   // 宿主 UI 恒定 zoom 1。Chromium 按 origin 存 zoom 且同 session 共享，万一有谁
   // （面板缩放、误触 Ctrl+滚轮）把这个 origin 缩过，这里每次加载都拨回来。
@@ -5942,10 +5981,12 @@ const agentPublicState = () => ({ ...agentCounts, notify: notifyTasksEnabled() }
 function announceAgentEvent(event) {
   const info = agentNotificationFor(event);
   if (!info) return;
-  // 人就在窗口前面：界面本身已经把结果摆在那儿了，弹窗只是噪音（与手机端 notify.js 同一条规矩）。
-  const watching = !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused();
+  // 人就在主窗口或任意独立分页窗口前面：界面本身已经把结果摆在那儿了，弹窗只是噪音（与手机端 notify.js 同一条规矩）。
+  const mainWatching = !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused();
+  const watching = mainWatching || Boolean(pageWinMgr?.anyFocused());
   if (watching) return;
-  if (event.kind === 'ask') { try { win?.flashFrame(true); } catch {} }   // 任务栏闪烁：通知被静音也还有这一路
+  const flashWin = pageWinMgr?.findForKey(pageKeyForAgentFunc(event.func)) || win;
+  if (event.kind === 'ask') { try { flashWin?.flashFrame(true); } catch {} }   // 任务栏闪烁：通知被静音也还有这一路
   if (!notifyTasksEnabled() || !Notification.isSupported()) return;
   try {
     log(`[agent] 通知：${info.title} · ${event.func}/${event.sessionId || '?'}`);
@@ -5956,14 +5997,17 @@ function announceAgentEvent(event) {
   } catch (error) { log('[agent] 通知失败：' + error.message); }
 }
 
-// 点通知 → 亮窗 + 让前端跳到那一轮（前端没接这个事件时也至少把窗口带到面前）。
+// 点通知 → 优先亮出对应分页的独立窗口，其次亮主窗，并让前端跳到那一轮。
 function openAgentSession(func, sessionId) {
-  if (!win || win.isDestroyed()) return;
-  try { win.flashFrame(false); } catch {}
-  if (win.isMinimized()) win.restore();
-  win.show();
-  win.focus();
-  send('agent:open-session', { func: String(func || ''), sessionId: String(sessionId || '') });
+  const targetKey = pageKeyForAgentFunc(func);
+  const pw = pageWinMgr?.findForKey(targetKey);
+  const target = (pw && !pw.isDestroyed()) ? pw : (win && !win.isDestroyed() ? win : null);
+  if (!target) return;
+  try { target.flashFrame(false); } catch {}
+  if (target.isMinimized()) target.restore();
+  target.show();
+  target.focus();
+  try { target.webContents.send('agent:open-session', { func: String(func || ''), sessionId: String(sessionId || '') }); } catch {}
 }
 
 let agentWatching = false;
@@ -6161,6 +6205,17 @@ function surfaceWindow() {
 
 // 让前端做一件事。前端没接（还没加载完 / 旧前端）时至少窗口被亮了出来，不会崩。
 function sendShortcutAction(action, payload = {}) {
+  if (action === 'new-session') {
+    const cw = pageWinMgr?.findForKey('claude');
+    if (cw && !cw.isDestroyed()) {
+      try { cw.flashFrame(false); } catch {}
+      if (cw.isMinimized()) cw.restore();
+      cw.show();
+      cw.focus();
+      try { cw.webContents.send('shortcut:action', { action, ...payload }); } catch {}
+      return;
+    }
+  }
   surfaceWindow();
   send('shortcut:action', { action, ...payload });
 }
@@ -6434,6 +6489,44 @@ function escalateQuick(sessionId, func) {
 // session（cookie / localStorage 共享）。同一个会话再拖一次 = 聚焦已开的那扇窗，不重复开。
 const chatWindows = new Map();   // 会话 id -> BrowserWindow
 const cardWindows = new Set();   // 无边框卡片窗口的 webContents id：cardwin:ctl 只认它们
+// 独立分页窗口池（page-windows.cjs）：每个独立打开的分页是一扇完整能力的 BrowserWindow，同分页可多开。
+let pageWinMgr = null;
+function ensurePageWinMgr() {
+  if (pageWinMgr) return pageWinMgr;
+  pageWinMgr = createPageWindowManager({
+    BrowserWindow,
+    screen: require('electron').screen,
+    shell,
+    preloadPath: path.join(__dirname, 'preload.cjs'),
+    windowStatePath: WINDOW_STATE_PATH,
+    appIconPath,
+    serverOrigin,
+    trustedPageUrl,
+    isAttach,
+    hasWco: () => WCO_ENABLED && serverHas('wco'),
+    wcoHeight: WCO_HEIGHT,
+    themeBg,
+    loadJson,
+    log,
+    redactUrl,
+    t,
+    onChanged: (snapshot) => broadcast('window:pages-changed', snapshot),
+  });
+  return pageWinMgr;
+}
+function routeToPageWindow(payload = {}) {
+  const key = String(payload?.key || '');
+  const mgr = ensurePageWinMgr();
+  const pw = key ? mgr.findForKey(key) : null;
+  const target = (pw && !pw.isDestroyed()) ? pw : (win && !win.isDestroyed() ? win : null);
+  if (!target) return { ok: false };
+  try { target.flashFrame(false); } catch {}
+  if (target.isMinimized()) target.restore();
+  target.show();
+  target.focus();
+  try { target.webContents.send('window:route-action', { ...payload, routedTo: pw ? 'page' : 'main' }); } catch {}
+  return { ok: true, routedTo: pw ? 'page' : 'main' };
+}
 // 卡片窗口自己的窗控（card-window-preload.cjs）：只作用于发消息的那扇卡片窗口
 function cardWindowCtl(e, action) {
   if (!cardWindows.has(e.sender.id)) return false;
@@ -6542,20 +6635,26 @@ function registerIpc() {
   ipcMain.handle('i18n:set-lang', (_e, lang) => ({ ok: applyUiLang(lang), lang: i18n.getLang() }));
   ipcMain.handle('app:version', () => currentVersion());
   ipcMain.handle('window:open-chat', (e, payload) => openChatWindow(e.sender, payload || {}));
+  ipcMain.handle('window:open-page', (e, payload) => ensurePageWinMgr().open(e.sender, payload || {}, win));
+  ipcMain.handle('window:list-pages', () => ensurePageWinMgr().list());
+  ipcMain.handle('window:focus-page', (_e, payload) => ensurePageWinMgr().focusByKey(payload?.key));
+  ipcMain.handle('window:close-page', (_e, payload) => ensurePageWinMgr().closeByKey(payload?.key));
+  ipcMain.handle('window:focus-main', () => ({ ok: surfaceWindow() }));
+  ipcMain.handle('window:route-to-page', (_e, payload) => routeToPageWindow(payload || {}));
   ipcMain.handle('cardwin:ctl', (e, action) => cardWindowCtl(e, String(action || '')));
-  // 主窗口有没有焦点 / 看不看得见（变化时另推 'window:attention'），前端常驻动画据此降帧
-  ipcMain.handle('window:attention', () => windowAttention());
+  // 当前窗口有没有焦点 / 看不看得见（变化时另推 'window:attention'），前端常驻动画据此降帧
+  ipcMain.handle('window:attention', (e) => windowAttention(BrowserWindow.fromWebContents(e.sender) || win));
   // 前端主题变化时同步 WCO 窗控按钮配色（深色壁纸→白 glyph，浅色内容页→深 glyph）。
   // 顺带同步窗口 backgroundColor：拖拽改窗口大小时新露出的那一条是这个色（页面还没画到），
   // 恒为浅色的话暗色主题下每次缩放都闪一道白边。
   ipcMain.handle('chrome:overlay', (e, opts) => {
-    // 哪个窗口的页面发来的就改哪个窗口的底色（主窗口 / 服务控制台 / 「访问信息」小窗）；窗控叠层只有主窗口有
+    // 哪个窗口的页面发来的就改哪个窗口的底色与 WCO 窗控配色（主窗口 / 独立分页窗口 / 服务控制台 / 「访问信息」小窗）
     const target = BrowserWindow.fromWebContents(e.sender) || win;
     if (!target || target.isDestroyed()) return false;
     try {
       if (opts?.bg && /^#[0-9a-f]{6}$/i.test(String(opts.bg))) target.setBackgroundColor(String(opts.bg));
-      if (!winWco || target !== win) return true;
-      win.setTitleBarOverlay({
+      if (!target.__hasWco) return true;
+      target.setTitleBarOverlay({
         color: String(opts?.color || '#00000000'),
         symbolColor: String(opts?.symbolColor || '#5b5b57'),
         height: WCO_HEIGHT,
@@ -6760,7 +6859,10 @@ function registerIpc() {
   ipcMain.handle('device:refresh', (_e, payload) => {
     deviceRegHold = '';
     noteDevicePage(payload);
-    return ensureDeviceRegistered({ fromPage: true }).then((link) => ({ ok: Boolean(link), state: deviceAgent?.status() || null }));
+    // 没登记上且服务端说了原因（被吊销）：带上 reason / message，网页据此提示；老网页只看 ok，多出的字段无妨
+    return ensureDeviceRegistered({ fromPage: true }).then((link) => ({
+      ok: Boolean(link), state: deviceAgent?.status() || null, ...(!link && deviceRegRefusal ? deviceRegRefusal : {}),
+    }));
   });
   // 页面启动拿到身份后报一次当前账号：归属对不上就改登记。不解「被吊销后暂停登记」——没有登记、又在暂停里的不登记。
   ipcMain.handle('device:sync', (_e, payload) => {
@@ -6854,7 +6956,7 @@ function registerIpc() {
   // 前端离开某个位置（换位置 / 关掉文件面板）：收掉它的目录监听（只对非递归监听的位置有意义，见 ensureWorkspaceWatch）
   ipcMain.handle('workspace:release', (_e, locationId) => releaseWorkspaceWatches(String(locationId || '')));
   ipcMain.handle('workspace:locations', () => publicWorkspaceLocations());
-  ipcMain.handle('workspace:add-location', () => chooseWorkspaceLocation());
+  ipcMain.handle('workspace:add-location', (e) => chooseWorkspaceLocation(BrowserWindow.fromWebContents(e.sender) || win));
   ipcMain.handle('workspace:remove-location', (_e, locationId) => removeWorkspaceLocation(locationId));
   ipcMain.handle('workspace:mkdir', (_e, payload) => workspaceMkdir(payload));
   ipcMain.handle('workspace:create-file', (_e, payload) => workspaceCreateFile(payload));
@@ -6871,11 +6973,11 @@ function registerIpc() {
   ipcMain.handle('workspace:write-text', (_e, payload) => workspaceWriteText(payload));
   ipcMain.handle('workspace:write-b64', (_e, payload) => workspaceWriteB64(payload));
   ipcMain.handle('workspace:search', (_e, payload) => searchWorkspaceNative(payload));
-  ipcMain.handle('workspace:import-files', (_e, payload) => importWorkspaceSelection(payload, false));
-  ipcMain.handle('workspace:import-directory', (_e, payload) => importWorkspaceSelection(payload, true));
+  ipcMain.handle('workspace:import-files', (e, payload) => importWorkspaceSelection(payload, false, BrowserWindow.fromWebContents(e.sender) || win));
+  ipcMain.handle('workspace:import-directory', (e, payload) => importWorkspaceSelection(payload, true, BrowserWindow.fromWebContents(e.sender) || win));
   ipcMain.handle('workspace:import-paths', (_e, payload) => importWorkspacePaths(payload));
   ipcMain.handle('workspace:recent', (_e, payload) => workspaceRecent(payload));
-  ipcMain.handle('workspace:save-as', (_e, payload) => exportWorkspaceFile(payload));
+  ipcMain.handle('workspace:save-as', (e, payload) => exportWorkspaceFile(payload, BrowserWindow.fromWebContents(e.sender) || win));
   ipcMain.handle('workspace:dir-sizes', (e, payload) => workspaceDirSizes(e.sender, payload));
   ipcMain.handle('clipboard:write-files', (_e, payload) => writeWorkspaceClipboard(payload));
   ipcMain.handle('clipboard:paste-workspace', (_e, payload) => pasteWorkspaceClipboard(payload));
@@ -7230,6 +7332,7 @@ app.on('before-quit', () => {
   if (healthTimer) { clearInterval(healthTimer); healthTimer = null; }
   try { if (quickWin && !quickWin.isDestroyed()) quickWin.destroy(); } catch {}
   try { if (consoleWin && !consoleWin.isDestroyed()) consoleWin.destroy(); } catch {}
+  try { pageWinMgr?.closeAll('退出'); } catch {}
   try { deviceAgent?.stop('退出'); deviceAgent?.dispose(); } catch {}
   try { hideLocalPcIndicator(); } catch {}
   try { loadLocalPcModule().then((m) => m.shutdownDesktop?.()).catch(() => {}); } catch {}

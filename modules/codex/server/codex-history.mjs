@@ -33,8 +33,8 @@ function attachmentKind(name = '') {
   return 'file';
 }
 
-function legacyGeneratedAttachments(id) {
-  const dir = path.join(os.homedir(), '.codex', 'generated_images', id);
+function legacyGeneratedAttachments(id, home) {
+  const dir = path.join(home || path.join(os.homedir(), '.codex'), 'generated_images', id);
   try {
     return readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => {
       const file = path.join(dir, entry.name);
@@ -77,6 +77,9 @@ export function listConversations(dir = HIST) {
         mtime: st.mtimeMs,
         projectId: j.projectId || null,
         projectName: j.projectName || '',
+        accountId: j.accountId || null,
+        parentId: j.parentId || null,
+        archived: j.archived === true,
       });
     } catch {}
   }
@@ -84,7 +87,9 @@ export function listConversations(dir = HIST) {
 }
 
 // Same shape as the Claude/Vertex /api/session response so the phone UI can reuse it.
-export function loadConversation(id, dir = HIST) {
+// home：会话所属号的 CODEX_HOME（生图目录在那里），不给 = 本机 ~/.codex
+// home 不给（内部调用）= 本机 ~/.codex；给 null = 不补生图（不是本人的会话：别把别人线程的生图清单带出来）
+export function loadConversation(id, dir = HIST, { home } = {}) {
   if (!ID_RE.test(id)) return null;
   const f = fileFor(id, dir);
   if (!existsSync(f)) return null;
@@ -99,13 +104,16 @@ export function loadConversation(id, dir = HIST) {
       };
     });
     const knownPaths = new Set(messages.flatMap((m) => m.attachments || []).map((item) => path.resolve(item.path || '')));
-    const generated = legacyGeneratedAttachments(id).filter((item) => !knownPaths.has(path.resolve(item.path)));
+    const generated = (home === null ? [] : legacyGeneratedAttachments(id, home)).filter((item) => !knownPaths.has(path.resolve(item.path)));
     const lastAssistant = messages.findLast?.((m) => m.role === 'assistant')
       || [...messages].reverse().find((m) => m.role === 'assistant');
     if (lastAssistant && generated.length) lastAssistant.attachments = (lastAssistant.attachments || []).concat(generated);
     return {
       projectId: j.projectId || null,
       projectName: j.projectName || '',
+      accountId: j.accountId || null,
+      parentId: j.parentId || null,
+      last: { model: j.model || null, effort: j.effort || null, serviceTier: j.serviceTier || null, sandbox: j.sandbox || null, approvalPolicy: j.approvalPolicy || null },
       messages,
       contextUsage: j.contextUsage || null,
     };
@@ -116,6 +124,63 @@ export function loadConversation(id, dir = HIST) {
 // guessed thread_id, and treats a deleted/unknown id as "start fresh").
 export function owns(id, dir = HIST) {
   return ID_RE.test(id) && existsSync(fileFor(id, dir));
+}
+
+// 拿到 thread id 就先占位：sidecar 是 owns() 的凭据，首轮还没跑完 bridge 就重启的话，
+// 没有它下一条消息会另开新线程。已存在就不动，正文仍由 appendTurn 在轮末写。
+export function ensureConversation(id, dir = HIST, meta = {}) {
+  if (!ID_RE.test(id)) return false;
+  const f = fileFor(id, dir);
+  if (existsSync(f)) return false;
+  try { mkdirSync(dir, { recursive: true }); } catch {}
+  const now = Date.now();
+  writeJson(f, {
+    id,
+    title: meta.titleHint ? String(meta.titleHint).replace(/\s+/g, ' ').slice(0, 60) : '',
+    created: now,
+    updated: now,
+    turns: [],
+    ...(meta.projectId ? { projectId: meta.projectId, projectName: meta.projectName || '' } : {}),
+    ...pickThreadMeta(meta),
+  });
+  return true;
+}
+
+// 线程级的元数据（不是对话正文）：所属账号、工具形态、分叉来源。只收这几个键，免得调用方把别的东西写进来。
+// 线程级元数据。model / effort / serviceTier / sandbox / approvalPolicy = 上一轮实际用的（续聊、会话操作载线程、前端恢复选择器都看它）
+const THREAD_META_KEYS = ['accountId', 'tooling', 'parentId', 'forkedFromTurnId', 'model', 'effort', 'serviceTier', 'sandbox', 'approvalPolicy'];
+function pickThreadMeta(meta = {}) {
+  const out = {};
+  for (const k of THREAD_META_KEYS) if (meta[k] != null && meta[k] !== '') out[k] = String(meta[k]).slice(0, 200);
+  return out;
+}
+
+/** sidecar 里的线程元数据（accountId / tooling / parentId…）；会话不存在返回 null。 */
+export function readThreadMeta(id, dir = HIST) {
+  if (!ID_RE.test(id)) return null;
+  try {
+    const j = JSON.parse(readFileSync(fileFor(id, dir), 'utf8'));
+    const out = {};
+    for (const k of THREAD_META_KEYS) if (j[k] != null) out[k] = j[k];
+    return out;
+  } catch { return null; }
+}
+
+/** 改线程元数据（换号迁移、补标记）；值为 null 删掉该键。会话不存在返回 false。 */
+export function updateThreadMeta(id, dir = HIST, patch = {}) {
+  if (!ID_RE.test(id)) return false;
+  const f = fileFor(id, dir);
+  if (!existsSync(f)) return false;
+  try {
+    const j = JSON.parse(readFileSync(f, 'utf8'));
+    for (const k of THREAD_META_KEYS) {
+      if (!Object.hasOwn(patch, k)) continue;
+      if (patch[k] == null || patch[k] === '') delete j[k];
+      else j[k] = String(patch[k]).slice(0, 200);
+    }
+    writeJson(f, j);
+    return true;
+  } catch { return false; }
 }
 
 export function appendTurn(id, userText, agentText, dir = HIST, meta = {}) {
@@ -173,4 +238,43 @@ export function assignProject(id, dir = HIST, project) {
 export function removeConversation(id, dir = HIST) {
   if (!ID_RE.test(id)) return false;
   try { rmSync(fileFor(id, dir), { force: true }); return true; } catch { return false; }
+}
+
+function editConversation(id, dir, fn) {
+  if (!ID_RE.test(id)) return false;
+  const f = fileFor(id, dir);
+  if (!existsSync(f)) return false;
+  try {
+    const j = JSON.parse(readFileSync(f, 'utf8'));
+    fn(j);
+    j.updated = Date.now();
+    writeJson(f, j);
+    return true;
+  } catch { return false; }
+}
+
+/** 改标题（用户改名）。 */
+export function setTitle(id, dir = HIST, title = '') {
+  return editConversation(id, dir, (j) => { j.title = String(title).replace(/\s+/g, ' ').slice(0, 60); j.customTitle = true; });
+}
+
+/** 归档 / 取消归档（会话列表据此分开显示）。 */
+export function setArchived(id, dir = HIST, archived = true) {
+  return editConversation(id, dir, (j) => { if (archived) j.archived = true; else delete j.archived; });
+}
+
+/** 回退后只留前 keepTurns 轮（每轮 = 一问一答两条）。 */
+export function truncateTurns(id, dir = HIST, keepTurns = 0) {
+  return editConversation(id, dir, (j) => { j.turns = (j.turns || []).slice(0, Math.max(0, keepTurns) * 2); });
+}
+
+/** 分叉时把父会话的轮次抄给新会话（新会话已用 ensureConversation 占位）。 */
+export function copyTurns(fromId, toId, dir = HIST) {
+  if (!ID_RE.test(fromId)) return false;
+  let src;
+  try { src = JSON.parse(readFileSync(fileFor(fromId, dir), 'utf8')); } catch { return false; }
+  return editConversation(toId, dir, (j) => {
+    j.turns = Array.isArray(src.turns) ? src.turns.slice() : [];
+    if (src.contextUsage) j.contextUsage = src.contextUsage;
+  });
 }

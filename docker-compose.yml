@@ -26,6 +26,7 @@ services:
       args:
         WITH_OFFICE: ${WITH_OFFICE:-0}
         WITH_CLAUDE_CLI: ${WITH_CLAUDE_CLI:-0}
+        WITH_CODEX_CLI: ${WITH_CODEX_CLI:-0}
     image: bridge-server:local
     restart: unless-stopped
     # 只把 bridge 用得到的变量传进容器（agent 在容器里跑命令看得见环境变量——隧道 token 之类的别给它）。
@@ -48,6 +49,9 @@ services:
       MIMO_API_KEY: ${MIMO_API_KEY:-}
       VERTEX_PROJECT: ${VERTEX_PROJECT:-}
       GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}
+      # Codex 运行组件：0 = 不自动下载（离线部署把官方压缩包放进数据卷 /data/.bin/codex/）；额外的下载源（镜像站 URL 模板）排在官方源前面
+      BRIDGE_CODEX_CLI_DOWNLOAD: ${BRIDGE_CODEX_CLI_DOWNLOAD:-}
+      BRIDGE_CODEX_CLI_SOURCES: ${BRIDGE_CODEX_CLI_SOURCES:-}
     ports:
       - "${BRIDGE_BIND:-127.0.0.1}:${BRIDGE_PUBLISH_PORT:-8787}:8787"
     volumes:

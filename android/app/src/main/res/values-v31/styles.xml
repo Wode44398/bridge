@@ -1,15 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Android 12+ 的启动画面由系统统一接管（SplashScreen），windowBackground 不再决定
-         启动窗外观，必须给这组 windowSplashScreen* 才管用——只改上面那份的话，12 以上
-         依旧走系统默认（跟随主题的浅色底 + 图标），白闪照旧。
-         这里用平台属性直接写，不引 androidx.core.splashscreen：本模块刻意零依赖
-         （见 app/build.gradle 注释），而我们只需要「换个底色」这一件事。
-         图标不覆写 windowSplashScreenAnimatedIcon，保持系统默认取应用图标——新的自适应
-         图标底色本就是同族深棕黑，落在 #0A0A0A 上是连续的。 -->
+    <!-- Android 12+ 的启动画面由系统接管（SplashScreen）：暖墨底 + 只有月桥本体的标记（不要瓦片，落在同色底上会多一圈圆）。
+         它就是开机入场「穿月」的第一帧：网页首帧（index.html）问原生要这枚标记在屏幕上的实际大小
+         （MainActivity.splashMarkUnit），按同一大小、同一位置画出来，首帧画好才撤掉启动画面（bootPainted），交接时画面不变。
+         图标底色与背景同色：系统按「无底色图标」排版。用平台属性直接写，不引 androidx.core.splashscreen（本模块刻意零依赖）。 -->
     <style name="Bridge.App" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/bridge_boot</item>
         <item name="android:windowSplashScreenBackground">@color/bridge_boot</item>
         <item name="android:windowSplashScreenIconBackgroundColor">@color/bridge_boot</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_mark</item>
     </style>
 </resources>

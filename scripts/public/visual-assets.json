@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "commit": "ba20a5889cc16738eb81ecf94b846db145e51a67",
+  "commit": "9fb4d7143eb6924a30665809aa2b5166cb50c59b",
   "files": {
     "web/src/visuals/assets/icons/workspace.png": "8c5b79e540afa594dee7e089d7649ff95f3d33e88f5eb2422c1c5a03056dab1c",
     "web/src/visuals/assets/mascot/claude-小人-举旗.svg": "08235c2cff5779633adbe2d23ca6fa5817de8989afd0431abdfd2b8247518e63",
@@ -30,7 +30,7 @@
     "web/src/visuals/figma-glass/tb-orb44-dark.png": "7c7636c450c6e3783d66c613eba6d63c710f1e3d0b55a2651e6b545f4a527080",
     "web/src/visuals/figma-glass/tb-orb44-light.png": "b20867a947cf8399ac2ae380b0b6390b1a3802dbf86311b6a4629c9b723c1db5",
     "web/src/visuals/fonts.css": "7bd4d636911d1a541f7c4c397805740b52d1fa5e96f480cbe83e81cc82b48894",
-    "web/src/visuals/fonts/agy/material-symbols-rounded-agy.woff2": "cd960ea2336e177cacb296b2a959d43e34a75ba1aa0e51d0beaa61d93be669c5",
+    "web/src/visuals/fonts/agy/material-symbols-rounded-agy.woff2": "f56e404d669b5dc2c46aa0bfd4f67889e6292a5b6934e8cb022b0628c4f75d1e",
     "web/src/visuals/fonts/anthropic-mono.woff2": "733058e04b14288752355e2095676b645d0db7f252e575ef0f085c81572c43bf",
     "web/src/visuals/fonts/anthropic-sans.woff2": "1c98b0a3e14b9e57436d3a2bcc9c6f0c9483d30ec7356a5368ab6f0828e424b3",
     "web/src/visuals/fonts/anthropic-serif.woff2": "55ac354a8885bfc60bc6fb71690c8dd9fcaa319ef40e0733d173e0fa38f35cca",
