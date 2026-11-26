@@ -5,10 +5,10 @@
 // 发到哪：11-24 起发布并进开源库 Wode44398/bridge（源码与安装包同一个库，Release 的标签就是开源库里那次同步的提交）。
 // 发之前开源库必须已有同名标签 v<version>（bridge-oss 里同步、提交、打标签、推送）；没有就拒发——gh 会在默认分支
 // 最新提交上自动打标签，Release 就对不上源码了。确实要先发包再补源码时加 --allow-untagged。
-// 过渡期（--legacy-repo，默认 Wode44398/claude-bridge-releases）：装着旧版的服务端还在问旧库的
-// releases/latest/download/latest.json，所以正式版发完，再往旧库建一个同名 Release、只放这份公开版 latest.json
-// （镜像都指向新库；服务端与客户端的下载白名单只认 GitHub 域名、不认仓库，旧版照样下得动）。旧库已有这一版的完整
-// 发布就不动它。手机 App 的历史条目新库没有时也从旧库的 Latest 清单补。旧库归档前用 --legacy-repo none 关掉。
+// 旧发布库 Wode44398/claude-bridge-releases 11-24 已归档（Latest 停在 2026.11.24.0643，装着更早版本的先升到它、再改问新库），
+// 所以默认不再碰旧库。--legacy-repo <owner/repo>：正式版发完往那个库建同名 Release、只放这份公开版 latest.json（镜像都
+// 指向新库；服务端与客户端的下载白名单只认 GitHub 域名、不认仓库），那个库已有这一版的完整发布就不动它；手机 App 的
+// 历史条目新库没有时也从它的 Latest 清单补。只在又要给一个旧发布库续命时用。
 //
 // 读 <dist>\latest.json（make-installer.ps1 写的；-OutDir 出到别处就用 --dist 指过去）：
 // tag = v<version>，资产 = 安装包 + latest.json 里列的离线包（文件在 client\dist\modules）+ 一份公开版 latest.json。
@@ -49,7 +49,7 @@ const MANIFEST_ONLY = argv.includes('--manifest-only');
 // --prerelease：发成 GitHub 预发布（标题带 Beta、不占 releases/latest；只认正式版的更新检查和群公告都不会把它当新版）
 const PRERELEASE = argv.includes('--prerelease');
 const REPO = opt('repo', 'Wode44398/bridge');
-const LEGACY_ARG = String(opt('legacy-repo', 'Wode44398/claude-bridge-releases') || '');
+const LEGACY_ARG = String(opt('legacy-repo', '') || '');
 const LEGACY = /^(none|off|false)?$/i.test(LEGACY_ARG) || LEGACY_ARG.toLowerCase() === REPO.toLowerCase() ? '' : LEGACY_ARG;
 const ALLOW_UNTAGGED = argv.includes('--allow-untagged');
 const DIST = path.resolve(opt('dist', path.join(CLIENT_ROOT, 'dist')));

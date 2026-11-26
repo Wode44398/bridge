@@ -28,8 +28,8 @@ import path from 'node:path';
 import { config } from '../config/index.mjs';
 import { DATA_ROOT, PROGRAM_ROOT } from './paths.mjs';
 
-// 11-24 起发布从 claude-bridge-releases 迁到开源库 Wode44398/bridge。过渡期每次发版 publish-github 仍往旧库放一份只含
-// latest.json 的同名 Release（镜像指向新库），装着旧版、还在问旧库的服务端照样升得上来；升上来就改问这里。
+// 11-24 起发布从 claude-bridge-releases 迁到开源库 Wode44398/bridge，旧库已归档、Latest 停在 2026.11.24.0643（这一版起
+// 问这里）。装着更早版本的服务端问旧库，先升到 0643，再从这里升到最新——两步，不会卡住。
 export const DEFAULT_CLIENT_FEED = 'https://github.com/Wode44398/bridge/releases/latest/download/latest.json';
 const FEED_OK_MS = 6 * 3600_000;
 const FEED_FAIL_MS = 30 * 60_000;
