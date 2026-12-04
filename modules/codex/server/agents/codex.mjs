@@ -16,14 +16,14 @@ import { openCodexGen, runLimits } from './codex/gen.mjs';
 import { artifactCollector, kindOf } from './codex/artifacts.mjs';
 import { streamCallbacks } from './codex/stream.mjs';
 import { finishTurn, finishCrashed } from './codex/finish.mjs';
-import { limitHit, switchAfterLimit } from './codex/switch.mjs';
+import { limitHit, switchAfterLimit, moveOffFrozen } from './codex/switch.mjs';
 import { threadSetup } from './codex/thread-setup.mjs';
 import { CODEX_MODEL_DEFAULT, CODEX_EFFORT_DEFAULT } from '@bridge/core/config/capabilities.mjs';
 import { clampTurn, modelsFor, cachedModels } from '../models/catalog.mjs';
 import { noteHealthy, markLimited, onLimitsChange, cachedLimits } from '../pool/limits.mjs';
 import { touch } from '../pool/hosts.mjs';
 import { installAdopter, rememberOwner } from './codex/adopt.mjs';
-import { effectiveSettings } from '../settings.mjs';
+import { effectiveSettings, reasoningSummaryOf } from '../settings.mjs';
 import { poolSettings } from '../pool/accounts.mjs';
 import { HUB_ID, hubRoute, resolveHubModel } from '../hub/provider.mjs';
 import { ownsThread, threadAccount, claimThread } from '../ownership.mjs';
@@ -59,11 +59,17 @@ export async function runCodexChat(req, res, o) {
   const resumeId = (sessionId && ownsThread(ctx, sessionId)) ? sessionId : undefined;
   const threadMeta = (resumeId && codexHist.readThreadMeta(resumeId, histDir)) || {};
   // 已有会话钉在它的号上；台账里没记号的是翻修前的老会话，都在本机账号（不能按新会话选号——会被送到没有这个线程的号上）
-  const threadAcct = resumeId ? (threadAccount(resumeId) || pool.LOCAL_ID) : null;
+  let threadAcct = resumeId ? (threadAccount(resumeId) || pool.LOCAL_ID) : null;
   // 没指定模型 / 强度的（无头转来的轮、前端没选）：续聊沿用这个会话上一轮实际用的
   const wantModel = o.codexModel || threadMeta.model || CODEX_MODEL_DEFAULT;
   const wantEffort = o.codexEffort || threadMeta.effort || CODEX_EFFORT_DEFAULT;
   const wantTier = o.codexServiceTier !== undefined ? o.codexServiceTier : (threadMeta.serviceTier || null);
+  // 会话所在的号冻结了：先迁到能接手的号再跑（迁不动就由 serverForTurn 照实报「冻结了」）
+  let frozenFrom = null;
+  if (resumeId && pool.accountFrozen(threadAcct)) {
+    const to = await moveOffFrozen(ctx, { threadId: resumeId, fromId: threadAcct, model: wantModel });
+    if (to) { frozenFrom = threadAcct; threadAcct = to; }
+  }
   // 走模型中心：老会话记着 hub，或新会话选的是「<服务>/<模型>」
   const viaHub = resumeId ? threadAcct === HUB_ID : !!resolveHubModel(wantModel, ctx);
   let route;
@@ -86,6 +92,7 @@ export async function runCodexChat(req, res, o) {
   });
   if (!run) return;
   const { gen, send } = run;
+  if (frozenFrom) send({ type: 'account-switch', sessionId: resumeId, from: frozenFrom, to: route.accountId, reason: 'frozen' });
 
   // 按所选号的模型目录夹紧。各号目录不同（免费号不支持静态表里的默认模型），目录还没拉到就先把进程起来拉一次（限时），
   // 拉不到才退回静态表；这一轮反正要起进程。模型中心：模型已在 hubRoute 里夹好，强度照传，没有 Fast
@@ -162,7 +169,8 @@ export async function runCodexChat(req, res, o) {
           sandbox: policy.sandbox,
           approvalPolicy: policy.approvalPolicy,
           thread: threadTools,
-          turn: { ...(additionalContext ? { additionalContext } : {}), ...planExtra },
+          // 推理摘要按轮带：线程级 config 只在建 / 载线程时生效，按轮带上已开着的对话下一轮就跟着设置走
+          turn: { summary: reasoningSummaryOf(), ...(additionalContext ? { additionalContext } : {}), ...planExtra },
           onServerRequest: [
             tools.toolCallHandler(ctx, () => gen),
             approve,

@@ -12,6 +12,8 @@ import { registerCodexModelRoutes } from './routes/models.mjs';
 import { registerCodexAssetRoutes } from './routes/assets.mjs';
 import { registerCodexHubRoutes } from './hub/router.mjs';
 import { startPool, registerVirtualAccount } from './pool/index.mjs';
+import { listAccounts } from './pool/accounts.mjs';
+import { loggedIn } from './pool/router.mjs';
 import { HUB_ID, hubThreadRoute, hubAvailable } from './hub/provider.mjs';
 import { registerDownloadedCli, warmIfEnabled } from './runtime/startup.mjs';
 import { wireAccountLifecycle } from './lifecycle.mjs';
@@ -21,6 +23,12 @@ import { setCodexHubProbe } from '@bridge/core/runtime/model-hub/overview.mjs';
 
 // 要找到 Codex CLI（CODEX_BIN / 本机已装的 Codex / 下载器装的）。
 export function runnable() { return codexInstalled(); }
+
+// 设置里「已登录 / 未登录」：号池里有一个没停用、登录完成的号就算（本机号看 CODEX_HOME 或 ~/.codex，其余号看各自 home 的 auth.json）
+export function codexAuthed() {
+  if (process.env.OPENAI_API_KEY) return true;
+  return listAccounts().some((a) => !a.disabled && loggedIn(a));
+}
 
 export function register(router, { authOk, identify }) {
   registerCodexBrowserRoutes(router);                          // loopback-only Codex MCP → shared workspace browser（老会话）

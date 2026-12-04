@@ -100,6 +100,8 @@ claude-session-prs.json.tmp
 /claude-providers/
 # 模型中心：两边共用的模型服务配置 + 加密的 Key（runtime/model-hub/registry.mjs）
 /model-hub/
+# 公开模型目录缓存（src/runtime/model-public-catalog.mjs）
+/model-knowledge/
 # Media Studio 的媒体服务：配置 + 加密的 Key / 服务账号、个人设置、任务记录（modules/studio/server/providers.mjs）
 /studio-providers/
 ctx-usage.json

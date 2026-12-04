@@ -62,6 +62,7 @@ import java.security.MessageDigest;
 public class MainActivity extends Activity {
 
     private static final String APP_HOST = "appassets.androidplatform.net";
+    private LanProxy lanProxy;
     private static final String INDEX_URL = "https://" + APP_HOST + "/app/index.html";
     private static final int FILE_CHOOSER = 1001;
     private static final int LOCAL_PICK = 1003;   // SAF 选「本地工作空间」根文件夹
@@ -482,6 +483,7 @@ public class MainActivity extends Activity {
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
 
+        lanProxy = new LanProxy(getSharedPreferences("bridge", MODE_PRIVATE));
         web.setWebViewClient(new WebViewClient() {
             // 本地源 appassets → assets/www/ 里读文件；其余（/api 到 PC、外链）返回 null 照常走网络。
             @Override
@@ -490,6 +492,8 @@ public class MainActivity extends Activity {
                 if (uri == null || !APP_HOST.equals(uri.getHost())) return null;
                 // 本地工作空间文件原生流式（带 Range）：B6 让本地大视频/PDF/office 不走整段 base64。
                 if ("/__localfile".equals(uri.getPath())) return serveLocalFile(req, uri);
+                // 局域网媒体代理：<img>/<video> 直连 http 局域网会被当混合内容拦掉，经这里转成同源 https（见 LanProxy）。
+                if (LanProxy.matches(uri)) return lanProxy.serve(req, uri);
                 // Antigravity 原生语音输入 WAV 临时流式读取（零拷贝传回前端 Blob）。
                 if ("/__localvoice".equals(uri.getPath())) return voiceRec != null ? voiceRec.serve(uri.getQueryParameter("id")) : notFoundResp();
                 String path = uri.getPath();
@@ -520,10 +524,30 @@ public class MainActivity extends Activity {
             // 别让 WebView 导航走、把本地 app 顶掉。/api 是 fetch，不经过这里。
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
-                if (APP_HOST.equals(req.getUrl().getHost())) return false;
-                // 兜底：指向自己电脑 /api/ 的链接（某处还是 <a download> 跨源点出来的下载）走内置下载器，
-                // 别再把鉴权链接丢给系统浏览器。正常路径前端直接调 BridgeDownload.start，到不了这里。
-                if (isBridgeApiUrl(req.getUrl())) { startNativeDownload(req.getUrl().toString(), null, null, null); return true; }
+                Uri u = req.getUrl();
+                if (APP_HOST.equals(u.getHost())) {
+                    // HTML 预览经局域网代理挂在 app 源下（/__lan/api/hv/…）：页里 target=_blank / window.open 的链接，
+                    // WebView 没开多窗口、会在主框架里打开，把整个 app 顶掉——换回真实地址交给系统浏览器。
+                    if (req.isForMainFrame() && LanProxy.matches(u)) {
+                        String out = lanProxy.outsideUrl(u);
+                        if (out != null) { try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(out))); } catch (Exception ignored) {} }
+                        return true;
+                    }
+                    return false;
+                }
+                if (isBridgeApiUrl(u)) {
+                    // HTML 预览的站点挂载是网页、不是下载：「在浏览器中打开」和页里 target=_blank 的链接交给系统浏览器；
+                    // iframe 里页面之间的跳转留在 iframe 里
+                    if (u.getPath().startsWith(LanProxy.SITE_PATH)) {
+                        if (!req.isForMainFrame()) return false;
+                        try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception ignored) {}
+                        return true;
+                    }
+                    // 兜底：指向自己电脑 /api/ 的链接（某处还是 <a download> 跨源点出来的下载）走内置下载器，
+                    // 别再把鉴权链接丢给系统浏览器。正常路径前端直接调 BridgeDownload.start，到不了这里。
+                    startNativeDownload(u.toString(), null, null, null);
+                    return true;
+                }
                 try { startActivity(new Intent(Intent.ACTION_VIEW, req.getUrl())); } catch (Exception ignored) {}
                 return true;
             }
@@ -594,10 +618,12 @@ public class MainActivity extends Activity {
                 if (fileCallback != null) { fileCallback.onReceiveValue(null); }
                 fileCallback = cb;
                 boolean multi = params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
-                // accept 全是图片（前端「Add photos」）→ 系统照片选择器：相册网格按时间倒序，不用翻目录。
-                if (onlyImages(params.getAcceptTypes()) && photoPickerAvailable()) {
+                // accept 只有图片/视频（前端 Claude「Add photos & videos」、agy「照片」）→ 系统照片选择器：相册网格按时间倒序，不用翻目录。
+                String media = pickerMediaType(params.getAcceptTypes());
+                if (media != null && photoPickerAvailable()) {
                     try {
-                        Intent pi = new Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*");
+                        Intent pi = new Intent(MediaStore.ACTION_PICK_IMAGES);
+                        if (!media.isEmpty()) pi.setType(media);   // 不设类型 = 照片和视频混排都列
                         if (multi) pi.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit());
                         fileChooserPhotos = true;
                         startActivityForResult(pi, FILE_CHOOSER);
@@ -1252,6 +1278,28 @@ public class MainActivity extends Activity {
             startActivity(chooser);
         } catch (Exception e) { Toast.makeText(MainActivity.this, L.t(this, "分享失败", "Couldn’t share"), Toast.LENGTH_SHORT).show(); }
     }
+    // 多项分享：系统 ACTION_SEND_MULTIPLE。类型取这一批的公共类型（同大类给「大类/*」，否则「*/*」），接收方按它筛可选的应用。
+    private static String mergeMime(String a, String b) {
+        if (a.equals(b)) return a;
+        int i = a.indexOf('/'), j = b.indexOf('/');
+        if (i > 0 && j > 0 && a.substring(0, i).equals(b.substring(0, j))) return a.substring(0, i) + "/*";
+        return "*/*";
+    }
+    private void sendShareMany(java.util.ArrayList<Uri> uris, String mime) {
+        try {
+            Intent i = new Intent(Intent.ACTION_SEND_MULTIPLE);
+            i.setType((mime == null || mime.isEmpty()) ? "*/*" : mime);
+            i.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            // 多个 content URI 的临时读权限靠 ClipData 带给接收方（读权限的 flag 只管 data 和 ClipData 里的 URI）
+            android.content.ClipData clip = android.content.ClipData.newRawUri("", uris.get(0));
+            for (int k = 1; k < uris.size(); k++) clip.addItem(new android.content.ClipData.Item(uris.get(k)));
+            i.setClipData(clip);
+            Intent chooser = Intent.createChooser(i, L.t(this, "分享", "Share"));
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(chooser);
+        } catch (Exception e) { Toast.makeText(MainActivity.this, L.t(this, "分享失败", "Couldn’t share"), Toast.LENGTH_SHORT).show(); }
+    }
 
     private long dlId = -1;   // 「获取更新」的 DownloadManager 下载 id（-1 空闲 / -2 失败）
 
@@ -1800,6 +1848,52 @@ public class MainActivity extends Activity {
                        : new String(data, java.nio.charset.StandardCharsets.UTF_8);
         } catch (Exception e) { return null; }
     }
+    // 分块读（SAF）：优先按文件描述符定位读；管道型 provider（网盘类）不支持定位，退回顺序跳读。
+    private String localReadAt(Uri tree, String rel, long off, int len) {
+        String docId = resolveDocId(tree, rel);
+        if (docId == null) return null;
+        Uri u = DocumentsContract.buildDocumentUriUsingTree(tree, docId);
+        try (android.os.ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(u, "r")) {
+            if (pfd != null) {
+                try (java.io.FileInputStream fis = new java.io.FileInputStream(pfd.getFileDescriptor())) {
+                    return b64Range(fis.getChannel(), off, len);
+                }
+            }
+        } catch (Exception ignored) {}
+        try (InputStream is = getContentResolver().openInputStream(u)) {
+            if (is == null) return null;
+            long left = off;
+            while (left > 0) {
+                long s = is.skip(left);
+                if (s <= 0) { if (is.read() < 0) return ""; s = 1; }
+                left -= s;
+            }
+            byte[] buf = new byte[len]; int got = 0, n;
+            while (got < len && (n = is.read(buf, got, len - got)) > 0) got += n;
+            return android.util.Base64.encodeToString(buf, 0, got, android.util.Base64.NO_WRAP);
+        } catch (Exception e) { return null; }
+    }
+    private static String b64Range(java.nio.channels.FileChannel ch, long off, int len) throws java.io.IOException {
+        java.nio.ByteBuffer bb = java.nio.ByteBuffer.allocate(len);
+        long pos = off;
+        while (bb.hasRemaining()) { int n = ch.read(bb, pos); if (n <= 0) break; pos += n; }
+        return android.util.Base64.encodeToString(bb.array(), 0, bb.position(), android.util.Base64.NO_WRAP);
+    }
+    // 分块写的后续块（SAF）：追加到已有文件末尾（"wa"）。第一块走 localWriteImpl 新建 / 截断。
+    private String localAppendImpl(Uri tree, String rel, String b64) {
+        if (tree == null) return failJson("未授权", "Access not granted");
+        byte[] data;
+        try { data = android.util.Base64.decode(b64, android.util.Base64.DEFAULT); }
+        catch (Exception e) { return failJson("内容解码失败", "Couldn’t decode the content"); }
+        String docId = resolveDocId(tree, rel);
+        if (docId == null) return failJson("要续写的文件不存在", "The file to append to doesn’t exist");
+        Uri target = DocumentsContract.buildDocumentUriUsingTree(tree, docId);
+        try (java.io.OutputStream os = getContentResolver().openOutputStream(target, "wa")) {
+            if (os == null) return failJson("无法写入（权限不足？）", "Couldn’t write (missing permission?)");
+            os.write(data); os.flush();
+        } catch (Exception e) { return "{\"ok\":false,\"error\":" + jsonEscape(String.valueOf(e.getMessage())) + "}"; }
+        return "{\"ok\":true,\"name\":" + jsonEscape(splitParent(rel)[1]) + "}";
+    }
     // 父目录 docId（rel 指向文件时取其所在目录）+ 末段文件名
     private String[] splitParent(String rel) {
         String r = rel == null ? "" : rel.replaceAll("^/+|/+$", "");
@@ -1977,6 +2071,24 @@ public class MainActivity extends Activity {
             try (java.io.FileOutputStream os = new java.io.FileOutputStream(f)) { os.write(data); }
             return "{\"ok\":true,\"name\":" + jsonEscape(f.getName()) + "}";
         } catch (Exception e) { return "{\"ok\":false,\"error\":" + jsonEscape(String.valueOf(e.getMessage())) + "}"; }
+    }
+    private String fileReadAt(String rel, long off, int len) {
+        java.io.File f = safeFile(rel);
+        if (f == null || !f.isFile()) return null;
+        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "r")) {
+            return b64Range(raf.getChannel(), off, len);
+        } catch (Exception e) { return null; }
+    }
+    private String fileAppendJson(String rel, String b64) {
+        java.io.File f = safeFile(rel);
+        if (f == null) return failJson("非法路径", "Invalid path");
+        if (!f.isFile()) return failJson("要续写的文件不存在", "The file to append to doesn’t exist");
+        byte[] data;
+        try { data = android.util.Base64.decode(b64, android.util.Base64.DEFAULT); }
+        catch (Exception e) { return failJson("内容解码失败", "Couldn’t decode the content"); }
+        try (java.io.FileOutputStream os = new java.io.FileOutputStream(f, true)) { os.write(data); }
+        catch (Exception e) { return "{\"ok\":false,\"error\":" + jsonEscape(String.valueOf(e.getMessage())) + "}"; }
+        return "{\"ok\":true,\"name\":" + jsonEscape(f.getName()) + "}";
     }
     private boolean deleteRecursive(java.io.File f) {
         if (f.isDirectory()) { java.io.File[] k = f.listFiles(); if (k != null) for (java.io.File c : k) deleteRecursive(c); }
@@ -2515,6 +2627,11 @@ public class MainActivity extends Activity {
         }
         /** 新 apk 能力探测：/__localfile&thumb=1 本地媒体缩略图（图片+视频）可用。 */
         @JavascriptInterface public boolean hasLocalThumb() { return true; }
+        /** 能力探测（v9.46 起）：https://appassets.androidplatform.net/__lan/<path> 局域网媒体代理可用（见 LanProxy）。 */
+        @JavascriptInterface public boolean hasLanProxy() { return true; }
+        /** 能力探测（v9.63 起）：局域网代理转发 HTML 预览的站点挂载（/__lan/api/hv/…）时带上 CSP sandbox 等安全头，
+            页里 target=_blank 不会把 app 顶掉——前端据此让预览 iframe 走代理（不然 iframe 里的图片 / 音视频被当混合内容拦）。 */
+        @JavascriptInterface public boolean hasLanSiteProxy() { return true; }
         /** 新 apk 能力探测：衍生档 &thumb=grid|preview|poster|max、HEIC→JPEG（&as=jpeg）、
             缓存头（ETag/max-age）、rel→docId 解析缓存都在。旧 apk 没这个方法 → 前端走老逻辑。 */
         @JavascriptInterface public boolean hasLocalPreview() { return true; }
@@ -2632,6 +2749,24 @@ public class MainActivity extends Activity {
             if (r == null) return null;
             return "all".equals(r.mode) ? (allFilesGranted() ? fileReadStr(inner, true, 8 * 1024 * 1024) : null) : localReadStr(r.treeUri, inner, true, 8 * 1024 * 1024);
         }
+        // 分块读：从 offset 起最多 length 字节（单次封顶 4MB），回 base64；到文件尾回 ""，出错回 null。
+        // 前端（localfs.js localReadBlob）一块块拼成 Blob 再分段上传，代替整份 localReadB64（封顶 8MB、整串过 JS 桥）。
+        @JavascriptInterface public String localReadB64At(String rel, double offset, double length) {
+            Object[] rr = resolveRel(rel); LocalRoot r = (LocalRoot) rr[0]; String inner = (String) rr[1];
+            if (r == null) return null;
+            long off = (long) Math.max(0, offset);
+            int len = (int) Math.max(0, Math.min(length, 4 * 1024 * 1024));
+            return "all".equals(r.mode) ? (allFilesGranted() ? fileReadAt(inner, off, len) : null) : localReadAt(r.treeUri, inner, off, len);
+        }
+        // 分块写：append=false 新建或截断写第一块（同 localWrite），true 追加到文件末尾。回 {ok,name}/{ok:false,error}。
+        // 前端（localfs.js localWriteBlob）按 2MB 一块写大附件，免得几十 MB 的 base64 一次过 JS 桥。
+        @JavascriptInterface public String localWriteB64Chunk(String rel, String b64, boolean append) {
+            if (!append) return localWrite(rel, b64, true);
+            invalidated(rel, null);
+            Object[] rr = resolveRel(rel); LocalRoot r = (LocalRoot) rr[0]; String inner = (String) rr[1];
+            if (r == null) return failJson("未授权本地位置", "Location access not granted");
+            return invalidated(rel, "all".equals(r.mode) ? (allFilesGranted() ? fileAppendJson(inner, b64) : failJson("整机访问权限已关闭", "All files access is off")) : localAppendImpl(r.treeUri, inner, b64));
+        }
         // 写类操作：前后各失效一次目标路径的解析缓存——操作前保证按最新目录结构解析（不拿外部改动前的旧 docId 去删/写），
         // 操作后让已改掉的路径重新解析。
         @JavascriptInterface public String localWrite(String rel, String content, boolean b64) {
@@ -2704,6 +2839,41 @@ public class MainActivity extends Activity {
                     final Uri fUri = uri; final String fMime = mo[0]; final String fName = fname;
                     runOnUiThread(() -> sendShare(fUri, fMime, fName));
                 } catch (Exception e) { toastUi(L.t(MainActivity.this, "分享失败：", "Couldn’t share: ") + String.valueOf(e.getMessage())); }
+            }).start();
+        }
+        // 「分享」多项（工作空间多选后的动作栏）：json＝[{url, rel, name, isLocal}]，每一项取文件的逻辑同 shareFile。
+        // 取不到的那几项跳过、最后说一声，全都取不到才算失败。同一批里重名的（来自不同文件夹）加序号：
+        // 拷进缓存目录时按名字落盘，不加序号会互相覆盖、发出去的是同一份。
+        @JavascriptInterface public void shareFiles(String json) {
+            final org.json.JSONArray arr;
+            try { arr = new org.json.JSONArray(json == null ? "[]" : json); } catch (Exception e) { return; }
+            if (arr.length() == 0) return;
+            toastUi(L.t(MainActivity.this, "正在准备分享…", "Preparing to share…"));
+            new Thread(() -> {
+                final java.util.ArrayList<Uri> uris = new java.util.ArrayList<>();
+                java.util.HashSet<String> used = new java.util.HashSet<>();
+                String common = null;
+                int failed = 0;
+                for (int k = 0; k < arr.length(); k++) {
+                    try {
+                        org.json.JSONObject o = arr.getJSONObject(k);
+                        String fname = sanitizeFileName(o.optString("name", "file"));
+                        if (!used.add(fname.toLowerCase())) { fname = (k + 1) + "_" + fname; used.add(fname.toLowerCase()); }
+                        String[] mo = new String[]{ mimeOf(fname) };
+                        Uri uri = resolveContentUri(o.optString("url", ""), o.optString("rel", ""), fname, o.optBoolean("isLocal", false), mo);
+                        if (uri == null) { failed++; continue; }
+                        uris.add(uri);
+                        String m = (mo[0] == null || mo[0].isEmpty()) ? "*/*" : mo[0];
+                        common = common == null ? m : mergeMime(common, m);
+                    } catch (Exception e) { failed++; }
+                }
+                if (uris.isEmpty()) { toastUi(L.t(MainActivity.this, "文件取不到，分享失败", "Couldn’t share: file not available")); return; }
+                final String fMime = common == null ? "*/*" : common;
+                final int fFailed = failed;
+                runOnUiThread(() -> {
+                    sendShareMany(uris, fMime);
+                    if (fFailed > 0) Toast.makeText(MainActivity.this, L.t(MainActivity.this, "有 " + fFailed + " 项取不到，没有带上", fFailed + " item(s) couldn’t be included"), Toast.LENGTH_SHORT).show();
+                });
             }).start();
         }
 
@@ -2991,6 +3161,21 @@ public class MainActivity extends Activity {
         }
 
         /** 开机入场：镜头穿过门洞那一拍的轻触感（系统关了触感就不震） */
+        /** 系统返回手势的排除区（前端 lib/backGestureExclusion.js）：贴着屏幕边缘的可拖控件（Claude 页的侧栏把手）所在的
+            那一小块，在这里起手的滑动交还给页面，不触发侧滑返回。坐标是 WebView 自己的像素（网页按 devicePixelRatio 换算好），
+            右不大于左或下不大于上 = 清掉。系统每条边只认累计 200dp 高，所以网页只报控件本身，控件不在场就清。Android 10 起才有。 */
+        @JavascriptInterface public void setGestureExclusion(int l, int t, int r, int b) {
+            if (Build.VERSION.SDK_INT < 29) return;
+            runOnUiThread(() -> {
+                try {
+                    if (web == null) return;
+                    java.util.List<android.graphics.Rect> rects = new java.util.ArrayList<>();
+                    if (r > l && b > t) rects.add(new android.graphics.Rect(l, t, r, b));
+                    web.setSystemGestureExclusionRects(rects);
+                } catch (Exception ignored) {}
+            });
+        }
+
         @JavascriptInterface public void hapticTick() {
             runOnUiThread(() -> { try { if (web != null) web.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK); } catch (Exception ignored) {} });
         }
@@ -3493,20 +3678,25 @@ public class MainActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
     }
 
-    // accept 非空且每一项都是图片（image/* 或 image/png 这类）才算「只要图片」。
-    private static boolean onlyImages(String[] accept) {
-        if (accept == null) return false;
-        int n = 0;
+    // accept 非空且每一项都是图片或视频（image/*、video/mp4 这类）才交给照片选择器。
+    // 返回照片选择器的类型：只有图片 "image/*"、只有视频 "video/*"、两样都有 ""（不设类型＝都列）；夹了别的类型返回 null。
+    private static String pickerMediaType(String[] accept) {
+        if (accept == null) return null;
+        boolean img = false, vid = false;
         for (String a : accept) {
             if (a == null) continue;
             for (String part : a.split(",")) {
-                String t = part.trim();
+                String t = part.trim().toLowerCase(java.util.Locale.ROOT);
                 if (t.isEmpty()) continue;
-                if (!t.toLowerCase(java.util.Locale.ROOT).startsWith("image/")) return false;
-                n++;
+                if (t.startsWith("image/")) img = true;
+                else if (t.startsWith("video/")) vid = true;
+                else return null;
             }
         }
-        return n > 0;
+        if (img && vid) return "";
+        if (img) return "image/*";
+        if (vid) return "video/*";
+        return null;
     }
 
     // 系统照片选择器：Android 13+ 自带；11–12 经 Google Play 系统更新（SDK 扩展 R≥2）补上。

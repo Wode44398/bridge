@@ -63,8 +63,9 @@ export function toolEvent(item) {
     case 'imageView':
       return { kind: 'image_view', id: item.id, path: item.path };
     case 'imageGeneration':
-      // 只给落盘路径：result 可能是整张图的 base64，不往事件流里塞
-      return { kind: 'image_generation', id: item.id, status: item.status, path: item.savedPath ?? null };
+      // 只给落盘路径：result 可能是整张图的 base64，不往事件流里塞。开始时也会来一次（status in_progress、没路径），
+      // 前端拿它摆「正在生成」的占位卡；failure 只在没生成出来时带（目前只有 usageLimitExceeded 一种）
+      return { kind: 'image_generation', id: item.id, status: item.status, path: item.savedPath ?? null, ...(item.failure ? { failure: item.failure } : {}) };
     case 'enteredReviewMode':
     case 'exitedReviewMode':
       return { kind: 'review', id: item.id, phase: item.type === 'enteredReviewMode' ? 'enter' : 'exit', review: item.review };

@@ -1,9 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, utimesSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { bundledCodex, forgetResolvedCodex, locateCodex, resolveCodex, setExtraCandidate } from './binary.mjs';
+import { bundledCodex, forgetResolvedCodex, locateCodex, resolveCodex, setExtraCandidate, newestOf, storePackageNames, storeRootOf } from './binary.mjs';
+
+test('商店版：从注册表包仓库里认出 Codex 桌面应用本体，运行时依赖包不算；取包目录', () => {
+  const listing = [
+    '',
+    'HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages\\Microsoft.WindowsTerminal_1.23.0.0_x64__8wekyb3d8bbwe',
+    'HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages\\OpenAI.CodexPrimaryRuntime.v26-1130-87-0_26.1130.87.0_x64__3k8sg7r9htsxt',
+    'HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages\\OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0',
+    '',
+  ].join('\r\n');
+  assert.deepEqual(storePackageNames(listing), ['OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0']);
+  assert.deepEqual(storePackageNames(''), []);
+  const value = '\r\nHKEY_CURRENT_USER\\...\\OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0\r\n    PackageRootFolder    REG_SZ    C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0\r\n\r\n';
+  assert.equal(storeRootOf(value), 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0');
+  assert.equal(storeRootOf('错误: 系统找不到指定的注册表项或值。'), '');
+});
+
+test('几处候选取修改时间最新的那份，不存在的跳过', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'codex-bin-test-'));
+  try {
+    const old = path.join(dir, 'old.exe'), fresh = path.join(dir, 'fresh.exe');
+    writeFileSync(old, ''); writeFileSync(fresh, '');
+    utimesSync(old, new Date('2026-11-06'), new Date('2026-11-06'));
+    utimesSync(fresh, new Date('2026-11-25'), new Date('2026-11-25'));
+    assert.equal(newestOf([old, null, path.join(dir, 'gone.exe'), fresh]), fresh);
+    assert.equal(newestOf([fresh, old]), fresh, '与先后顺序无关');
+    assert.equal(newestOf([null, path.join(dir, 'gone.exe')]), null);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 function withCodexBin(value, fn) {
   const saved = process.env.CODEX_BIN;
