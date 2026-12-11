@@ -33,6 +33,7 @@
   import { drag, dropZone, haptic } from '../lib/dragdrop.svelte.js';
   import { makeFileComparator, nextSort, normalizeFileQuery } from '../lib/files-business.js';
   import { kindOf } from '../lib/files/common.js';
+  import { shouldRefreshCloudFilesOnVisible } from '../lib/files/fsBroadcast.js';
   import { AiSend } from '../lib/files/aiSend.svelte.js';
   import { recallLocs, rememberLocs } from '../lib/files/lastSeen.js';
   import { saveWsSession, takeWsSession, claimInitialOpen } from '../lib/files/wsSession.js';
@@ -523,7 +524,23 @@
     const offFs = onAgentFs(() => { clearTimeout(timer); timer = setTimeout(() => load(P.path), 350); });
     // goto 的路径相对【身份文件根】：人在电脑位置里时先切回「工作空间」再去
     const offGoto = onAgentGoto((rootRel) => (atPcLoc ? selectCloudLoc('ws', rootRel) : load(rootRel)));
-    return () => { clearTimeout(timer); offFs(); offGoto(); };
+    const onVis = () => {
+      if (typeof document === 'undefined' || desktopNative || isLocal) return;
+      if (!shouldRefreshCloudFilesOnVisible({
+        hidden: document.hidden,
+        loading: Boolean(pages.top?.loading),
+        lastLoadedAt: pages.lastCloudLoadAt,
+        lastLoadFailed: pages.lastCloudLoadFailed,
+      })) return;
+      load(P.path);
+    };
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVis);
+    return () => {
+      clearTimeout(timer);
+      offFs();
+      offGoto();
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis);
+    };
   });
 
   // 跨宽度换外壳（手机 ↔ 电脑）时接着刚才的地方：独立分页那一份；工作区文件卡带了挂载键的，按键各记一份（见 lib/files/wsSession.js）

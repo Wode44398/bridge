@@ -186,6 +186,8 @@ export function createPanelPages(P) {
   // 乐观导航：页先推进来——缓存命中立即是上次的内容，网络退到后面对账；没缓存才等，等久了才出骨架。
   // 同一页的刷新（agent 改了文件、写操作后对账）保留现有内容，变了的走 FLIP，不清屏不回顶。
   const sameList = (a, b) => a.length === b.length && a.every((x, i) => x.name === b[i].name && x.mtime === b[i].mtime && x.size === b[i].size && !!x.isDir === !!b[i].isDir && x.linkType === b[i].linkType);
+  let lastCloudLoadAt = 0;
+  let lastCloudLoadFailed = false;
   async function fetchPage(pg, { quiet = false } = {}) {
     if (!pg || pg.kind !== 'dir') return;
     const my = ++pg.seq, p = pg.path, key = pg.lk;
@@ -215,12 +217,14 @@ export function createPanelPages(P) {
       if (my !== pg.seq) return;   // 已被更新的请求替代：结果只进缓存不上屏
       await settleSkel(pg);
       if (my !== pg.seq) return;
+      if (!P.desktopNative && !P.isLocal) { lastCloudLoadAt = Date.now(); lastCloudLoadFailed = false; }
       apply(pg, r.items || [], meta);
       if (P.desktopNative) P.hydrateDesktopThumbs(pg.items, P.desktopLocationId, false, pg);
     } catch (e) {
       // 断网 / 超时不动快照；只有确定打不开了（没登录 / 没权限 / 不存在）才作废，下次冷开别再先画它
       if (key === ROOT_LIST_KEY && [401, 403, 404].includes(e?.status)) forgetRoot();
       if (my !== pg.seq) return;
+      if (!P.desktopNative && !P.isLocal) lastCloudLoadFailed = true;
       await settleSkel(pg);
       const why = e?.name === 'AbortError' ? t('加载超时')
         : tr(e.body?.error || '') || (e.status === 404 ? t('这个文件夹不存在（可能已被移走或删除）') : e.status === 403 ? t('没有权限打开这个文件夹') : '') || tr(e.message || '');
@@ -560,5 +564,7 @@ export function createPanelPages(P) {
     get backEnd() { return backEnd; },
     get pageMount() { return pageMount; },
     get whenIdle() { return () => tick(); },
+    get lastCloudLoadAt() { return lastCloudLoadAt; },
+    get lastCloudLoadFailed() { return lastCloudLoadFailed; },
   };
 }

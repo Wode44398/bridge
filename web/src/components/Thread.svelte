@@ -2,6 +2,7 @@
   import { tick } from 'svelte';
   import { chat, answerQuestion, send, rewindToMessage, attImgFallback, openSession, retractSteer, forceSteer } from '../lib/chat.svelte.js';
   import { attVideoCover } from '../lib/chat/attachments.js';
+  import { queuedThumbSrc } from '../lib/mediaProbe.js';
   import { IS_CSNAP } from '../lib/csnap.js';
   import { session, settings, prefs, ui } from '../lib/state.svelte.js';
   import { switchPageTheme } from '../lib/homeTheme.js';
@@ -408,7 +409,7 @@
                       <!-- svelte-ignore a11y_media_has_caption -->
                       <video src={vs.video} muted playsinline preload="metadata" tabindex="-1" onerror={() => vidFail(a)}></video>
                     {:else}
-                      <img src={vs.img} alt={a.name} loading="lazy" decoding="async" onerror={() => vidFail(a)} />
+                      <img use:queuedThumbSrc={vs.img} alt={a.name} loading="lazy" decoding="async" onerror={() => vidFail(a)} />
                     {/if}
                     <span class="u-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9.2 6.6v10.8a.7.7 0 0 0 1.07.6l8.5-5.4a.7.7 0 0 0 0-1.2l-8.5-5.4a.7.7 0 0 0-1.07.6Z"/></svg></span>
                   </button>

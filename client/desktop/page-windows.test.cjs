@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const {
   normalizePageKey,
   minSizeForPage,
@@ -9,6 +10,8 @@ const {
   computePageBounds,
   pageKeyForAgentFunc,
   pickBestPageRecord,
+  createPageWindowManager,
+  syncMainBackgroundThrottling,
 } = require('./page-windows.cjs');
 
 test('normalizePageKey accepts builtins, aliases and valid plugin app keys', () => {
@@ -82,4 +85,84 @@ test('pageKeyForAgentFunc and pickBestPageRecord pick most recently focused live
   const r3 = { id: 'pg-3', key: 'claude', win: live(true), createdAt: 30, lastFocusedAt: 300 };
   assert.equal(pickBestPageRecord([r1, r2, r3], 'claude'), r2);
   assert.equal(pickBestPageRecord([r3], 'claude'), null);
+});
+test('createPageWindowManager：独立分页窗禁用 backgroundThrottling，主窗按副窗数量动态切换后台节流', () => {
+  const createdWins = [];
+  class FakeBrowserWindow extends EventEmitter {
+    constructor(opts) {
+      super();
+      this.opts = opts;
+      this.destroyed = false;
+      this.visible = false;
+      this.minimized = false;
+      this.maximized = false;
+      this.focused = false;
+      this.title = opts.title || 'Bridge';
+      this.bounds = { x: opts.x ?? 100, y: opts.y ?? 100, width: opts.width, height: opts.height };
+      this.loadedUrl = '';
+      this.webContents = new EventEmitter();
+      this.webContents.id = 100 + createdWins.length;
+      this.webContents.setZoomFactor = () => {};
+      this.webContents.setWindowOpenHandler = () => {};
+      this.webContents.getURL = () => this.loadedUrl;
+      createdWins.push(this);
+    }
+    static fromWebContents(wc) { return createdWins.find((w) => w.webContents === wc) || null; }
+    isDestroyed() { return this.destroyed; }
+    isVisible() { return this.visible; }
+    isMinimized() { return this.minimized; }
+    isMaximized() { return this.maximized; }
+    isFocused() { return this.focused; }
+    getBounds() { return { ...this.bounds }; }
+    getTitle() { return this.title; }
+    removeMenu() {}
+    maximize() { this.maximized = true; }
+    restore() { this.minimized = false; }
+    show() { this.visible = true; }
+    focus() { this.focused = true; this.emit('focus'); }
+    flashFrame() {}
+    loadURL(u) { this.loadedUrl = u; return Promise.resolve(); }
+    close() { this.destroyed = true; this.emit('close'); this.emit('closed'); }
+    destroy() { this.destroyed = true; this.emit('closed'); }
+  }
+
+  const mainWin = new FakeBrowserWindow({ x: 80, y: 60, width: 1200, height: 800, title: 'Bridge' });
+  const throttleCalls = [];
+  mainWin.webContents.setBackgroundThrottling = (v) => throttleCalls.push(v);
+  mainWin.show();
+  const screen = {
+    getAllDisplays: () => [{ workArea: { x: 0, y: 25, width: 1920, height: 1055 } }],
+    getDisplayMatching: () => ({ workArea: { x: 0, y: 25, width: 1920, height: 1055 } }),
+    getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 25, width: 1920, height: 1055 } }),
+    getCursorScreenPoint: () => ({ x: 100, y: 100 }),
+  };
+  const mgr = createPageWindowManager({
+    BrowserWindow: FakeBrowserWindow,
+    screen,
+    shell: { openExternal: () => Promise.resolve() },
+    preloadPath: 'preload.cjs',
+    windowStatePath: '',
+    appIconPath: () => '',
+    serverOrigin: () => 'https://bridge.example.invalid',
+    trustedPageUrl: (u) => String(u).startsWith('https://bridge.example.invalid'),
+    isAttach: () => false,
+    hasWco: () => true,
+    wcoHeight: 40,
+    themeBg: () => '#100f0d',
+    loadJson: () => ({}),
+    log: () => {},
+    redactUrl: (u) => u,
+    t: (s) => s,
+    onChanged: (snap) => syncMainBackgroundThrottling(mainWin, snap?.items?.length || 0),
+  });
+
+  const r1 = mgr.open(null, { key: 'claude' }, mainWin);
+  assert.equal(r1.ok, true);
+  const w1 = mgr.findForKey('claude');
+  assert.ok(w1);
+  assert.equal(w1.opts.webPreferences.backgroundThrottling, false, '独立分页/镜像窗禁用后台节流');
+  assert.deepEqual(throttleCalls, [false], '存在副窗时关闭主窗后台节流');
+
+  w1.close();
+  assert.deepEqual(throttleCalls, [false, true], '副窗全部关闭后恢复主窗后台节流');
 });
