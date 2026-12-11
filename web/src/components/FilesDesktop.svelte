@@ -22,6 +22,7 @@
   import { extOf, iconKindOf } from '../lib/fileKinds.js';
   import { fmtDur, loadSortPref, saveSortPref, watchMeta } from '../lib/fileGrid.js';
   import { fmtSize, kindOf } from '../lib/files/common.js';
+  import { notifyCrossWindowFs, shouldRefreshCloudFilesOnVisible } from '../lib/files/fsBroadcast.js';
   import { AiSend } from '../lib/files/aiSend.svelte.js';
   import { M } from '../lib/files/wsMotion.js';
   import { saveWsSession, takeWsSession, touchWsSession, claimInitialOpen } from '../lib/files/wsSession.js';
@@ -233,12 +234,13 @@
   });
 
   // 统一数据入口：上面这两条通道的唯一分叉处，其余代码只认 fs*。
-  // fresh：用户主动刷新时让主进程跳过列表缓存（云端通道本来就现拉）
+  // fresh：用户主动刷新时让主进程跳过列表缓存（云端通道本来就现拉）；云端写操作完成后广播给同源其它窗口重列
+  const cloudMut = (p, rel = '') => p.then((r) => { notifyCrossWindowFs({ rel, ws: wsRoot, source: 'user' }); return r; });
   const fsList = (p, fresh = false) => (nativeFs ? nativeWorkspaceList(p, locationId, fresh ? { fresh: true } : null) : api.files(p, wsRoot));
-  const fsMkdir = (p, name) => (nativeFs ? nativeWorkspaceMkdir(p, name, locationId) : api.mkdir(p, name, wsRoot));
-  const fsNewFile = (p, name) => (nativeFs ? nativeWorkspaceCreateFile(p, name, '', locationId) : api.newFile(p, name, wsRoot));
-  const fsRename = (rel, name) => (nativeFs ? nativeWorkspaceRename(rel, name, locationId) : api.renameFile(rel, name, wsRoot));
-  const fsRemove = (rel) => (nativeFs ? nativeWorkspaceTrash(rel, locationId) : api.deleteFile(rel, wsRoot));
+  const fsMkdir = (p, name) => (nativeFs ? nativeWorkspaceMkdir(p, name, locationId) : cloudMut(api.mkdir(p, name, wsRoot), p));
+  const fsNewFile = (p, name) => (nativeFs ? nativeWorkspaceCreateFile(p, name, '', locationId) : cloudMut(api.newFile(p, name, wsRoot), p));
+  const fsRename = (rel, name) => (nativeFs ? nativeWorkspaceRename(rel, name, locationId) : cloudMut(api.renameFile(rel, name, wsRoot), rel));
+  const fsRemove = (rel) => (nativeFs ? nativeWorkspaceTrash(rel, locationId) : cloudMut(api.deleteFile(rel, wsRoot), rel));
 
   // —— 核心状态 ——
   let mode = $state('browse');          // browse | recent
@@ -456,6 +458,8 @@
   const goHomeDir = () => { if (!atHome) goAbs(homeAbs, { kind: pcOk ? 'cloud' : '' }); };
 
   let loadSeq = 0;
+  let lastCloudLoadAt = 0;
+  let lastCloudLoadFailed = false;
   async function load(p = path, { keepSel = false, fresh = false } = {}) {
     const my = ++loadSeq;
     loading = true;
@@ -464,6 +468,7 @@
       if (my !== loadSeq) return;   // 已被更新的导航替代（跨位置连点时旧结果别落进新位置）
       path = r.path ?? p;
       items = withRel(r.items, path); truncated = Boolean(r.truncated);
+      if (!nativeFs) { lastCloudLoadAt = Date.now(); lastCloudLoadFailed = false; }
       P.hydrateEager(items);
       if (keepSel) {
         const rels = new Set(items.map((x) => x.rel));
@@ -471,6 +476,7 @@
       }
     } catch (e) {
       if (my !== loadSeq) return;
+      if (!nativeFs) lastCloudLoadFailed = true;
       items = []; truncated = false; toast(t('加载失败：{reason}', { reason: tr(e.body?.error || e.message || '') }));
     }
     loading = false;
@@ -617,7 +623,20 @@
     const offFs = onAgentFs(() => { clearTimeout(fsTimer); fsTimer = setTimeout(() => load(path, { keepSel: true }), 350); });
     // goto 的路径相对【身份文件根】：人在别的位置里时先换回身份根所在的位置
     const offGoto = onAgentGoto((rootRel) => P.navTo({ locationId: idLocId, mode: 'browse', path: rootRel }));
-    return () => { clearTimeout(fsTimer); offFs(); offGoto(); };
+    // 云端通道没有本机 watcher：窗口从后台回到前台时按间隔（或上次失败）静默重列当前目录
+    const onVis = () => {
+      if (typeof document === 'undefined') return;
+      if (!shouldRefreshCloudFilesOnVisible({ hidden: document.hidden, loading, lastLoadedAt: lastCloudLoadAt, lastLoadFailed: lastCloudLoadFailed })) return;
+      if (lastCloudLoadFailed && workspaceRoot && !locationId) startAt(path);
+      else load(path, { keepSel: true });
+    };
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVis);
+    return () => {
+      clearTimeout(fsTimer);
+      offFs();
+      offGoto();
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis);
+    };
   });
 
   // 两套外壳共用的现场（lib/files/wsSession.js）：独立分页记一份，工作区文件卡带了挂载键的按键记；这台电脑的位置不记（那不是服务器上的路径）
