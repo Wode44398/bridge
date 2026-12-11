@@ -23,6 +23,7 @@ import { authHeaders } from './api.js';
 import { apiUrl, noteNetFail } from './server.js';
 import { t } from './i18n.js';
 import { trackConn } from './connDebug.js';
+import { openSharedAttach } from './chat/attachShare.js';
 
 const DEFAULT_RECONNECT_TIMEOUT_MS = 5 * 60 * 1000;
 const isHeartbeat = (line) => line.charCodeAt(0) === 58; // ':'
@@ -503,39 +504,81 @@ export async function resumeActive(handlers, opts) {
     let clock = null;                        // 断开后才起表；「醒着的时限」，冻结/断网不计入
     try {
       for (let attempt = 1; !done && !ctrl.signal.aborted; attempt++) {
-        let res;
-        try {
-          res = await withDeadline(ctrl.signal, clock ? reconnectLimit - clock.since() : reconnectLimit, (signal) => openAttach(signal, scope, session));
+        // 带 session 的跨窗口镜像（Antigravity / Codex）：经 attachShare（Web Locks + BroadcastChannel）
+        // 合并为 1 条 /api/*/attach，避免双窗口各连一条把 HTTP/1.1 连接槽占满。
+        if (session) {
+          const shareCtrl = linkAbort(ctrl.signal);
+          const openScoped = (sid, parentCtrl) => withDeadline(
+            parentCtrl.signal,
+            clock ? reconnectLimit - clock.since() : reconnectLimit,
+            (signal) => openAttach(signal, scope, sid),
+          );
+          const opened = await openSharedAttach(session, shareCtrl, {
+            scope: scope || 'default',
+            openFetch: openScoped,
+            pumpFn: pump,
+            watchFn: watch,
+            trackConn: (kind, target) => trackConn(scope ? `${scope}:${kind}` : kind, target),
+          });
+          if (ctrl.signal.aborted || opened.status === 'aborted') return;
+          if (opened.status === 'empty') return;
+          if (opened.status === 'auth') throw opened.error || Object.assign(new Error('attach auth'), { status: 401 });
+          if (opened.status === 'unreachable') {
+            const error = opened.error;
+            if (error?.code === 'RECONNECT_TIMEOUT') throw error;
+            if (!clock) clock = wakeClock();
+            if (clock.since() >= reconnectLimit) throw reconnectTimeoutError();
+            handlers.onReconnecting && handlers.onReconnecting(attempt);
+            const left = reconnectLimit - clock.since();
+            if (!(await delay(Math.min(700 * attempt, 5000, left), ctrl.signal))) return;
+            continue;
+          }
+          if (clock) { clock.release(); clock = null; }
+          const endInfo = await new Promise((resolve) => {
+            opened.start(
+              (ev) => {
+                if (ev.type !== 'attach') emit(ev);
+                else handlers.onEvent && handlers.onEvent(ev);
+              },
+              (info) => resolve(info || {}),
+            );
+          });
+          if (endInfo.aborted || ctrl.signal.aborted || done || endInfo.terminal) return;
+        } else {
+          let res;
+          try {
+            res = await withDeadline(ctrl.signal, clock ? reconnectLimit - clock.since() : reconnectLimit, (signal) => openAttach(signal, scope, session));
+          }
+          catch (error) {
+            if (error?.status === 401 || error?.status === 403) throw error;
+            if (error?.code === 'RECONNECT_TIMEOUT') throw error;
+            if (!clock) clock = wakeClock();
+            if (clock.since() >= reconnectLimit) throw reconnectTimeoutError();
+            handlers.onReconnecting && handlers.onReconnecting(attempt);
+            const left = reconnectLimit - clock.since();
+            if (!(await delay(Math.min(700 * attempt, 5000, left), ctrl.signal))) return;
+            continue;
+          }
+          // 204：服务端这个会话已经没有缓冲了（跑完 60s 就清）。直接 return 会把半截
+          // 内容当成最终答案——真实结局由 finally 的 onEnded 交给上层读 transcript 定。
+          if (!res) return;
+          if (clock) { clock.release(); clock = null; }
+          // 重开会话/镜像挂上来的这条流同样看门：它恰恰是「切后台再回来」最常挂死的一条。
+          const rw = watch(() => res.__attemptAbort?.());
+          const doneAtt = trackConn(scope ? `${scope}:attach` : 'attach', session || '');
+          rw.touch();
+          let how = 'ended';
+          try {
+            how = await pump(res, (ev) => {
+              if (ev.type !== 'attach') emit(ev);
+              else handlers.onEvent && handlers.onEvent(ev);
+            }, ctrl.signal, rw.touch);
+          } finally {
+            rw.release();
+            doneAtt(how);
+          }
+          if (how === 'aborted' || done) return;
         }
-        catch (error) {
-          if (error?.status === 401 || error?.status === 403) throw error;
-          if (error?.code === 'RECONNECT_TIMEOUT') throw error;
-          if (!clock) clock = wakeClock();
-          if (clock.since() >= reconnectLimit) throw reconnectTimeoutError();
-          handlers.onReconnecting && handlers.onReconnecting(attempt);
-          const left = reconnectLimit - clock.since();
-          if (!(await delay(Math.min(700 * attempt, 5000, left), ctrl.signal))) return;
-          continue;
-        }
-        // 204：服务端这个会话已经没有缓冲了（跑完 60s 就清）。直接 return 会把半截
-        // 内容当成最终答案——真实结局由 finally 的 onEnded 交给上层读 transcript 定。
-        if (!res) return;
-        if (clock) { clock.release(); clock = null; }
-        // 重开会话/镜像挂上来的这条流同样看门：它恰恰是「切后台再回来」最常挂死的一条。
-        const rw = watch(() => res.__attemptAbort?.());
-        const doneAtt = trackConn(scope ? `${scope}:attach` : 'attach', session || '');
-        rw.touch();
-        let how = 'ended';
-        try {
-          how = await pump(res, (ev) => {
-            if (ev.type !== 'attach') emit(ev);
-            else handlers.onEvent && handlers.onEvent(ev);
-          }, ctrl.signal, rw.touch);
-        } finally {
-          rw.release();
-          doneAtt(how);
-        }
-        if (how === 'aborted' || done) return;
 
         // A resumed mobile stream can drop again after the page has re-opened.
         // Keep probing/re-attaching just like a newly submitted turn instead of
