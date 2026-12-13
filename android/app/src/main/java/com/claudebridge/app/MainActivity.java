@@ -569,6 +569,13 @@ public class MainActivity extends Activity {
         });
 
         web.setWebChromeClient(new WebChromeClient() {
+            // 没写 poster 的 <video> 起播前，WebView 会画系统默认海报：灰底 + 黑色播放圈（48dp 图标按 object-fit 撑满整个画面），
+            // 看起来像坏了。换成透明的，露出页面自己的底（播放器是黑底）
+            @Override
+            public Bitmap getDefaultVideoPoster() {
+                return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);   // 新建的 ARGB_8888 全是 0 = 全透明
+            }
+
             // 「扫一扫」相机（RESOURCE_VIDEO_CAPTURE）与 Antigravity 原生语音输入麦克风（RESOURCE_AUDIO_CAPTURE）：
             // 前端 getUserMedia → WebView 在这问宿主要不要给。只给本地 appassets 源，其它资源一律拒。
             // 系统级运行时权限没拿到时先挂起请求、弹系统授权框，结果在 onRequestPermissionsResult 里兑现。
@@ -668,7 +675,8 @@ public class MainActivity extends Activity {
 
         // 原生持久化：token / 服务器地址存 SharedPreferences（进程被杀也不丢），
         // 前端 store.js 优先读它，绕开 WebView localStorage 在某些 ROM 上被清的问题。
-        web.addJavascriptInterface(new NativeStore(getSharedPreferences("bridge", MODE_PRIVATE)), "AndroidStore");
+        store = new NativeStore(getSharedPreferences("bridge", MODE_PRIVATE));
+        web.addJavascriptInterface(store, "AndroidStore");
 
         // 工作区协同：整窗截屏桥（agent 的 workspace.screenshot 手机端路径）。PixelCopy 走
         // 窗口合成像素（硬件加速 WebView 照样截得到），异步回 JS：__bridgeShotDone(token, dataUrl|null)。
@@ -1176,12 +1184,95 @@ public class MainActivity extends Activity {
         } catch (Exception e) { return null; }
     }
 
+    // —— 原生壁纸（nh/）：月尘 + 主页暗角 + Dock / 账户胶囊两块玻璃由原生 GL 画、垫在 WebView 底下；主页上 WebView 变透明。
+    // 接口见 nh/NativeWall.java 与 web/src/lib/nativeHome.svelte.js ——
+    private com.claudebridge.app.nh.NativeWall nw;
+    private com.claudebridge.app.nh.NativeWall nw() {
+        if (nw == null && web != null) nw = com.claudebridge.app.nh.NativeWall.create(this, web, 0xFF0F0E0C,
+                script -> web.post(() -> web.evaluateJavascript(script, null)));
+        return nw;
+    }
+    /** 主页上的触摸也交给壁纸搅动（网页版月尘在整页捕获阶段听指针：落在图标、Dock 上的也算），不吞事件 */
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
+        if (nw != null) nw.touch(ev);
+        return super.dispatchTouchEvent(ev);
+    }
+
+    // —— 原生视频播放器（vp/，方案 B：Media3 + SurfaceView，HDR 直通）——
+    // 网页经 AndroidStore.nvOpen 交过来，盖在 WebView 上面一层；接口约定见 docs/native-video-player.md。
+    private NativeStore store;
+    private com.claudebridge.app.vp.VpController vp;
+    private int vpAppearance = -1;   // 打开播放器前的系统栏外观（API 30+），关掉时还原
+    private com.claudebridge.app.vp.VpController vp() {
+        if (vp == null) vp = com.claudebridge.app.vp.VpController.create(this, new VpHostImpl());
+        return vp;
+    }
+    private boolean vpOpen() { return vp != null && vp.isOpen(); }
+    private final class VpHostImpl implements com.claudebridge.app.vp.VpController.Host {
+        @Override public String t(String zh, String en) { return L.t(MainActivity.this, zh, en); }
+        @Override public void js(String script) { if (web != null) web.post(() -> web.evaluateJavascript(script, null)); }
+        @Override public Uri localUri(String rel) {
+            try { LocalNode n = localNode(rel); return n == null ? null : n.file != null ? Uri.fromFile(n.file) : n.docUri; }
+            catch (Exception e) { return null; }
+        }
+        @Override public long[] download(String id) {
+            DownloadService.Task t = DownloadService.get(id);
+            if (t == null) return null;
+            String st = t.status;
+            int code = "done".equals(st) ? 2 : "error".equals(st) ? 3 : "cancelled".equals(st) ? 4 : "running".equals(st) ? 1 : 0;
+            return new long[]{ code, t.sent, t.total };
+        }
+        @Override public boolean pipSupported() { return hasPipFeature(); }
+        @Override public void enterPip() { PluginPip.enterAfterClose(MainActivity.this::closePluginPageNow, MainActivity.this::enterPipNow); }
+        @Override public void pipChanged() { if (Build.VERSION.SDK_INT >= 26 && hasPipFeature()) { try { setPictureInPictureParams(pipParams()); } catch (Exception ignored) {} } }
+        @Override public void haptic(String kind) { if (store != null) store.haptic("tick".equals(kind) ? "tick" : "heavy"); }
+        @Override public void webVisible(boolean on) { if (web != null) web.setVisibility(on ? View.VISIBLE : View.INVISIBLE); }
+        @Override public void systemUi(int mode) {
+            try {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    WindowInsetsController c = getWindow().getInsetsController();
+                    if (c == null) return;
+                    int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                    if (mode == 0) {
+                        if (vpAppearance >= 0) c.setSystemBarsAppearance(vpAppearance & mask, mask);
+                        vpAppearance = -1;
+                        c.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                        return;
+                    }
+                    if (vpAppearance < 0) vpAppearance = c.getSystemBarsAppearance();
+                    c.setSystemBarsAppearance(0, mask);   // 播放器是黑底：系统栏图标转白
+                    if (mode == 2) { c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE); c.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars()); }
+                    else c.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                } else {
+                    getWindow().getDecorView().setSystemUiVisibility(mode == 2
+                            ? (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
+                            : View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+                }
+            } catch (Exception ignored) {}
+        }
+        @Override public void orientation(boolean landscape) {
+            try {
+                setRequestedOrientation(landscape ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+            } catch (Exception ignored) {}
+        }
+    }
+
     // —— 画中画 ——
     private android.app.PictureInPictureParams pipParams() {
         double a = pipH > 0 ? (double) pipW / pipH : 16.0 / 9;
         a = Math.max(0.42, Math.min(2.38, a));   // 系统只收 1/2.39 ~ 2.39，越界直接抛
         android.app.PictureInPictureParams.Builder b = new android.app.PictureInPictureParams.Builder()
                 .setAspectRatio(new android.util.Rational((int) Math.round(a * 1000), 1000));
+        if (vpOpen()) {
+            // 原生视频播放器：小窗从画面本身的矩形缩出去（sourceRectHint），带 −10 / 播放暂停 / +10
+            b.setAspectRatio(vp.pipAspect());
+            android.graphics.Rect hint = vp.pipSourceRect();
+            if (hint != null && !hint.isEmpty()) b.setSourceRectHint(hint);
+            b.setActions(vp.pipActions());
+            if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(vp.wantsAutoPip() && !PluginPip.pageBehind());
+            return b.build();
+        }
         // 插件页压在后面时不自动进（会把主界面拆进单独的任务，见 PluginPip）
         if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(pipAuto && !PluginPip.pageBehind());
         return b.build();
@@ -2899,6 +2990,43 @@ public class MainActivity extends Activity {
             } catch (Exception e) { return false; }
         }
 
+        // —— 原生壁纸（nh/NativeWall）——
+        /** 3 = 原生壁纸垫层 + 协作通览玻璃（nhCollab）；2 = 只有垫层；旧 apk 没有这个方法，网页照旧自己画壁纸 */
+        @JavascriptInterface public int nhVersion() { return com.claudebridge.app.nh.NativeWall.supported() ? 3 : 0; }
+        @JavascriptInterface public void nhSync(String json) {
+            if (json == null || json.length() > 200_000 || !com.claudebridge.app.nh.NativeWall.supported()) return;
+            runOnUiThread(() -> { com.claudebridge.app.nh.NativeWall w = nw(); if (w != null) w.sync(json); });
+        }
+        @JavascriptInterface public void nhActive(boolean on) {
+            if (!com.claudebridge.app.nh.NativeWall.supported()) return;
+            runOnUiThread(() -> { if (on || nw != null) { com.claudebridge.app.nh.NativeWall w = nw(); if (w != null) w.setActive(on); } });
+        }
+        @JavascriptInterface public void nhRun(boolean on) { runOnUiThread(() -> { if (nw != null) nw.setRunning(on); }); }
+        @JavascriptInterface public void nhSlab(String json) { if (json != null && json.length() < 2000) runOnUiThread(() -> { if (nw != null) nw.slab(json); }); }
+        @JavascriptInterface public void nhMorph(String json) { if (json != null && json.length() < 2000) runOnUiThread(() -> { if (nw != null) nw.morph(json); }); }
+        /** 协作通览的玻璃：动画期间每帧一次，在这个线程解析、直接交给渲染线程（不绕 UI 线程） */
+        @JavascriptInterface public void nhCollab(String json) {
+            com.claudebridge.app.nh.NativeWall w = nw;
+            if (json != null && json.length() < 200_000 && w != null) w.collab(json);
+        }
+
+        // —— 原生视频播放器（vp/）：接口约定 docs/native-video-player.md ——
+        /** 1 = 有原生播放器（Android 7+ 都有）；旧 apk 没有这个方法，网页照旧自己播 */
+        @JavascriptInterface public int nvVersion() { return 1; }
+        /** 打开。参数先在这里过一遍（JSON 解不开 / 正开着就当场回 false，网页照旧自己播），真正的打开回 UI 线程做 */
+        @JavascriptInterface public boolean nvOpen(String json) {
+            if (json == null || json.length() > 4_000_000 || vpOpen()) return false;
+            try { new org.json.JSONObject(json); } catch (Exception e) { return false; }
+            final Object lock = new Object();
+            final boolean[] res = { false, false };
+            runOnUiThread(() -> { boolean ok = false; try { ok = vp().open(json); } catch (Exception e) { Log.w("BridgeVP", "open failed", e); } synchronized (lock) { res[0] = ok; res[1] = true; lock.notifyAll(); } });
+            synchronized (lock) { long end = SystemClock.uptimeMillis() + 1500; while (!res[1]) { long w = end - SystemClock.uptimeMillis(); if (w <= 0) break; try { lock.wait(w); } catch (InterruptedException ie) { break; } } }
+            return res[0];
+        }
+        @JavascriptInterface public void nvRect(String id, String json) { runOnUiThread(() -> { if (vp != null) vp.onRect(id, json); }); }
+        @JavascriptInterface public void nvReply(String id, String json) { runOnUiThread(() -> { if (vp != null) vp.onReply(id, json); }); }
+        @JavascriptInterface public void nvClose(String id) { runOnUiThread(() -> { if (vp != null) vp.closeFromWeb(id); }); }
+
         // —— 视频播放器桥（VideoPlayer.svelte）——
         // setOrientation('landscape')：转横屏 + 沉浸隐藏系统栏（manifest 已配 configChanges，
         // 转屏不会重建 activity/WebView）；'portrait'：竖片全屏——方向不锁，只沉浸隐藏系统栏；
@@ -3528,6 +3656,7 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         inForeground = false;
+        if (nw != null) nw.onPause();
         if (scanCam != null) scanCam.pause();   // 相机让出来（切后台、选相册图），回来 onResume 再开
         // 把 cookie 落盘，免得划掉 app（进程被杀）时丢登录。
         CookieManager.getInstance().flush();
@@ -3538,6 +3667,7 @@ public class MainActivity extends Activity {
         super.onResume();
         inForeground = true;
         syncPipAuto();
+        if (nw != null) nw.onResume();
         if (scanCam != null) scanCam.resume();
         // 从「所有文件访问」系统设置返回：若已授权，加「整机」位置并回调前端刷新。
         if (pendingAllFiles && Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()) {
@@ -3568,15 +3698,17 @@ public class MainActivity extends Activity {
     @Override
     public void onPictureInPictureModeChanged(boolean inPip, android.content.res.Configuration newConfig) {
         super.onPictureInPictureModeChanged(inPip, newConfig);
-        if (inPip) { pipExitAt = 0; dispatchPip(true, false); return; }
-        if (actStopped) { pipExitAt = 0; dispatchPip(false, true); return; }
+        if (inPip) { pipExitAt = 0; dispatchPip(true, false); if (vpOpen()) vp.onPip(true, false); return; }
+        if (actStopped) { pipExitAt = 0; dispatchPip(false, true); if (vpOpen()) vp.onPip(false, true); return; }
         pipExitAt = SystemClock.uptimeMillis();
         dispatchPip(false, false);
+        if (vpOpen()) vp.onPip(false, false);
     }
     @Override
     protected void onStart() {
         super.onStart();
         actStopped = false;
+        if (vp != null) vp.onStart();
     }
     @Override
     protected void onStop() {
@@ -3584,11 +3716,14 @@ public class MainActivity extends Activity {
         actStopped = true;
         if (voiceRec != null) voiceRec.cancel(null);
         boolean inPip = Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode();
-        if (!inPip && pipExitAt > 0 && SystemClock.uptimeMillis() - pipExitAt < 1500) { pipExitAt = 0; dispatchPip(false, true); }
+        if (!inPip && pipExitAt > 0 && SystemClock.uptimeMillis() - pipExitAt < 1500) { pipExitAt = 0; dispatchPip(false, true); if (vpOpen()) vp.onPip(false, true); }
+        if (vp != null) vp.onStop();
     }
     @Override
     protected void onDestroy() {
         if (voiceRec != null) voiceRec.shutdown();
+        if (vp != null) vp.release();
+        if (nw != null) nw.release();
         super.onDestroy();
     }
     // 自动进小窗开着时，app 自己调起的外部页面（分享、打开方式、设壁纸、文件管理器、选文件…）不算「用户离开」：
@@ -3596,14 +3731,14 @@ public class MainActivity extends Activity {
     // （startActivity / startActivityForResult 最终都走这里）
     @Override
     public void startActivityForResult(Intent intent, int requestCode, Bundle options) {
-        if (pipAuto && intent != null) intent.addFlags(Intent.FLAG_ACTIVITY_NO_USER_ACTION);
+        if ((pipAuto || (vpOpen() && vp.wantsAutoPip())) && intent != null) intent.addFlags(Intent.FLAG_ACTIVITY_NO_USER_ACTION);
         super.startActivityForResult(intent, requestCode, options);
     }
     // Android 8–11：播放中按 Home 自动进 PiP（12+ 由 setAutoEnterEnabled 交给系统）。
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        if (pipAuto && !PluginPip.pageBehind() && Build.VERSION.SDK_INT >= 26 && Build.VERSION.SDK_INT < 31) enterPipNow();
+        if ((pipAuto || (vpOpen() && vp.wantsAutoPip())) && !PluginPip.pageBehind() && Build.VERSION.SDK_INT >= 26 && Build.VERSION.SDK_INT < 31) enterPipNow();
     }
 
     // 系统返回（侧滑手势/返回键）：总是拦下，交给前端逐级关层级（nav.js 的 __bridgeBack：
@@ -3615,6 +3750,7 @@ public class MainActivity extends Activity {
     // 整个任务退后台，不是 finish 主界面——finish 的话压在下面的插件页会被翻出来。
     @Override
     public void onBackPressed() {
+        if (vpOpen() && vp.onBack()) return;
         if (web == null) { super.onBackPressed(); return; }
         web.evaluateJavascript("(window.__bridgeBack&&window.__bridgeBack())?'1':'0'", v -> {
             if (!"\"1\"".equals(v) && !"1".equals(v)) moveTaskToBack(true);
