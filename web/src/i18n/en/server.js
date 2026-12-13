@@ -616,6 +616,10 @@ export default {
   '计划待批准': 'Plan awaiting approval',
 
   // ——— 手机端「有新版本」说明（src/config/versions.mjs APP_RELEASE_NOTES，每次出包会换，换了就回退中文原文）———
+  '连接器「bridge 操作」档不再能调通用接口':
+    'Connectors on Bridge actions can no longer call the generic API',
+  '连接器只授了「bridge 操作」时，不能再调通用接口（api.get / api.call / api.routes）：这组接口能以你的身份调任意路由，会越过这一档本来不给的文件与连接器设置；要用请重新连接并勾上「完全访问」。这一档不给的操作也不再先弹一张批准卡。':
+    'Connectors granted only "Bridge actions" can no longer call the generic api.get / api.call / api.routes, which could reach any route on your behalf (files, connector settings). Reconnect with Full access to use them. Calls this level does not allow no longer raise an approval card first.',
   '主会话能直接改子会话的模型和推理强度':
     'Main sessions can change a sub-session\'s model and reasoning effort',
   '① 主会话能直接改自己开出的子会话的模型和推理强度，不用停掉重开：子会话正在跑时这一轮里当场换（Codex、Antigravity、dimensio 的子会话下一轮生效），子会话页面上的模型芯片跟着变；Claude 子会话还能改 Ultracode、速度档、输出风格和权限模式，权限模式改得更严直接生效，放宽要你在卡上同意；② 开 Claude 子会话时也能直接指定推理强度；③ Codex、Antigravity、dimensio 当主会话时也能停下自己开的子会话；④ 主会话查看相关会话时，能看到每个 Claude 子会话当前的模型和强度，子会话停在提问或审批卡上等你时会标出来；⑤ bridge 操作新增 chat.configure，agent 能不发消息改你账号下任何会话的模型与推理强度。':
