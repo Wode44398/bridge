@@ -3622,7 +3622,20 @@ public class MainActivity extends Activity {
             return "{\"dx\":" + sp.getInt("cutout_cal_dx", 0) + ",\"dy\":" + sp.getInt("cutout_cal_dy", 0)
                     + ",\"ds\":" + sp.getInt("cutout_cal_ds", 0) + "}";
         }
-        /** 存挖孔校准（设置页「校准挖孔位置」保存时调）并让悬浮胶囊即时按新差值挪位。 */
+        // —— 手机操控在这台手机上的两项本地设置（音量下键叫停、可操作的 app）——
+        @JavascriptInterface public String getPhonePolicy() {
+            BridgeAccessibilityService acc = BridgeAccessibilityService.instance;
+            // 无障碍没连上时按键能力无从判断：报 true，不让设置页提示「去关开一次」（那时该提示的是打开无障碍）
+            return PcPolicy.json(MainActivity.this, acc == null || acc.keyFilterReady());
+        }
+        @JavascriptInterface public void setPhoneEstopKey(boolean on) {
+            PcPolicy.setEstopKey(MainActivity.this, on);
+            runOnUiThread(() -> { BridgeAccessibilityService acc = BridgeAccessibilityService.instance; if (acc != null) acc.applyKeyFilter(); });
+        }
+        @JavascriptInterface public void setPhoneAppScope(String scope) { PcPolicy.setAppScope(MainActivity.this, scope); }
+        @JavascriptInterface public void removePhoneAllowedApp(String pkg) { if (pkg != null) PcPolicy.removeAllowed(MainActivity.this, pkg); }
+
+        /** 存挖孔校准（设置页「校准挖孔位置」保存时调）并让悬浮外壳即时按新差值挪位。 */
         @JavascriptInterface public void setCutoutCal(int dx, int dy, int ds) {
             sp.edit().putInt("cutout_cal_dx", dx).putInt("cutout_cal_dy", dy).putInt("cutout_cal_ds", ds).apply();
             FloatingShellService.refreshCutoutCal();
