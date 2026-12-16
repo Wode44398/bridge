@@ -168,7 +168,7 @@ test('Web Bridge：有 listBrowsers 才报 webbridge 能力；内置浏览器 ob
     assert.equal(mine.ok, false);
     assert.match(mine.error, /拒绝/);
     assert.equal(calls.consent.length, 1, '用户自己的浏览器在 observe 档要先问');
-    assert.match(calls.consent[0].label, /你自己的浏览器「工作」/);
+    assert.match(calls.consent[0].label, /你的浏览器「工作」/);
     assert.equal(seen.length, 1, '被拒的那一步没有落到浏览器上');
   } finally { agent.stop(); srv.close(); }
 });

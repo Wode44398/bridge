@@ -71,9 +71,6 @@ public class FloatingShellService extends Service {
     private WindowManager.LayoutParams inputLp;
     private boolean inputShown = false;
     private ClaudeStream stream;                // 原生 Claude 对话流（POST /api/chat 的 SSE，纯 Java 解析事件）
-    private float cutD = 90f, cutCx = 540f, cutTop = 12f;   // 真机挖孔几何（setCut 存，已含手动校准，用于定位输入条）
-    private float rawD = 90f, rawCx = 540f, rawTop = 12f;   // 还原真圆【未叠校准】：换算基准，refreshCutoutCal 重叠加用
-    private String cutSource = "default";   // 几何来源：live(画层自身 insets 实时)>cache(MainActivity 存的 SP)>default(瞎猜)。诊断用
     private int winOffX = 0, winOffY = 0;    // 画层窗口原点相对屏幕的偏移：个别 ROM 不让悬浮窗伸进挖孔区时非 0，触层定位要补偿
     // —— 挂载的会话：拖菊花挂载时存，submitInput 随每轮带给 ClaudeStream ——
     private String mountKind, mountSessionId, mountModel, mountEffort;
@@ -174,7 +171,7 @@ public class FloatingShellService extends Service {
             String deny = L.t(s, "拒绝", "Deny"), once = L.t(s, "本会话允许", "This session"), always = L.t(s, "始终允许", "Always");
             // 主键放最后：只这一次的「本会话允许」是主键，「始终允许」排在它前面
             final String[] b = sensitive ? new String[] { deny, once } : new String[] { deny, always, once };
-            v.ask(markOf(agent), L.t(s, "待授权", "Needs permission"), q, "", b, null,
+            v.ask(markOf(agent), L.t(s, "待批准", "Awaiting approval"), q, "", b, null,
                     which -> { if (cb != null) cb.onChoice(which <= 0 ? 0 : (!sensitive && which == 1) ? 2 : 1); });
         });
     }
@@ -355,7 +352,7 @@ public class FloatingShellService extends Service {
         if ((old != null) != relabel) return;
         NotificationChannel c = new NotificationChannel(CH, L.t(ctx, "悬浮外壳", "Floating shell"),
                 old != null ? old.getImportance() : NotificationManager.IMPORTANCE_LOW);
-        c.setDescription(L.t(ctx, "悬浮外壳开启时常驻显示，点「停止」可关闭",
+        c.setDescription(L.t(ctx, "悬浮外壳开启期间常驻显示，点击「停止」可关闭。",
                 "Shown while the floating shell is on. Tap “Stop” to turn it off."));
         c.setShowBadge(false);
         nm.createNotificationChannel(c);
@@ -511,27 +508,9 @@ public class FloatingShellService extends Service {
         return new float[] { w, x + w / 2f, y };
     }
 
-    /** 统一落几何：外壳重画 + 触层重定位。 */
-    private void setCut(float D, float cx, float top, String source) {
-        cutD = D; cutCx = cx; cutTop = top; cutSource = source;
+    /** 落几何：外壳按它摆待命的结（摄像头孔正下方）。 */
+    private void setCut(float D, float cx, float top) {
         if (drawView != null) drawView.setCutout(D, cx, top);
-    }
-
-    /** 还原真圆(未校准)落地：记基准值，叠加【手动校准】后应用。校准 = 设置页「校准挖孔位置」拖出的差值
-        （raw px，dx/dy=圆心平移、ds=直径增减，SP cutout_cal_*）——S26U 等机型 ROM 上报矩形带不对称留白，
-        竖条还原推不出真圆，只能一次性人工定标；老机型没校准过恒 0、行为不变。 */
-    private void setCutRaw(float D, float cx, float top, String source) {
-        rawD = D; rawCx = cx; rawTop = top;
-        SharedPreferences sp = getSharedPreferences("bridge", MODE_PRIVATE);
-        int dx = sp.getInt("cutout_cal_dx", 0), dy = sp.getInt("cutout_cal_dy", 0), ds = sp.getInt("cutout_cal_ds", 0);
-        setCut(D + ds, cx + dx, top + dy - ds / 2f, source);
-    }
-
-    /** 校准值变了（NativeStore.setCutoutCal）：对当前基准重叠加，外壳即时挪位。 */
-    static void refreshCutoutCal() {
-        final FloatingShellService s = sInstance;
-        if (s == null) return;
-        sMain.post(() -> { if (s.drawView != null) s.setCutRaw(s.rawD, s.rawCx, s.rawTop, s.cutSource); });
     }
 
     /** 活水到货：画层自身 insets 的挖孔矩形（已是本窗坐标系、当前分辨率实时值）→ 还原真圆覆盖缓存。
@@ -543,7 +522,7 @@ public class FloatingShellService extends Service {
         winOffX = loc[0]; winOffY = loc[1];
         float density = getResources().getDisplayMetrics().density;
         float[] g = restoreCircle(rc.left, rc.top, rc.width(), rc.height(), density);
-        setCutRaw(g[0], g[1], g[2], "live");
+        setCut(g[0], g[1], g[2]);
     }
 
     /** 垫底：读 MainActivity 在 inset 回调里存的挖孔缓存（raw px）。校验采集时窗口尺寸——
@@ -564,22 +543,13 @@ public class FloatingShellService extends Service {
         }
         if (ok) {
             float[] g = restoreCircle(bx * scale, by * scale, bw * scale, bh * scale, density);
-            setCutRaw(g[0], g[1], g[2], scale == 1f ? "cache" : "cache-scaled");
+            setCut(g[0], g[1], g[2]);
         } else {
             int sb = 0;
             int resId = getResources().getIdentifier("status_bar_height", "dimen", "android");
             if (resId > 0) sb = getResources().getDimensionPixelSize(resId);
-            setCutRaw(22 * density, dm.widthPixels / 2f, sb + 6 * density, "default");
+            setCut(22 * density, dm.widthPixels / 2f, sb + 6 * density);
         }
-    }
-
-    /** 诊断包（MainActivity.getCutoutDebug 拼进 JSON）：壳此刻实际用的几何+来源+窗口原点偏移。壳没跑返回 null。 */
-    static String debugJson() {
-        FloatingShellService s = sInstance;
-        if (s == null || s.drawView == null) return "null";
-        return "{\"running\":" + RUNNING + ",\"src\":\"" + s.cutSource + "\",\"d\":" + s.cutD + ",\"cx\":" + s.cutCx
-                + ",\"top\":" + s.cutTop + ",\"winX\":" + s.winOffX + ",\"winY\":" + s.winOffY
-                + ",\"viewW\":" + s.drawView.getWidth() + ",\"viewH\":" + s.drawView.getHeight() + "}";
     }
 
     // ============================ 输入条：话卡里留出一格，真正收键盘的是叠在上面的这个小窗 ============================
@@ -720,7 +690,6 @@ public class FloatingShellService extends Service {
                 ? new Notification.Builder(ctx, CH) : new Notification.Builder(ctx);
         b.setSmallIcon(R.drawable.ic_stat_bridge)
          .setContentTitle(L.t(ctx, "悬浮外壳", "Floating shell"))
-         .setContentText(L.t(ctx, "浮在其它应用上 · 点下方「停止」收起", "Floating over other apps · Tap “Stop” below to close"))
          .setOngoing(true).setOnlyAlertOnce(true)
          .setContentIntent(openPi)
          .addAction(new Notification.Action.Builder(

@@ -176,7 +176,7 @@ public class PhoneControlService extends Service {
         if ((old != null) == relabel) {
             NotificationChannel c = new NotificationChannel(CH_CONTROL, L.t(ctx, "手机操控", "Phone control"),
                     old != null ? old.getImportance() : NotificationManager.IMPORTANCE_LOW);
-            c.setDescription(L.t(ctx, "Claude 可操控手机时常驻显示，点「停止操控」可随时关闭",
+            c.setDescription(L.t(ctx, "Claude 可操控手机期间常驻显示，点击「停止操控」可随时关闭。",
                     "Shown while Claude can control your phone. Tap “Stop control” to turn it off anytime."));
             c.setShowBadge(false);
             nm.createNotificationChannel(c);
@@ -185,8 +185,8 @@ public class PhoneControlService extends Service {
         if ((old != null) == relabel) {
             NotificationChannel c = new NotificationChannel(CH_NOTIFY, L.t(ctx, "操控提醒", "Phone control alerts"),
                     old != null ? old.getImportance() : NotificationManager.IMPORTANCE_HIGH);
-            c.setDescription(L.t(ctx, "Claude 操控手机时发出的提醒：做完了、需要你解锁、无障碍被关了等",
-                    "Alerts while Claude controls your phone, like when it’s done, needs you to unlock, or Accessibility is turned off"));
+            c.setDescription(L.t(ctx, "Claude 操控手机期间的提醒，例如任务完成、需要解锁手机、无障碍已关闭。",
+                    "Alerts while Claude controls your phone, such as when a task completes, the phone needs unlocking, or Accessibility is turned off."));
             nm.createNotificationChannel(c);
         }
     }
@@ -609,9 +609,9 @@ public class PhoneControlService extends Service {
         long now = SystemClock.uptimeMillis();
         if (now - lastNeedUserAt > 60_000) {
             lastNeedUserAt = now;
-            postAlert(ID_NEED_USER, L.t(this, "Claude 在等你解锁手机", "Claude is waiting for you to unlock your phone"),
-                    L.t(this, "它要继续操作手机，请亮屏并解锁（解锁后回到对话里说一声「继续」）",
-                            "Claude needs to keep using your phone. Turn on the screen and unlock it, then say “continue” in the chat."), null);
+            postAlert(ID_NEED_USER, L.t(this, "Claude 请求解锁手机", "Claude needs you to unlock your phone"),
+                    L.t(this, "Claude 需继续操作手机。请点亮屏幕并解锁，然后在对话中发送「继续」。",
+                            "Claude needs to keep using your phone. Turn on the screen and unlock it, then send “continue” in the chat."), null);
         }
         throw new Exception(on ? "手机锁屏中——需要用户解锁后才能操作（已在手机上发通知提醒）" : "手机熄屏了——需要用户亮屏解锁后才能操作（已在手机上发通知提醒）");
     }
@@ -1126,10 +1126,10 @@ public class PhoneControlService extends Service {
             a11yWarned = true;
             boolean settingOn = a11ySettingOn();
             // 点名「Bridge」：无障碍列表里显示的是 app 名（@string/app_name），不是品牌名 The Bridge。
-            postAlert(ID_A11Y_OFF, L.t(this, "手机操控的无障碍失效了", "Phone control lost Accessibility access"),
-                    settingOn ? L.t(this, "开关还开着但服务被系统停了：点这里，把 Bridge 的无障碍关掉再打开",
-                                    "The switch is on, but the system stopped the service. Tap here, then turn Bridge off and back on in Accessibility.")
-                              : L.t(this, "无障碍被关掉了，Claude 看不了屏也点不了：点这里重新打开",
+            postAlert(ID_A11Y_OFF, L.t(this, "手机操控的无障碍服务已失效", "Phone control lost Accessibility access"),
+                    settingOn ? L.t(this, "无障碍开关已开启，但服务已被系统停止。点击此处，将 Bridge 的无障碍关闭后重新开启。",
+                                    "Accessibility is on, but the system stopped the service. Tap here, then turn Bridge off and back on in Accessibility.")
+                              : L.t(this, "无障碍已关闭，Claude 无法读取或点按屏幕。点击此处重新开启。",
                                     "Accessibility is off, so Claude can’t read or tap the screen. Tap here to turn it back on."),
                     new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
         } catch (Exception ignored) {}
@@ -1170,7 +1170,7 @@ public class PhoneControlService extends Service {
     private JSONObject opConfirm(JSONObject args) throws Exception {
         if (!FloatingShellService.RUNNING) throw new Exception("悬浮外壳未开启");
         final String title = args.optString("title", "");
-        final String q = args.optString("question", L.t(this, "是否允许这个操作？", "Allow this action?"));
+        final String q = args.optString("question", L.t(this, "是否允许此操作？", "Allow this action?"));
         final String detail = args.optString("detail", "");
         final String yes = args.optString("yes", L.t(this, "允许", "Allow")), no = args.optString("no", L.t(this, "拒绝", "Deny"));
         // 这次确认涉及画面上的哪几块：卡不压着它们，用户要看得见自己在确认什么
@@ -1508,7 +1508,7 @@ public class PhoneControlService extends Service {
             SharedPreferences sp = ctx.getSharedPreferences("bridge", Context.MODE_PRIVATE);
             String base = sp.getString("bridge-server", "");
             String token = sp.getString("bridge-token", null);
-            if (base == null || base.isEmpty() || token == null || token.isEmpty()) return L.t(ctx, "未连接服务器", "Not connected");
+            if (base == null || base.isEmpty() || token == null || token.isEmpty()) return L.t(ctx, "未连接服务器", "Not connected to the server");
             base = base.replaceAll("/+$", "");
             String dev = DeviceIdentity.id(ctx);
             HttpURLConnection c = (HttpURLConnection) new URL(base + "/api/phone-control/event?device=" + enc(dev)).openConnection();
@@ -1625,8 +1625,8 @@ public class PhoneControlService extends Service {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(ctx, CH_CONTROL) : new Notification.Builder(ctx);
         b.setSmallIcon(R.drawable.ic_stat_bridge)
-         .setContentTitle(L.t(ctx, "Claude 可操控这台手机", "Claude can control this phone"))
-         .setContentText(DeviceIdentity.name(ctx) + L.t(ctx, " · 点此打开 app · 或点「停止操控」", " · Tap to open the app, or tap “Stop control”"))
+         .setContentTitle(L.t(ctx, "Claude 可操控此手机", "Claude can control this phone"))
+         .setContentText(DeviceIdentity.name(ctx))
          .setOngoing(true).setOnlyAlertOnce(true)
          .setContentIntent(openPi)
          .addAction(new Notification.Action.Builder(
@@ -1649,8 +1649,8 @@ public class PhoneControlService extends Service {
     /** 前台服务被系统判超时（specialUse 正常不会触发，留作兜底）：必须自行停服，否则系统直接崩。 */
     @Override public void onTimeout(int startId) {
         try { opNotify(L.t(this, "手机操控已暂停", "Phone control paused"),
-                L.t(this, "系统限制了后台运行时长，请回到 app 重新开启操控",
-                        "The system limited how long it can run in the background. Open the app to turn phone control back on.")); } catch (Exception ignored) {}
+                L.t(this, "系统已限制后台运行时长，请返回应用重新开启手机操控。",
+                        "The system limited background run time. Open the app to turn phone control back on.")); } catch (Exception ignored) {}
         try { notifyEstop(); } catch (Exception ignored) {}
         stopControl();
     }
