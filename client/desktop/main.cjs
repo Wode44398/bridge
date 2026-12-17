@@ -117,6 +117,9 @@ app.setPath('userData', NATIVE_PROFILE);
 // 旧版留下的 DevToolsActivePort 顺手删掉，别让人以为端口还在。
 try { fs.rmSync(path.join(NATIVE_PROFILE, 'DevToolsActivePort'), { force: true }); } catch {}
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+// 本机 bridge 走 HTTP/1.1。总线、对话和工作区的长连接占满同源 6 个槽后，
+// 新窗口连文档都请求不到。仅放宽回环地址，外部站点仍用 Chromium 默认限制。
+app.commandLine.appendSwitch('ignore-connections-limit', '127.0.0.1,localhost');
 // 视频不走 DirectComposition 硬件叠加层（MPO）：NVIDIA 高刷 / 带鱼屏上窗口内放视频时，叠加层切换会让整块屏幕闪黑
 // （Edge 有驱动侧应用配置兜着不闪，我们的 exe 没有）。代价只是视频多一次合成拷贝；BRIDGE_VIDEO_OVERLAY=1 可恢复。
 if (process.env.BRIDGE_VIDEO_OVERLAY !== '1') app.commandLine.appendSwitch('disable-direct-composition-video-overlays');
