@@ -82,3 +82,12 @@ test('readDeviceId 只读设备 id、不碰解密（同步 connection:sync 用�
   assert.equal(link.readDeviceId(home, 'https://b.example.com'), '');
   assert.equal(link.readDeviceId(tmpHome(), 'https://a.example.com'), '');
 });
+
+test('hasServerComponent 同时识别独立便携 runtime/node.exe 与共享运行时 app/package.json', () => {
+  const dir = tmpHome();
+  assert.equal(link.hasServerComponent(dir), false);
+  writeJson(path.join(dir, 'app', 'src', 'server.mjs'), {});
+  assert.equal(link.hasServerComponent(dir), false);
+  writeJson(path.join(dir, 'app', 'package.json'), { name: 'claude-bridge' });
+  assert.equal(link.hasServerComponent(dir), true);
+});

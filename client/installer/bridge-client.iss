@@ -140,10 +140,13 @@ Type: filesandordirs; Name: "{app}\app\node_modules"; Components: not server
 Type: files; Name: "{app}\app\package.json"; Components: not server
 Type: files; Name: "{app}\app\package-lock.json"; Components: not server
 Type: files; Name: "{app}\app\bridge-build.json"; Components: not server
-; 壳目录里历史留下的手工备份（main.cjs.bak-*、*.pre-*.bak，四十多个）与仓库早已删掉的 setup.html：新版不带，覆盖安装又不删多余文件。
-Type: files; Name: "{app}\desktop\resources\app\*.bak"
-Type: files; Name: "{app}\desktop\resources\app\*.bak-*"
-Type: files; Name: "{app}\desktop\resources\app\setup.html"
+; 壳目录已切换为 resources\app.asar + app.asar.unpacked，并裁剪了语言包与 default_app.asar：
+; 覆盖升级前必须把旧版的散文件目录 resources\app 清掉（Electron 优先加载 resources\app 高于 app.asar，留着会导致升级后仍跑旧壳），
+; 同时清掉旧版留下的 50+ 国全量 locales，再拷入精简版。
+Type: filesandordirs; Name: "{app}\desktop\resources\app"
+Type: filesandordirs; Name: "{app}\desktop\resources\app.asar.unpacked"
+Type: files; Name: "{app}\desktop\resources\default_app.asar"
+Type: filesandordirs; Name: "{app}\desktop\locales"
 ; 扩展离线包清单（make-installer 写进 staging 的 installer\modules.json）：这一版没带就别让上一版的留着被 StageServerDist 读到。
 Type: files; Name: "{app}\installer\modules.json"
 ; 本机服务端随包带的手机 App（stage.ps1 的 BRIDGE_STAGE_WITH_APK，开源路线 S1-4）：每版一个文件名，旧版的留着只占地方

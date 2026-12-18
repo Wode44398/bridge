@@ -8,12 +8,27 @@ const os = require('node:os');
 const path = require('node:path');
 const { Readable } = require('node:stream');
 const { pipeline: streamPipeline } = require('node:stream/promises');
-const updateDownload = require('./update-download.cjs');
-// 更新不把自己踢下线（S1-5）：等空闲装、装完自动拉起、远程更新的取舍、确认框文案（ut）——纯逻辑在 update-gate.cjs
-const updateGate = require('./update-gate.cjs');
+function lazyObject(loader) {
+  let mod = null;
+  const get = () => (mod || (mod = loader()));
+  return new Proxy({}, {
+    get(_target, prop) {
+      const m = get();
+      const v = m[prop];
+      return typeof v === 'function' ? v.bind(m) : v;
+    },
+  });
+}
+
+const updateDownload = lazyObject(() => require('./update-download.cjs'));
+// 更新不把自己踢下线（S1-5）：等空闲装、装完自动拉起、远程更新的取舍、确认框文案（ut）——纯逻辑在 update-gate.cjs（按需懒加载）
+const updateGate = lazyObject(() => require('./update-gate.cjs'));
 const { getLru, setLru } = require('./bounded-map.cjs');
 const { appendRotatingLog } = require('./rotating-log.cjs');
-const { createCdpProxy } = require('./cdp-proxy.cjs');
+const createCdpProxy = (...args) => require('./cdp-proxy.cjs').createCdpProxy(...args);
+const { loadWin32Native } = require('./win32-native.cjs');
+const { queryFastAdminStatus } = require('./fast-admin-status.cjs');
+const { createAgentStream } = require('./agent-stream.cjs');
 const { createTrayMenu, toNativeTemplate } = require('./tray-menu.cjs');
 const { createPageWindowManager, pageKeyForAgentFunc, syncMainBackgroundThrottling } = require('./page-windows.cjs');
 // 界面语言（简体中文默认 / English）：t(中文原文) 按当前语言出文案。机制与本地页面怎么接见 i18n.cjs 顶部。
@@ -261,18 +276,18 @@ const {
   notificationFor: agentNotificationFor,
   summary: agentSummary,
 } = require('./agent-watch.cjs');
-const { badgeIcon } = require('./badge-icon.cjs');
+const badgeIcon = (...args) => require('./badge-icon.cjs').badgeIcon(...args);
 const shortcutSpec = require('./shortcuts.cjs');
 const serverProcess = require('./server-process.cjs');
 const keepOnline = require('./keep-online.cjs');
 const autostartLib = require('./autostart.cjs');
-const { createDirSizer } = require('./dir-size.cjs');
-const { createFileClipboard } = require('./file-clipboard.cjs');
-const { openCompressWizard } = require('./compress-wizard.cjs');
+const openCompressWizard = (...args) => require('./compress-wizard.cjs').openCompressWizard(...args);
 const { createLocalPcIndicator } = require('./local-pc-indicator.cjs');
 
-const dirSizer = createDirSizer();
-const fileClipboard = createFileClipboard();
+let _dirSizer = null;
+const dirSizer = lazyObject(() => (_dirSizer || (_dirSizer = require('./dir-size.cjs').createDirSizer())));
+let _fileClipboard = null;
+const fileClipboard = lazyObject(() => (_fileClipboard || (_fileClipboard = require('./file-clipboard.cjs').createFileClipboard())));
 
 function loadJson(file, fallback = {}) {
   try {
@@ -336,6 +351,7 @@ function saveServerChoice(server) {
   forgetServerSpec();
   forgetDeviceLink();
   forgetPrimaryRoot();
+  agentStream?.reset();
   return Boolean(ok);
 }
 
@@ -2773,12 +2789,29 @@ function closeBridgeWatchdog(pid, disarm = false) {
   } catch {}
 }
 
-function armBridgeWatchdog(node, pid, attempt = 0) {
+// 归档模式（resources/app.asar）下，交给外部子进程执行的脚本取 app.asar.unpacked 里的真实磁盘路径
+function unpackedDesktopPath(rel) {
+  const p = path.join(__dirname, rel);
+  const unpacked = p.replace(/([\\/])app\.asar(?=[\\/]|$)/i, '$1app.asar.unpacked');
+  return unpacked !== p && fs.existsSync(unpacked) ? unpacked : p;
+}
+
+// 本机服务端与看门狗使用的 Node 运行时：优先用随包 runtime\node.exe（保证子进程 process.execPath 是纯粹的 node.exe），
+// 缺席时自动回落壳自身的可执行文件 + ELECTRON_RUN_AS_NODE=1。
+function resolveNodeRuntime() {
+  const bundled = path.join(INSTALL_ROOT, 'runtime', 'node.exe');
+  if (fs.existsSync(bundled)) return { command: bundled, extraEnv: {} };
+  return { command: process.execPath, extraEnv: { ELECTRON_RUN_AS_NODE: '1' } };
+}
+
+function armBridgeWatchdog(nodeSpec, pid, attempt = 0) {
   if (!Number.isInteger(pid) || pid <= 0) return;
-  const helper = path.join(__dirname, 'process-tree-watchdog.cjs');
-  const guard = spawn(node, [helper, String(pid)], {
+  const spec = typeof nodeSpec === 'string' ? { command: nodeSpec, extraEnv: {} } : nodeSpec;
+  const helper = unpackedDesktopPath('process-tree-watchdog.cjs');
+  const guard = spawn(spec.command, [helper, String(pid)], {
     windowsHide: true,
     stdio: ['pipe', 'ignore', 'ignore'],
+    ...(Object.keys(spec.extraEnv || {}).length ? { env: { ...process.env, ...spec.extraEnv } } : {}),
   });
   const record = { guard, closing: false };
   bridgeWatchdogs.set(pid, record);
@@ -2793,7 +2826,7 @@ function armBridgeWatchdog(node, pid, attempt = 0) {
     if (error || code !== 0) {
       log(`[runtime] bridge watchdog unavailable${error ? `: ${error.message}` : ` (exit ${code})`}`);
       if (attempt < 2) {
-        const retry = setTimeout(() => armBridgeWatchdog(node, pid, attempt + 1), 250 * (attempt + 1));
+        const retry = setTimeout(() => armBridgeWatchdog(spec, pid, attempt + 1), 250 * (attempt + 1));
         retry.unref?.();
       }
     }
@@ -2896,8 +2929,18 @@ async function managedPortClash() {
 let ownRuntimePort = 0;
 let adoptedRuntime = false;
 
-// 端口上正在监听的进程（netstat 的状态列不随系统语言变；按外部地址 *:0 认监听行，不认状态字）
+// 端口上正在监听的进程：优先走 win32-native.node 的 GetExtendedTcpTable（微秒级、零子进程）；
+// 原生件缺席或受限时回落 netstat（按外部地址 *:0 认监听行，不随系统语言变化）。
 function listeningPids(port) {
+  if (process.platform === 'win32') {
+    try {
+      const native = loadWin32Native();
+      const raw = native?.getListeningPids?.(port);
+      if (Array.isArray(raw)) {
+        return Promise.resolve(raw.filter((pid) => Number(pid) > 4 && Number(pid) !== process.pid));
+      }
+    } catch {}
+  }
   return new Promise((resolve) => {
     let out = '';
     try {
@@ -2955,20 +2998,21 @@ async function launchOwnRuntime() {
   if (clash) { setRuntime('error', clash, { error: 'port in use' }); return false; }
   setRuntime('starting', t('正在准备工作空间与本地服务…'));
   await warmWorkspace().catch((error) => log('[workspace] warm failed: ' + error.message));
-  const node = path.join(INSTALL_ROOT, 'runtime', 'node.exe');
+  const nodeRt = resolveNodeRuntime();
   // 本包自带的服务端组件：agent/server-run.mjs 只做环境导向（数据根、监听地址），再起 src/server.mjs。
   const entry = path.join(INSTALL_ROOT, 'agent', 'server-run.mjs');
-  if (!fs.existsSync(node) || !fs.existsSync(entry)) {
+  if (!serverLink.hasServerComponent(INSTALL_ROOT) || !fs.existsSync(nodeRt.command) || !fs.existsSync(entry)) {
     setRuntime('error', t('此电脑未安装服务端组件，请重新安装并勾选「同时在本机安装 Bridge 服务端」'), { error: 'missing runtime or agent/server-run.mjs' });
     return false;
   }
   const env = { ...process.env };
   // 主进程自己的设备浏览器栈改过这几个变量（只给本进程用），别漏进服务端子进程
   for (const k of ['BRIDGE_DATA_ROOT', 'BRIDGE_DESKTOP_BROKER', 'BRIDGE_DESKTOP_CDP_PORT']) delete env[k];
-  const spawned = spawn(node, [entry, '--no-open'], {
+  const spawned = spawn(nodeRt.command, [entry, '--no-open'], {
     cwd: INSTALL_ROOT,
     env: {
       ...env,
+      ...nodeRt.extraEnv,
       // S10：没有调试端口了，CDP 走 broker 转发（服务端探 <broker>/json/version 认出新壳）
       BRIDGE_DESKTOP_BROKER: brokerUrl,
       BRIDGE_CLIENT_VERSION: currentVersion().version,
@@ -2986,7 +3030,7 @@ async function launchOwnRuntime() {
   ownRuntimeStartedAt = Date.now();
   if (Number.isInteger(spawned.pid) && spawned.pid > 0) {
     ownedBridgePids.add(spawned.pid);
-    armBridgeWatchdog(node, spawned.pid);
+    armBridgeWatchdog(nodeRt, spawned.pid);
   }
   spawned.stdout.on('data', (chunk) => log('[bridge] ' + chunk.toString('utf8').trimEnd()));
   spawned.stderr.on('data', (chunk) => log('[bridge:err] ' + chunk.toString('utf8').trimEnd()));
@@ -3286,8 +3330,8 @@ async function finishBridgeUp(kind = serverSpec().kind) {
   } else {
     await switchMainToBridge();
   }
-  // Quick Ask 浮窗预热：主窗先画完再排，别跟它抢首屏。热键按下时页面已经在那儿了。
-  if (!SMOKE_MODE) setTimeout(warmQuickWindow, 1500).unref?.();
+  // Quick Ask 浮窗预热：错开主窗首屏水合与动画峰值，仅在快捷键启用时静默预热。
+  if (!SMOKE_MODE) setTimeout(warmQuickWindow, 3500).unref?.();
   return true;
 }
 
@@ -3495,9 +3539,15 @@ function prepareBrowserView(view, targetId, tag = 'server', layered = false) {
   contents.on('did-navigate', () => { changed(); settled(); });
   contents.once('did-finish-load', settled);   // about:blank 不一定报 did-navigate
   const entry = { view: layered ? null : view, contents, parent: null, logicalW: 1280, logicalH: 900, tag };
-  if (layered) Object.assign(entry, { layered: true, osrWin: view, dsf: view.__dsf || 1, sinks: new Map(), pending: null, inflight: false });
+  if (layered) Object.assign(entry, {
+    layered: true, osrWin: view, dsf: view.__dsf || 1, sinks: new Map(), pending: null, inflight: false,
+    fps: 60, lastCdpAt: Date.now(), screencasting: false, idleFpsTimer: null,
+  });
   browserViews.set(targetId, entry);
-  if (layered) wireLayered(entry, targetId);
+  if (layered) {
+    wireLayered(entry, targetId);
+    scheduleLayeredIdleCheck(entry);
+  }
   // 出生即停靠 renderHost：从创建到首次挂面板之间，远端/agent 也能拿到诚实帧（同层视图：按逻辑视口定尺寸）。
   parkToRenderHost(entry);
   return entry;
@@ -3625,10 +3675,49 @@ function wireLayered(entry, targetId) {
     contents.executeJavaScript(LAYERED_SELECT_JS, true).catch(() => {});
   });
   contents.once('destroyed', () => {
+    if (entry.idleFpsTimer) { clearTimeout(entry.idleFpsTimer); entry.idleFpsTimer = null; }
     try { entry.pending?.release(); } catch { /* 已释放 */ }
     entry.pending = null;
     entry.sinks.clear();
   });
+}
+
+// 离屏浏览器帧率自适应：有面板在看、正在远端 screencast 直播或近期有 CDP 指令操作时满帧 60fps；
+// 完全藏在后台无人观看且无 CDP 活动超过 12s 时降到 1fps 保活，消除后台网页无限动画与纹理导入空转。
+const LAYERED_CDP_ACTIVE_MS = 12_000;
+function syncLayeredFrameRate(entry) {
+  if (!entry || !entry.layered || !entry.contents || entry.contents.isDestroyed()) return;
+  const active = entry.sinks.size > 0
+    || Boolean(entry.screencasting)
+    || (Date.now() - (entry.lastCdpAt || 0) < LAYERED_CDP_ACTIVE_MS);
+  const want = active ? 60 : 1;
+  if (entry.fps === want) return;
+  entry.fps = want;
+  try { entry.contents.setFrameRate(want); } catch {}
+}
+function scheduleLayeredIdleCheck(entry) {
+  if (!entry || !entry.layered) return;
+  if (entry.idleFpsTimer) { clearTimeout(entry.idleFpsTimer); entry.idleFpsTimer = null; }
+  if (entry.sinks.size > 0 || entry.screencasting) {
+    syncLayeredFrameRate(entry);
+    return;
+  }
+  const elapsed = Date.now() - (entry.lastCdpAt || 0);
+  const delay = Math.max(2000, LAYERED_CDP_ACTIVE_MS - elapsed + 50);
+  entry.idleFpsTimer = setTimeout(() => {
+    entry.idleFpsTimer = null;
+    syncLayeredFrameRate(entry);
+  }, delay);
+  entry.idleFpsTimer.unref?.();
+}
+function noteLayeredCdpActivity(targetId, method) {
+  const entry = browserViews.get(String(targetId || ''));
+  if (!entry || !entry.layered) return;
+  if (method === 'Page.startScreencast') entry.screencasting = true;
+  else if (method === 'Page.stopScreencast') entry.screencasting = false;
+  entry.lastCdpAt = Date.now();
+  syncLayeredFrameRate(entry);
+  scheduleLayeredIdleCheck(entry);
 }
 
 function onLayeredPaint(entry, targetId, event) {
@@ -3698,7 +3787,7 @@ function hookSinkOwner(wc) {
   const drop = () => {
     for (const [id, entry] of browserViews) {
       if (!entry.layered || !entry.sinks.delete(wc.id)) continue;
-      if (!entry.sinks.size) entry.parent = null;
+      if (!entry.sinks.size) { entry.parent = null; scheduleLayeredIdleCheck(entry); }
       if (mountedTarget === id && !entry.sinks.size) mountedTarget = '';
     }
   };
@@ -3725,6 +3814,7 @@ function setLayeredSink(sender, payload) {
     const had = entry.sinks.has(sender.id);
     if (!had) entry.sinks.set(sender.id, { wc: sender, kind, fails: 0 });
     hookSinkOwner(sender);
+    syncLayeredFrameRate(entry);
     entry.parent = kind;
     if (kind === 'main') mountedTarget = targetId;
     if (!entry.focusEmu) {
@@ -3747,7 +3837,7 @@ function setLayeredSink(sender, payload) {
     }
   } else {
     entry.sinks.delete(sender.id);
-    if (!entry.sinks.size) entry.parent = null;
+    if (!entry.sinks.size) { entry.parent = null; scheduleLayeredIdleCheck(entry); }
     else entry.parent = [...entry.sinks.values()].some((x) => x.kind === 'main') ? 'main' : 'device';
     if (mountedTarget === targetId && entry.parent !== 'main') mountedTarget = '';
   }
@@ -3900,8 +3990,11 @@ async function startBrowserBroker() {
       'User-Agent': session.fromPartition(AGENT_BROWSER_PARTITION).getUserAgent(),
       'V8-Version': process.versions.v8,
     }),
-    // 设备浏览器：agent 在哪个标签上发命令，「这台电脑上的浏览器」窗口就显示哪个
-    ...(tag === 'device' ? { onActivity: (id) => noteDeviceTarget(id) } : {}),
+    // 跟踪 CDP 指令活动（离屏视图据此在有远程截图/直播时保持 60fps）；设备浏览器同时切换到活跃标签
+    onActivity: (id, method) => {
+      noteLayeredCdpActivity(id, method);
+      if (tag === 'device') noteDeviceTarget(id);
+    },
     log,
   });
   // S10：CDP 转发挂在 broker 上（/json/version、/json/list、/devtools/browser、/devtools/page/<id>），只认 agent 视图
@@ -4413,8 +4506,8 @@ async function checkUpdate() {
 
 // 更新下载器（并发分块 + 断点续传）在 update-download.cjs，纯逻辑可单测。
 // 起因：安装包 200MB，回源要经服务端所在电脑的 cloudflared 隧道，单流恒被高 RTT 卡死。
-const UPDATE_WORKERS = Math.max(1, Math.min(16, Number(process.env.BRIDGE_UPDATE_WORKERS) || updateDownload.DEFAULT_WORKERS));
-const UPDATE_CHUNK_BYTES = Math.max(1 << 20, Number(process.env.BRIDGE_UPDATE_CHUNK) || updateDownload.DEFAULT_CHUNK_BYTES);
+const UPDATE_WORKERS = Math.max(1, Math.min(16, Number(process.env.BRIDGE_UPDATE_WORKERS) || 6));
+const UPDATE_CHUNK_BYTES = Math.max(1 << 20, Number(process.env.BRIDGE_UPDATE_CHUNK) || (8 * 1024 * 1024));
 
 async function downloadUpdate() {
   // 已下好、正等服务端空闲去装（S1-5）：别再查一遍把状态冲回 ready
@@ -5792,12 +5885,21 @@ function adminStatusTtl(memo) {
   const watched = consoleWin && !consoleWin.isDestroyed() && consoleWin.isVisible() && !consoleWin.isMinimized();
   return watched ? ADMIN_STATUS_CONSOLE_TTL_MS : ADMIN_STATUS_TTL_MS;
 }
+function queryAdminStatusFastOrPs() {
+  if (isAttach() && process.platform === 'win32') {
+    const port = Number(process.env.BRIDGE_SERVER_PORT || serverConfig().port || 8787);
+    const fast = queryFastAdminStatus({ root: attachRoot(), phonePort: port });
+    if (fast && fast.ok) return Promise.resolve(fast);
+  }
+  return runAdmin('status');
+}
+
 function adminStatus({ fresh = false } = {}) {
   // 时长按读的这一刻算（不是记下时定死）：控制台打开、稳定窗口开始，已记的那份当场变短
   if (!fresh && adminStatusMemo && Date.now() - adminStatusMemo.at < adminStatusTtl(adminStatusMemo)) return Promise.resolve(adminStatusMemo.value);
   if (adminStatusFlight) return adminStatusFlight;
   const gen = adminStatusGen;
-  const flight = runAdmin('status').then((raw) => {
+  const flight = queryAdminStatusFastOrPs().then((raw) => {
     const at = Date.now();
     const value = { ...raw, at };
     if (gen === adminStatusGen) adminStatusMemo = { at, value };
@@ -6058,6 +6160,7 @@ function onBridgeBack({ reload = true } = {}) {
   consoleAutoShown = false;
   explicitStopAt = 0;
   forgetAdminStatus();   // 进程状态多半变了（admin.ps1 的 status 有 30 秒缓存）
+  agentStream?.reset();
   broadcast('server-process:health', { reachable: true, downSince: 0 });
   if (reload) reloadMainIfStranded();
 }
@@ -6082,6 +6185,10 @@ function pauseServerWatch() {
 async function pollHealth() {
   if (healthProbing || isQuitting) return;
   if (nothingToWatch()) { if (bridgeDownSince || healthFails) pauseServerWatch(); return; }
+  // SSE 事件流最近 12 秒刚收到过服务端字节（含 10s 心跳）且此前未掉线：无需重复发 /healthz 请求
+  if (!bridgeDownSince && !healthFails && agentStream?.isConnected() && (Date.now() - agentStream.lastByteAt() < 12_000)) {
+    return;
+  }
   healthProbing = true;
   try {
     const reachable = await probeBridge();
@@ -6140,6 +6247,9 @@ function startHealthWatch() {
 const AGENT_POLL_LOCAL_MS = 2500;
 const AGENT_POLL_BUSY_MS = 4000;
 const AGENT_POLL_IDLE_MS = 10_000;
+// 连上 /api/stream SSE 总线时：Claude / Antigravity / 提问 / 通知均由推送在 60ms 内触发，轮询退居低频对账兜底
+const AGENT_POLL_STREAM_BUSY_MS = 15_000;
+const AGENT_POLL_STREAM_IDLE_MS = 60_000;
 // AppUserModelID（发行渠道身份）：安装包从 version.json 的 appUserModelId 读（build/stage.ps1 -AppUserModelId 写入，
 // 安装器快捷方式也用同一项）；没有安装器的开发 / 附着形态与老 staging 用下面的默认值（与 stage.ps1、iss 的兜底一致）。
 const APP_USER_MODEL_ID = (() => {
@@ -6156,6 +6266,8 @@ let agentState = EMPTY_AGENT_STATE;
 let agentCounts = { runCount: 0, askCount: 0, busy: false };
 let agentTimer = null;
 let agentPolling = false;
+let agentPollQueued = false;
+let agentStream = null;
 let agentIndicatorKey = '';
 // null = 没在保活。不能用 0 当哨兵：powerSaveBlocker.start() 的第一个 id 就是 0，
 // 真值判断会把「已启动」看成「没启动」，每一拍都再 start 一次，泄漏 blocker。
@@ -6188,21 +6300,27 @@ async function bridgeGet(pathname, timeoutMs = 3000) {
 }
 
 async function pollAgents() {
-  if (agentPolling) return;
+  if (agentPolling) {
+    agentPollQueued = true;
+    return;
+  }
   agentPolling = true;
   try {
-    const [claude, codex, overview] = await Promise.all([
-      bridgeGet('/api/active'),
-      bridgeGet('/api/codex/active'),
-      bridgeGet('/api/overview'),
-    ]);
-    // 三路全哑（bridge 没起来 / 重启中 / 令牌换了）：保持上一拍，什么都不判定。
-    if (!claude && !codex && !overview) return;
-    const step = diffAgentState(agentState, normalizeAgentPolls({ claude, codex, overview }));
-    agentState = step.state;
-    agentCounts = { runCount: step.runCount, askCount: step.askCount, busy: step.busy };
-    applyAgentIndicators();
-    for (const event of step.events) announceAgentEvent(event);
+    do {
+      agentPollQueued = false;
+      const [claude, codex, overview] = await Promise.all([
+        bridgeGet('/api/active'),
+        bridgeGet('/api/codex/active'),
+        bridgeGet('/api/overview'),
+      ]);
+      // 三路全哑（bridge 没起来 / 重启中 / 令牌换了）：保持上一拍，什么都不判定。
+      if (!claude && !codex && !overview) break;
+      const step = diffAgentState(agentState, normalizeAgentPolls({ claude, codex, overview }));
+      agentState = step.state;
+      agentCounts = { runCount: step.runCount, askCount: step.askCount, busy: step.busy };
+      applyAgentIndicators();
+      for (const event of step.events) announceAgentEvent(event);
+    } while (agentPollQueued && agentWatching);
   } finally { agentPolling = false; }
 }
 
@@ -6272,23 +6390,65 @@ function openAgentSession(func, sessionId) {
 }
 
 let agentWatching = false;
+function nextAgentPollDelay() {
+  const busy = agentCounts.busy || agentCounts.askCount > 0;
+  if (agentStream?.isConnected()) {
+    return busy ? AGENT_POLL_STREAM_BUSY_MS : AGENT_POLL_STREAM_IDLE_MS;
+  }
+  return serverSpec().local ? AGENT_POLL_LOCAL_MS : busy ? AGENT_POLL_BUSY_MS : AGENT_POLL_IDLE_MS;
+}
+
+function scheduleNextAgentTick() {
+  if (!agentWatching) return;
+  if (agentTimer) clearTimeout(agentTimer);
+  agentTimer = setTimeout(runAgentTick, nextAgentPollDelay());
+  agentTimer.unref?.();
+}
+
+async function runAgentTick() {
+  agentTimer = null;
+  if (!agentWatching) return;
+  try { await pollAgents(); } catch {}
+  scheduleNextAgentTick();
+}
+
+function nudgeAgentPoll() {
+  if (!agentWatching) return;
+  if (agentTimer) { clearTimeout(agentTimer); agentTimer = null; }
+  void runAgentTick();
+}
+
+function ensureAgentStream() {
+  if (agentStream) return agentStream;
+  agentStream = createAgentStream({
+    getTarget: () => {
+      if (nothingToWatch()) return null;
+      const origin = bridgeUrl().replace(/\/+$/, '');
+      if (!origin) return null;
+      const token = isServerRole() ? String(serverConfig().token || '') : '';
+      return { origin, token };
+    },
+    onSignal: () => nudgeAgentPoll(),
+    onDisconnect: () => {
+      scheduleNextAgentTick();
+      if (healthTimer && !isQuitting) pollHealth().catch(() => {});
+    },
+    log,
+  });
+  return agentStream;
+}
+
 function startAgentWatch() {
   if (agentWatching) return;
   agentWatching = true;
-  const tick = async () => {
-    agentTimer = null;
-    if (!agentWatching) return;
-    try { await pollAgents(); } catch {}
-    if (!agentWatching) return;
-    const busy = agentCounts.busy || agentCounts.askCount > 0;
-    agentTimer = setTimeout(tick, serverSpec().local ? AGENT_POLL_LOCAL_MS : busy ? AGENT_POLL_BUSY_MS : AGENT_POLL_IDLE_MS);
-    agentTimer.unref?.();
-  };
-  tick();
+  ensureAgentStream().start();
+  void runAgentTick();
 }
 
 function stopAgentWatch() {
   agentWatching = false;
+  agentPollQueued = false;
+  agentStream?.stop();
   if (agentTimer) { clearTimeout(agentTimer); agentTimer = null; }
   if (powerBlockerId !== null) { try { powerSaveBlocker.stop(powerBlockerId); } catch {} powerBlockerId = null; }
 }
@@ -6422,10 +6582,11 @@ function createTray() {
         BrowserWindow, ipcMain, screen: require('electron').screen, log,
         buildModel: buildTrayModel, onAction: runTrayAction,
       });
-      trayMenu.prewarm();
     } catch (error) { trayMenu = null; log('[tray] 面板初始化失败，回落原生菜单：' + error.message); }
   }
   refreshTray();
+  // 冷启动不提前拉起隐藏的托盘渲染进程：鼠标移向托盘图标时再静默预热，闲置 60s 自动销毁回收
+  tray.on('mouse-enter', () => { trayMenu?.prewarm(); });
   tray.on('click', () => { trayMenu?.hide(); win?.show(); win?.focus(); });
   tray.on('right-click', () => { if (!trayMenu || !trayMenu.open()) popNativeTrayMenu(); });
 }
@@ -6525,7 +6686,18 @@ function applyShortcuts() {
   const state = shortcutsPublicState();
   broadcast('shortcut:state', state);
   emitLocalPcState();
+  // 用户刚打开 quick-ask 快捷键且运行时已就绪：补一次预热
+  if (!SMOKE_MODE && runtimeState.state === 'ready' && (!quickWin || quickWin.isDestroyed()) && isQuickAskShortcutEnabled()) {
+    setTimeout(warmQuickWindow, 500).unref?.();
+  }
   return state;
+}
+
+function isQuickAskShortcutEnabled() {
+  try {
+    const item = shortcutSpec.resolve(savedShortcuts()).items.find((i) => i.id === 'quick-ask');
+    return Boolean(item && item.enabled && item.accelerator);
+  } catch { return true; }
 }
 
 function shortcutsPublicState() {
@@ -6632,7 +6804,8 @@ function ensureQuickWindow() {
       sandbox: true,
       spellcheck: true,
       additionalArguments: ['--bridge-quick', ...(isAttach() ? ['--bridge-attach'] : [])],
-      backgroundThrottling: false,
+      // 隐藏待命期间开启后台节流（零空转 CPU），呼出瞬间切为 false、收起恢复 true
+      backgroundThrottling: true,
     },
   });
   quickWin.removeMenu();
@@ -6673,7 +6846,7 @@ function ensureQuickWindow() {
 }
 
 function warmQuickWindow() {
-  if (!serverHas('quick')) return;   // 服务端没有快问页（Muse 现行版等）
+  if (!serverHas('quick') || !isQuickAskShortcutEnabled()) return;   // 服务端没有快问页或用户关闭了该热键时不白建渲染进程
   try { ensureQuickWindow(); } catch (error) { log('[quick] 预热失败：' + error.message); }
 }
 
@@ -6682,6 +6855,7 @@ function showQuickWindow() {
   if (!serverHas('quick')) { surfaceWindow(); return; }
   const w = ensureQuickWindow();
   if (!w || w.isDestroyed()) return;
+  try { w.webContents.setBackgroundThrottling(false); } catch {}
   // 加载失败过的（bridge 当时还没起来）在这里补一次，不然浮窗永远是空白。
   if (quickLoadFailed || w.webContents.getURL() === '' || w.webContents.getURL() === 'about:blank') {
     loadQuickWindow('show');
@@ -6708,6 +6882,7 @@ function hideQuickWindow() {
   quickWin.hide();
   log('[quick] 收起');
   quickWin.webContents.send('quick:hidden', {});
+  try { quickWin.webContents.setBackgroundThrottling(true); } catch {}
   // 收起时把高度收回输入条，下次呼出不会先闪一个上次那么高的空壳。
   try { quickWin.setSize(QUICK_WIDTH, QUICK_MIN_HEIGHT); } catch {}
 }
@@ -7615,6 +7790,7 @@ app.on('before-quit', () => {
   }
   browserViews.clear();
   try { if (renderHost && !renderHost.isDestroyed()) renderHost.destroy(); } catch {}
+  try { trayMenu?.dispose(); } catch {}
   try { tray?.destroy(); } catch {}
 });
 app.on('window-all-closed', () => { /* tray app: explicit quit only */ });
