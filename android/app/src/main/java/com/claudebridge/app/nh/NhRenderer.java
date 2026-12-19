@@ -10,6 +10,7 @@ import android.opengl.EGLSurface;
 import android.opengl.GLES30;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.PowerManager;
 import android.util.Log;
 import android.view.Choreographer;
 import android.view.Surface;
@@ -75,6 +76,9 @@ final class NhRenderer implements Choreographer.FrameCallback {
     static boolean DBG;
     private long lastT, mdDue;
     private boolean dirty = true, bgValid, glassValid, announceShown;
+    private boolean homeValid;
+    private long nextThermalRead;
+    private int thermal;
     private long fadeStart; private float fade;
 
     // Dock 与胶囊两块玻璃：按布局矩形画进 glassLayer（同一张图层、互不重叠，壁纸或布局变了才重画），
@@ -168,7 +172,8 @@ final class NhRenderer implements Choreographer.FrameCallback {
     void setScene(Scene s) {
         h.post(() -> {
             boolean dprChanged = scene == null || scene.dpr != s.dpr;
-            boolean moved = scene == null || scene.pillX != s.pillX || scene.pillY != s.pillY || scene.pillW != s.pillW || scene.pillH != s.pillH
+            boolean moved = dprChanged || scene.pill != s.pill || scene.dock != s.dock || scene.pillR != s.pillR || scene.dockR != s.dockR
+                    || scene.pillX != s.pillX || scene.pillY != s.pillY || scene.pillW != s.pillW || scene.pillH != s.pillH
                     || scene.dockX != s.dockX || scene.dockY != s.dockY || scene.dockW != s.dockW || scene.dockH != s.dockH || scene.dockStrength != s.dockStrength;
             scene = s;
             if (moved) glassValid = false;
@@ -239,7 +244,7 @@ final class NhRenderer implements Choreographer.FrameCallback {
 
     // ———————————————————————————— 帧循环 ————————————————————————————
     private void kick() {
-        if (!running || scheduled || choreo == null) return;
+        if (!running || scheduled || choreo == null || win == EGL14.EGL_NO_SURFACE) return;
         scheduled = true;
         h.removeCallbacks(wake);
         choreo.postFrameCallback(this);
@@ -248,10 +253,17 @@ final class NhRenderer implements Choreographer.FrameCallback {
 
     @Override public void doFrame(long t) {
         scheduled = false;
-        if (!running || scene == null) return;
+        if (!running || scene == null || win == EGL14.EGL_NO_SURFACE || W <= 0 || H <= 0) return;
         lastT = t;
         boolean anim = false, wall = false;
         if (md != null && t >= mdDue) {
+            // 只在壁纸可见时低频取系统热状态，不让温控查询挤进 UI 线程或在后台定时唤醒。
+            if (t >= nextThermalRead) {
+                nextThermalRead = t + 2_000_000_000L;
+                try { thermal = ctx.getSystemService(PowerManager.class).getCurrentThermalStatus(); }
+                catch (RuntimeException ignored) { thermal = PowerManager.THERMAL_STATUS_NONE; }
+            }
+            md.setBudget(thermal, curve != null);
             long d = md.frame(t);
             wall = md.rendered();
             mdDue = d < 0 ? Long.MAX_VALUE : t + Math.max(0, d) * 1_000_000L - 4_000_000L;
@@ -270,7 +282,9 @@ final class NhRenderer implements Choreographer.FrameCallback {
         }
         boolean cdue = collabDue != 0 && t >= collabDue;
         if ((wall || anim || dirty || cdue || !bgValid) && win != EGL14.EGL_NO_SURFACE && W > 0) {
-            render(wall || !bgValid);
+            // 只有镜头在动时直接推近上一张合成图。协作卡到期、玻璃移动、换壁纸都必须重合成。
+            if (homeValid && !wall && !dirty && !cdue && bgValid) compose();
+            else render(wall || !bgValid);
             EGL14.eglSwapBuffers(dpy, win);
             dirty = false;
             announce();
@@ -304,16 +318,6 @@ final class NhRenderer implements Choreographer.FrameCallback {
             glassValid = false;
             wallGen++;
         }
-        // 两块玻璃按布局矩形画进图层（壁纸变了、布局变了才重画）
-        if (glass != null && !glassValid && (s.dock || s.pill)) {
-            glassLayer.ensure(W, H);
-            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, glassLayer.fb);
-            GLES30.glViewport(0, 0, W, H);
-            if (s.dock) { clearRect(s.dockX, s.dockY, s.dockW, s.dockH); drawGlass(s.dockX, s.dockY, s.dockW, s.dockH, s.dockR, s.dockStrength, 1, glassLayer.fb); }
-            if (s.pill) { clearRect(s.pillX, s.pillY, s.pillW, s.pillH); drawGlass(s.pillX, s.pillY, s.pillW, s.pillH, s.pillR, 1, 1, glassLayer.fb); }
-            glassValid = true;
-            if (DBG) Log.i(NhGL.TAG, "glass layer built dock=" + s.dock + " " + s.dockW + "x" + s.dockH + " pill=" + s.pill + " now dock a=" + dockNow.a + " pill a=" + pillNow.a);
-        }
         // 协作玻璃：该重画的先画进各自的图（整屏虚化按需重做）
         boolean cOn = collab != null && collab.hasOps();
         collabDue = 0;
@@ -329,7 +333,18 @@ final class NhRenderer implements Choreographer.FrameCallback {
             if (cOn && m != null && collab.live()) m.perfHold();
         }
         boolean occluded = cOn && collab.occludesAll();
+        // 两块玻璃按布局矩形画进图层（壁纸变了、布局变了才重画）
+        if (!occluded && glass != null && !glassValid && (s.dock || s.pill)) {
+            glassLayer.ensure(W, H);
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, glassLayer.fb);
+            GLES30.glViewport(0, 0, W, H);
+            if (s.dock) { clearRect(s.dockX, s.dockY, s.dockW, s.dockH); drawGlass(s.dockX, s.dockY, s.dockW, s.dockH, s.dockR, s.dockStrength, 1, glassLayer.fb); }
+            if (s.pill) { clearRect(s.pillX, s.pillY, s.pillW, s.pillH); drawGlass(s.pillX, s.pillY, s.pillW, s.pillH, s.pillR, 1, 1, glassLayer.fb); }
+            glassValid = true;
+            if (DBG) Log.i(NhGL.TAG, "glass layer built dock=" + s.dock + " " + s.dockW + "x" + s.dockH + " pill=" + s.pill + " now dock a=" + dockNow.a + " pill a=" + pillNow.a);
+        }
         boolean pushed = pushS != 1 || pushD != 1;
+        homeValid = pushed;
         int target = 0;
         if (pushed) { home.ensure(W, H); target = home.fb; }
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, target);
@@ -392,9 +407,6 @@ final class NhRenderer implements Choreographer.FrameCallback {
         GLES30.glUniform2f(GLES30.glGetUniformLocation(pCompose, "u_origin"), ox, oy);
         GLES30.glUniform1f(GLES30.glGetUniformLocation(pCompose, "u_scale"), pushS);
         GLES30.glUniform1f(GLES30.glGetUniformLocation(pCompose, "u_dim"), pushD);
-        GLES30.glUniform4f(GLES30.glGetUniformLocation(pCompose, "u_hole"), 0, 0, 0, 0);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(pCompose, "u_radius"), 0);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(pCompose, "u_cover"), 0);
         gl.drawQuad();
     }
 
