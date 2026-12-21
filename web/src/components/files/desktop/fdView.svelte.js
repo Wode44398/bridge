@@ -179,6 +179,7 @@ export function createFdView(P) {
       saveBlob(blob, it.name);
     } catch (e) {
       if (e?.code === 'too-large') { anchorDownload(href, it.name); P.toast(t('文件较大，已改由浏览器下载')); return; }
+      if (e?.code === 'unknown-length') { anchorDownload(href, it.name); P.toast(t('服务端未声明文件长度，已改由浏览器下载')); return; }
       P.toast(t('下载失败：{reason}', { reason: tr(e?.message || '') || it.name }));
     }
   }

@@ -8,7 +8,7 @@ import { isEn, t, tc, tr } from '../../../lib/i18n.js';
 import { api, authHeaders, getToken } from '../../../lib/api.js';
 import { apiUrl, isOffline } from '../../../lib/server.js';
 import { cancelDownload, hasNativeDownload, startDownload } from '../../../lib/downloads.svelte.js';
-import { DOWNLOAD_MAX, fetchWholeFile, saveBlob } from '../../../lib/downloadFile.js';
+import { DOWNLOAD_MAX, downloadPath, fetchWholeFile, saveBlob } from '../../../lib/downloadFile.js';
 import { cancelUpload as cancelUp, hasNativeUpload, onUploaded, pickNativeUpload, startUpload } from '../../../lib/uploads.svelte.js';
 import { cloudFileUrl } from '../../../lib/preview.svelte.js';
 import { hasShareMany, localCopy, localDelete, localFileUrl, localImgDataUrl, localList, localMove, localReadBlob, localReadText, localRename, openWith, shareFile, shareFiles } from '../../../lib/localfs.js';
@@ -530,11 +530,14 @@ export function createPanelOps(P) {
     a.href = href; a.download = name; document.body.appendChild(a); a.click(); a.remove();
   }
   function download(r) {
-    if (P.desktopNative) {
+    const how = downloadPath({ desktopNative: P.desktopNative, nativeDownload: hasNativeDownload(), readonly: P.readonly });
+    if (how === 'save-as') {
       nativeWorkspaceSaveAs(r, P.desktopLocationId).then((result) => { if (!result?.canceled) P.toast(t('已保存到电脑')); }).catch((e) => P.toast(t('保存失败：{reason}', { reason: tr(e.message || '') })));
       return;
     }
-    if (hasNativeDownload()) { appDownload(r); return; }
+    if (how === 'app') { appDownload(r); return; }
+    // 只读（分享页 / 访客）维持原来轻量的浏览器直链，不把字节攒进内存
+    if (how === 'native') { nativeDownload(r); return; }
     downloadTracked(r);
   }
   // 手机 App：app 自己下到手机「下载」文件夹（原生下载器，带 Bearer 头），进度进本页「传输」面板；
@@ -545,10 +548,10 @@ export function createPanelOps(P) {
     if (startDownload({ url, name, quiet: true })) P.toast(t('开始下载 {name}', { name }));
     else nativeDownload(r);
   }
-  // 分享页 / 网页上的下载：fetch 流式读进度 → 顶栏环 + 传输面板有真实状态（访客在这页的核心动作就是
+  // 非只读的网页下载：fetch 流式读进度 → 顶栏环 + 传输面板有真实状态（分享页访客的核心动作就是
   // 下载，不能毫无反馈）。字节收齐且与服务端声明的长度一致才落盘：中途断掉按 Range 续取，
   // 重试用尽仍不完整就报失败——不再把截断的文件默默存成同名文件（见 lib/downloadFile.js）。
-  // 大文件不攒内存：超过上限退回浏览器原生下载（自带下载管理）。
+  // 大文件 / 服务端不声明长度：退回浏览器原生下载（自带下载管理，边下边写盘）。
   async function downloadTracked(r) {
     const name = r.split('/').pop() || 'download';
     const id = 'd' + Date.now() + (uid++);
@@ -588,6 +591,11 @@ export function createPanelOps(P) {
       if (e?.code === 'too-large') {   // 大文件：交回浏览器原生下载，至少能下到
         nativeDownload(r);
         P.toast(t('文件较大，已改由浏览器下载'));
+        return;
+      }
+      if (e?.code === 'unknown-length') {   // 服务端不声明长度，无法判断是否截断：交给浏览器
+        nativeDownload(r);
+        P.toast(t('服务端未声明文件长度，已改由浏览器下载'));
         return;
       }
       P.toast(t('下载失败：{reason}', { reason: tr(e?.message || '') || name }));

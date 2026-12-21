@@ -153,6 +153,7 @@ export default {
   '网络无响应': 'Network not responding',
   '网络中断': 'Connection lost',   // 与 dimensio 字典（hx-state.ts）同键同译
   '文件较大，已改由浏览器下载': 'Large file. Downloading with your browser instead.',
+  '服务端未声明文件长度，已改由浏览器下载': 'The server didn’t report a file size. Downloading with your browser instead.',
   '已下载 {name}': 'Downloaded {name}',
   '清除已完成': 'Clear completed',
   '暂无传输任务': 'No transfers',
