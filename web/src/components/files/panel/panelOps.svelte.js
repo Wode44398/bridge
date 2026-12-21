@@ -8,6 +8,7 @@ import { isEn, t, tc, tr } from '../../../lib/i18n.js';
 import { api, authHeaders, getToken } from '../../../lib/api.js';
 import { apiUrl, isOffline } from '../../../lib/server.js';
 import { cancelDownload, hasNativeDownload, startDownload } from '../../../lib/downloads.svelte.js';
+import { DOWNLOAD_MAX, fetchWholeFile, saveBlob } from '../../../lib/downloadFile.js';
 import { cancelUpload as cancelUp, hasNativeUpload, onUploaded, pickNativeUpload, startUpload } from '../../../lib/uploads.svelte.js';
 import { cloudFileUrl } from '../../../lib/preview.svelte.js';
 import { hasShareMany, localCopy, localDelete, localFileUrl, localImgDataUrl, localList, localMove, localReadBlob, localReadText, localRename, openWith, shareFile, shareFiles } from '../../../lib/localfs.js';
@@ -534,8 +535,7 @@ export function createPanelOps(P) {
       return;
     }
     if (hasNativeDownload()) { appDownload(r); return; }
-    if (P.readonly) { downloadTracked(r); return; }
-    nativeDownload(r);
+    downloadTracked(r);
   }
   // 手机 App：app 自己下到手机「下载」文件夹（原生下载器，带 Bearer 头），进度进本页「传输」面板；
   // 不再跳系统浏览器。原生桥拒收（极旧壳）才退回 <a download>。
@@ -545,10 +545,10 @@ export function createPanelOps(P) {
     if (startDownload({ url, name, quiet: true })) P.toast(t('开始下载 {name}', { name }));
     else nativeDownload(r);
   }
-  // 分享页下载：fetch 流式读进度 → 顶栏环 + 传输面板有真实状态（访客在这页的核心动作就是
-  // 下载，不能毫无反馈）。数据攒成 Blob 后触发保存；大文件 Blob 内存风险大，超阈值掐掉这条
-  // 流退回浏览器原生下载（自带下载管理）；流式中途失败同样退回原生兜底。
-  const TRACK_MAX = 300 * 1024 * 1024;
+  // 分享页 / 网页上的下载：fetch 流式读进度 → 顶栏环 + 传输面板有真实状态（访客在这页的核心动作就是
+  // 下载，不能毫无反馈）。字节收齐且与服务端声明的长度一致才落盘：中途断掉按 Range 续取，
+  // 重试用尽仍不完整就报失败——不再把截断的文件默默存成同名文件（见 lib/downloadFile.js）。
+  // 大文件不攒内存：超过上限退回浏览器原生下载（自带下载管理）。
   async function downloadTracked(r) {
     const name = r.split('/').pop() || 'download';
     const id = 'd' + Date.now() + (uid++);
@@ -556,42 +556,27 @@ export function createPanelOps(P) {
     // 【Svelte5 深代理坑】必须拿数组元素的代理来改——push 进 $state 后改裸字面量，
     // 代理 signal 不更新，UI 永远 0%（同 webview 上传 0% 卡死的老病，先例判法照抄）。
     const tk = P.tasks[0];
+    let uiSent = 0, lastUi = 0;
     try {
-      const res = await fetch(apiUrl(P.scoped('/api/file?path=' + encodeURIComponent(r))), { headers: authHeaders(), credentials: 'same-origin', signal: tk.ctrl.signal });
-      if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
-      tk.total = Number(res.headers.get('content-length')) || 0;
-      if (tk.total > TRACK_MAX) {
-        try { tk.ctrl.abort(); } catch {}
-        P.tasks = P.tasks.filter((x) => x.id !== id);
-        nativeDownload(r);
-        P.toast(t('文件较大，已改由浏览器下载'));
-        return;
-      }
-      const reader = res.body.getReader();
-      const chunks = [];
-      tk.lastT = performance.now();
-      let uiSent = 0, lastUi = 0, sent = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        chunks.push(value);
-        sent += value.byteLength;
-        const now = performance.now();
-        if (now - lastUi > 150) {   // 节流：chunk 很密，逐个驱动响应式会拖死列表
+      const { blob } = await fetchWholeFile({
+        url: apiUrl(P.scoped('/api/file?path=' + encodeURIComponent(r))),
+        headers: authHeaders(),
+        signal: tk.ctrl.signal,
+        maxBytes: DOWNLOAD_MAX,
+        onProgress: (sent, total) => {
+          const now = performance.now();
+          if (!tk.total && total) tk.total = total;
+          if (now - lastUi <= 150) return;   // 节流：chunk 很密，逐个驱动响应式会拖死列表
           const dt = (now - tk.lastT) / 1000;
           if (dt > 0) { const inst = (sent - uiSent) / dt; tk.bps = tk.bps ? tk.bps * 0.6 + inst * 0.4 : inst; }
           tk.lastT = now; uiSent = sent; lastUi = now;
           tk.sent = sent;
-        }
-      }
-      tk.sent = sent;
-      tk.total = Math.max(tk.total, sent) || 1;
-      const blob = new Blob(chunks);
-      const u = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(u), 60000);
-      tk.sent = tk.total; tk.status = 'done';
+        },
+      });
+      tk.sent = blob.size;
+      tk.total = Math.max(tk.total, blob.size) || 1;
+      saveBlob(blob, name);
+      tk.status = 'done';
       P.toast(t('已下载 {name}', { name }));
       setTimeout(() => { P.tasks = P.tasks.filter((x) => x.id !== id); }, 4000);
     } catch (e) {
@@ -600,7 +585,12 @@ export function createPanelOps(P) {
         return;
       }
       P.tasks = P.tasks.filter((x) => x.id !== id);
-      nativeDownload(r);   // 流式失败退回原生下载，至少能下到
+      if (e?.code === 'too-large') {   // 大文件：交回浏览器原生下载，至少能下到
+        nativeDownload(r);
+        P.toast(t('文件较大，已改由浏览器下载'));
+        return;
+      }
+      P.toast(t('下载失败：{reason}', { reason: tr(e?.message || '') || name }));
     }
   }
 
