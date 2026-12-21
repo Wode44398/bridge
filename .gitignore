@@ -131,6 +131,8 @@ code-stats-cache.json
 code-stats-cache.json.tmp
 usage-stats-cache.json
 usage-stats-cache.json.tmp
+usage-ledger.sqlite*
+usage-ledger.json*
 local-pc-broker.json
 desktop-host.json
 remote-control.state.json
@@ -193,3 +195,24 @@ crashdumps/
 *.heapsnapshot
 # 无头浏览器的持久配置档（runtime/claude-browser.mjs profileDirFor：主机身份的网站登录态）；数据根 = 程序根时落在这里
 /browser-profile/
+
+# 数据根 = 程序根时落在仓库里的运行数据（凭据、会话与策略状态、dimensio 记忆）。不是源码；
+# 主目录是几条会话共用的工作树，按目录 add 时这些文件不能被带进提交。
+/secrets/
+/agent-device-links.json
+/browser-isolated.json
+/claude-rates/
+/connector/
+/desktop-mirror.json
+/dispatch-chart/
+/dispatch-policy.json
+/dispatch-policy.dimensio.json
+/plugin-sessions.json
+/plugins.json.bak-*
+/project-memory/
+/harness/session-family.json
+/harness/prefs.json
+/harness/memory/
+
+# 发版执行者拷包时的临时文件：拷到一半被结束会留在主目录，不能被按目录 add 带进提交
+*.apk.release-tmp
