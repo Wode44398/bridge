@@ -5,6 +5,8 @@ import { uiConfirm } from '../../../lib/dialogs.js';
 import { tick, untrack } from 'svelte';
 import { closePreview, cloudFileUrl, preview, previewRemove, previewReplace } from '../../../lib/preview.svelte.js';
 import { nativeWorkspaceOpen, nativeWorkspaceOpenWith, nativeWorkspaceReveal, nativeWorkspaceSaveAs } from '../../../lib/nativeDesktop.js';
+import { DOWNLOAD_MAX, anchorDownload, fetchWholeFile, saveBlob } from '../../../lib/downloadFile.js';
+import { authHeaders } from '../../../lib/api.js';
 import { isEn, t, tr } from '../../../lib/i18n.js';
 import { extOf, kindOf as fkKind } from '../../../lib/fileKinds.js';
 import { buildSequence, rectOf } from '../../../lib/fileGrid.js';
@@ -167,11 +169,19 @@ export function createFdView(P) {
       .then((r) => { if (!r?.canceled) P.toast(t('已保存到「{path}」', { path: r.path })); })
       .catch((e) => P.toast(t('保存失败：{reason}', { reason: tr(e.message || '') })));
   }
-  // 云端通道的「另存为」＝浏览器下载（&dl=1 让服务端带上 Content-Disposition）。
-  function doDownload(it) {
+  // 云端通道的「下载到本地」：字节收齐、长度对得上才落盘（中断就按 Range 续取），
+  // 断到重试用尽仍不完整就提示失败——不再把截断的文件默默存成同名文件。
+  async function doDownload(it) {
     const href = cloudFileUrl(it.rel, { dl: true, ws: P.wsRoot });
-    const a = document.createElement('a');
-    a.href = href; a.download = it.name; document.body.appendChild(a); a.click(); a.remove();
+    P.toast(t('开始下载 {name}', { name: it.name }));
+    try {
+      const { blob } = await fetchWholeFile({ url: href, headers: authHeaders(), maxBytes: DOWNLOAD_MAX });
+      saveBlob(blob, it.name);
+    } catch (e) {
+      if (e?.code === 'too-large') { anchorDownload(href, it.name); P.toast(t('文件较大，已改由浏览器下载')); return; }
+      if (e?.code === 'unknown-length') { anchorDownload(href, it.name); P.toast(t('服务端未声明文件长度，已改由浏览器下载')); return; }
+      P.toast(t('下载失败：{reason}', { reason: tr(e?.message || '') || it.name }));
+    }
   }
 
 
