@@ -214,8 +214,18 @@ async function chatViaResponses(pool, args, chat, base, tier = '') {
   return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' } });
 }
 
+// gpt-6.3-astra 的 Chat Completions 不收「function tools 与非 none 的 reasoning_effort 同时出现」（400：function tools conflict
+// with the requested 'reasoning_effort'）；带工具又选了推理档位的请求也翻成 Responses 发（reasoning.effort 照所选）。none 档不冲突。
+const TOOLS_EFFORT_CONFLICT_RE = /^gpt-6\.3-astra(?:$|-)/;
+function toolsConflictEffort(req) {
+  const effort = typeof req.reasoning_effort === 'string' ? req.reasoning_effort.toLowerCase() : '';
+  return TOOLS_EFFORT_CONFLICT_RE.test(String(req.model || '').toLowerCase())
+    && Array.isArray(req.tools) && req.tools.length > 0
+    && effort !== '' && effort !== 'none';
+}
+
 /**
- * 包住 OpenAI 协议服务的池化上游处理器：只在官方 OpenAI 的服务上、只对 Pro 派生型号与 Chat 的 Max 档改道，其余原样交给池。
+ * 包住 OpenAI 协议服务的池化上游处理器：只在官方 OpenAI 的服务上、只对 Pro 派生型号、Chat 的 Max 档（以及 6.3 Astra 带工具又选了档位）改道，其余原样交给池。
  */
 export function withOfficialOpenAI(pool) {
   return async function handleOfficialOpenAI(args) {
@@ -237,7 +247,7 @@ export function withOfficialOpenAI(pool) {
       return send({ ...req, ...(base ? asPro(req.reasoning, base) : {}), ...(tier ? { service_tier: tier } : {}) });
     }
     if (!Array.isArray(req.messages)) return tier ? send(req) : pool(args);
-    if (!base && req.reasoning_effort !== 'max' && tier !== 'ultrafast') return tier ? send({ ...req, service_tier: tier }) : pool(args);
+    if (!base && req.reasoning_effort !== 'max' && tier !== 'ultrafast' && !toolsConflictEffort(req)) return tier ? send({ ...req, service_tier: tier }) : pool(args);
     return chatViaResponses(pool, args, req, base, tier);
   };
 }

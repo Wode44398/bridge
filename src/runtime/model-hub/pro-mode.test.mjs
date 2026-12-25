@@ -136,6 +136,51 @@ test('普通型号：Max 档改道 Responses（不开 pro），别的档位与�
   assert.equal(calls[2].json.model, 'gpt-6.2-astra-pro');
 });
 
+test('6.3 Astra 带工具又选了推理档位：Chat 请求改道 Responses（带工具、保留所选档位、不开 Pro）；none 档 / 不带工具 / 别的型号原样', async () => {
+  const { pool, calls } = fakePool();
+  const h = withOfficialOpenAI(pool);
+  const tools = [{ type: 'function', function: { name: 'exec', description: 'run a command', parameters: { type: 'object', properties: {} } } }];
+  const res = await h(req(OFFICIAL, '/chat/completions', {
+    model: 'gpt-6.3-astra', stream: true, reasoning_effort: 'high', tools, messages: [{ role: 'user', content: 'hi' }],
+  }));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].rest, '/responses');
+  const b = calls[0].json;
+  assert.equal(b.model, 'gpt-6.3-astra');
+  assert.equal(b.reasoning.effort, 'high');
+  assert.equal(b.reasoning.mode, undefined, '普通型号不开 Pro');
+  assert.deepEqual(b.tools.map((t) => t.name), ['exec'], 'function tools 翻成 Responses 的形状带过去');
+  assert.equal(res.headers.get('content-type'), 'text/event-stream');
+  const chunks = await chunksOf(res);
+  assert.equal(chunks.map((c) => c.choices?.[0]?.delta?.content || '').join(''), '391');
+  const plain = (extra) => ({ model: 'gpt-6.3-astra', messages: [{ role: 'user', content: 'hi' }], ...extra });
+  await h(req(OFFICIAL, '/chat/completions', plain({ reasoning_effort: 'none', tools })));
+  assert.equal(calls[1].rest, '/chat/completions', 'none 档不冲突');
+  await h(req(OFFICIAL, '/chat/completions', plain({ reasoning_effort: 'high' })));
+  assert.equal(calls[2].rest, '/chat/completions', '不带工具不冲突');
+  await h(req(OFFICIAL, '/chat/completions', plain({ reasoning_effort: 'high', tools: [] })));
+  assert.equal(calls[3].rest, '/chat/completions', '空工具表不算');
+  await h(req(OFFICIAL, '/chat/completions', plain({ tools })));
+  assert.equal(calls[4].rest, '/chat/completions', '没选档位不冲突');
+  await h(req(OFFICIAL, '/chat/completions', { ...plain({ reasoning_effort: 'high', tools }), model: 'gpt-6.2-astra' }));
+  assert.equal(calls[5].rest, '/chat/completions', '别的型号没有这条限制');
+  await h(req(RELAY, '/chat/completions', plain({ reasoning_effort: 'high', tools })));
+  assert.equal(calls[6].rest, '/chat/completions', '中转站原样交给池');
+});
+
+test('6.3 Astra 带工具选档位再叠 Fast 速度档：改道 Responses 并带上 service_tier', async () => {
+  const { pool, calls } = fakePool();
+  const h = withOfficialOpenAI(pool);
+  const tools = [{ type: 'function', function: { name: 'exec', parameters: { type: 'object', properties: {} } } }];
+  await (await h(req(OFFICIAL, '/chat/completions', {
+    model: 'gpt-6.3-astra@fast', reasoning_effort: 'high', tools, messages: [{ role: 'user', content: 'hi' }],
+  }))).text();
+  assert.equal(calls[0].rest, '/responses');
+  assert.equal(calls[0].json.model, 'gpt-6.3-astra');
+  assert.equal(calls[0].json.reasoning.effort, 'high');
+  assert.equal(calls[0].json.service_tier, 'fast');
+});
+
 test('多轮：上一步的加密推理按回复正文回放；回放被拒（400 encrypted）就不回放重发一次', async () => {
   let n = 0;
   const { pool, calls } = fakePool((i) => {
