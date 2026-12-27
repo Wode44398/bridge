@@ -20,7 +20,7 @@
 | `client/` | Windows 桌面客户端：`desktop/`（Electron 外壳）、`agent/`（本机服务端的配置与启动）、`installer/`（Inno Setup）、`build/`（出包脚本） |
 | `scripts/server/` | Linux / Windows 的安装、更新、搬家脚本 |
 | `scripts/public/` | 素材闸门与泄漏扫描（CI 与 pre-commit 用） |
-| `scripts/git-hooks/` | git 钩子（`commit-msg` 扫提交说明） |
+| `scripts/git-hooks/` | git 钩子（`commit-msg` 扫提交说明；`pre-commit` 查旧设置页的改动有没有同步到新设置页） |
 | `docker/`、`Dockerfile`、`docker-compose.yml` | 容器部署 |
 | `docs/` | 公开文档：各平台部署、把服务端搬到新机器、架构与多用户约束、合规与外联说明。内部的设计草稿与交接文档不放这里 |
 

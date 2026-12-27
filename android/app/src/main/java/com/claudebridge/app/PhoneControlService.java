@@ -163,7 +163,7 @@ public class PhoneControlService extends Service {
 
     @Override public IBinder onBind(Intent i) { return null; }
 
-    @Override public void onCreate() { super.onCreate(); installCrashReporter(this); ensureChannel(this); }
+    @Override public void onCreate() { super.onCreate(); installCrashReporter(this); PerfWatch.ensure(this); ensureChannel(this); }
 
     /** 通道幂等创建：服务被系统单独重建（Activity 没起过）时也要有通道，否则 26+ 发不出通知。 */
     static void ensureChannel(Context ctx) { ensureChannel(ctx, false); }

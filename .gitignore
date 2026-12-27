@@ -7,8 +7,14 @@ web/dist/
 
 # secrets & local config (token / oauthToken / geminiApiKey live here)
 config.json
+# 安装时写的渠道声明（scripts/server/channel.mjs）
+/bridge-build.json
+/bridge-build.json.*.tmp
 # config.json 的手工备份（键名同 config.json：令牌、oauthToken、各家 key、号池）
 config.json.bak*
+# 写配置时的临时文件（内容同 config.json）：进程恰好在改名之前被结束会留下
+config.json.tmp
+config.json.*.tmp
 .env
 # 贡献者自己的 agent 规则（CONTRIBUTING / AGENTS.md：只对自己有用的写这里，不提交）
 CLAUDE.local.md
@@ -61,6 +67,7 @@ agy-history/
 agy-calls/
 vertex-history/
 codex-history/
+# 公开聊天快照已移除；旧数据根里可能还留着访客的对话，别让它进提交
 chat-snapshots/
 chat-snapshots.json
 claude-projects.json
@@ -91,7 +98,7 @@ collab-agents.json
 collab-agents.json.tmp
 # 共用记忆的台账与清单（按账号、按记忆目录落盘，见 src/collab/memory/ledger.mjs）
 collab-memory/
-# 快照对话：当前那只一次性桶的指针 + 桶本身（用户数据，见 src/claude-quick.mjs）
+# 临时对话：当前那只一次性桶的指针 + 桶本身（用户数据，见 src/claude-quick.mjs）
 claude-quick.json
 quickchat/
 agy-response.md
@@ -111,6 +118,9 @@ claude-limit-resume.json.tmp
 # 服务意外重启后待自动继续的会话（同样含重放用的身份头，见 src/runtime/restart-resume.mjs）
 claude-restart-resume.json
 claude-restart-resume.json.tmp
+# 网络中断后待自动继续的会话（同样含重放用的身份头，见 src/runtime/net-resume.mjs）
+claude-net-resume.json
+claude-net-resume.json.tmp
 # 会话 ↔ 拉取请求绑定台账（含 Auto-fix 唤醒用的身份头，见 src/runtime/pr-monitor.mjs）
 claude-session-prs.json
 claude-session-prs.json.tmp
@@ -166,6 +176,8 @@ memory/.workspace-isolation-migrated
 /devices.json
 /device-forwards.json
 /phone-clients.json
+# 手机性能监控传上来的记录（src/runtime/perf/）
+/perf-log/
 cloudflared-bridge.yml.bak-*
 
 # runtime state: checkpoint-rewind pending marker

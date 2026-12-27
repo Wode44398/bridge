@@ -20,7 +20,7 @@ For anything sizeable (a new feature, a dependency swap, a change to data format
 | `client/` | The Windows desktop app: `desktop/` (Electron shell), `agent/` (local server setup and launch), `installer/` (Inno Setup), `build/` (packaging) |
 | `scripts/server/` | Install, update and migration scripts for Linux and Windows |
 | `scripts/public/` | The asset gate and leak scanner (used by CI and the commit hook) |
-| `scripts/git-hooks/` | Git hooks (`commit-msg` scans commit messages) |
+| `scripts/git-hooks/` | Git hooks (`commit-msg` scans commit messages; `pre-commit` checks that edits to the old settings pages are carried over to the new ones) |
 | `docker/`, `Dockerfile`, `docker-compose.yml` | Container deployment |
 | `docs/` | Public docs: deployment guides, moving a server to another machine, architecture and multi-user constraints, compliance and outbound connections. Internal design notes and handoff docs are not kept here |
 

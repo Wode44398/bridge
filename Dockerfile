@@ -14,6 +14,8 @@
 #                       镜像的 /app/.bin/codex。默认 0：镜像小一些，ChatGPT · Codex 分页第一次用到时由服务端从官方源
 #                       （releases.openai.com，不通走 GitHub Releases）下到数据卷 /data/.bin/codex，按固定的 sha256 校验，只下一次。
 #                       构建机要能连外网；走代理时照常传 --build-arg HTTPS_PROXY=...（Docker 预置的构建参数）。
+#   WITH_FEEDBACK_RELAY=0  不带官方反馈中继地址：反馈只存在数据卷里，设置里没有转发开关。默认 1：带地址，但转发默认关，
+#                       要管理员打开、提交人勾选才发。改过源码再分发镜像的请设 0。
 
 # ── 构建阶段：装全部依赖、编译原生模块、构建两套前端 ─────────────────────────────
 FROM node:24-bookworm-slim AS build
@@ -53,6 +55,9 @@ ARG WITH_CODEX_CLI=0
 RUN if [ "$WITH_CODEX_CLI" = "1" ]; then \
       NODE_USE_ENV_PROXY=1 node --input-type=module -e "const m = await import('./src/runtime/codex-cli.mjs'); const p = await m.ensureCodexCli(); if (!p) { console.error('这个平台没有 Codex 运行组件'); process.exit(1); } console.log(p);"; \
     fi
+
+ARG WITH_FEEDBACK_RELAY=1
+RUN case "$WITH_FEEDBACK_RELAY" in 0|false|no|off) node scripts/server/channel.mjs --off ;; *) node scripts/server/channel.mjs ;; esac
 
 # ── 运行阶段 ────────────────────────────────────────────────────────────────────
 FROM node:24-bookworm-slim
