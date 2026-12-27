@@ -164,7 +164,8 @@ export function ensureConversation(id, dir = HIST, meta = {}) {
 // 线程级元数据。model / effort / serviceTier / sandbox / approvalPolicy = 上一轮实际用的（续聊、会话操作载线程、前端恢复选择器都看它）
 // relayPermission = 会话管理 permission_mode 设的档（ask / auto / full），只管 bridge 发起的轮（agents/codex.mjs），每轮收尾不覆盖
 // pinAccount = 成员点名让这个会话留在哪个号上（threads/ops.mjs migrate），只影响他自己的选号
-const THREAD_META_KEYS = ['accountId', 'tooling', 'parentId', 'forkedFromTurnId', 'model', 'effort', 'ultra', 'serviceTier', 'sandbox', 'approvalPolicy', 'relayPermission', 'pinAccount'];
+// promptPreset = 这个会话用哪套系统提示词预设（默认的不记）；promptBody = 'custom'：带过自定义正文（prompt/turn.mjs）
+const THREAD_META_KEYS = ['accountId', 'tooling', 'parentId', 'forkedFromTurnId', 'model', 'effort', 'ultra', 'serviceTier', 'sandbox', 'approvalPolicy', 'relayPermission', 'pinAccount', 'promptPreset', 'promptBody'];
 const metaValue = (key, value) => key === 'ultra' ? value === true : String(value).slice(0, 200);
 function pickThreadMeta(meta = {}) {
   const out = {};

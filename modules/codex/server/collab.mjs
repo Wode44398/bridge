@@ -27,7 +27,7 @@ import { labelOf } from '@bridge/core/collab/drivers.mjs';
 import { codexGenKey } from './agents/codex/gen.mjs';
 import { listProjects, getProject, createProject, authorizeProjectPath } from './codex-projects.mjs';
 import * as codexHist from './codex-history.mjs';
-import { ownsThread } from './ownership.mjs';
+import { ownsThread, threadTraces } from './ownership.mjs';
 import { codexInstalled } from './runtime/binary.mjs';
 import { knownModel, mergedModels } from './models/catalog.mjs';
 import { resolveHubModel } from './hub/provider.mjs';
@@ -35,7 +35,7 @@ import { deliverToCodex, runHeadless, RELAY_NOTE, sourceOf } from './tools/deliv
 import { codexWording } from './tools/wording.mjs';
 import { cardNeedOf } from './approvals/need-meta.mjs';
 import { paysSelfAt } from './member/place.mjs';
-import { codexSettings, configureCodex, codexActions, codexPending, CODEX_API_HINT } from './collab/manage.mjs';
+import { codexSettings, configureCodex, codexActions, codexPending, codexUserOnlyPending, CODEX_API_HINT } from './collab/manage.mjs';
 
 // 改线程设置的规划（会话管理与老调用点、测试共用）在 collab/manage.mjs
 export { planConfigure } from './collab/manage.mjs';
@@ -46,11 +46,11 @@ export { codexTitleOf };
 function needOf(key, sid) {
   if (!sid) return null;
   const mine = sessionQuestions.list(sid).filter((e) => e && (e.ownerKey ? e.ownerKey === key : key === 'admin'));
-  const e = mine[mine.length - 1];
+  const e = mine[0];   // 同时挂着几张：取最早一张，处理掉再轮到下一张
   if (!e) return null;
   const q = Array.isArray(e.questions) ? e.questions[0] || {} : {};
   // obj / tool：卡片登记时记下的命令或路径原文、工具名（approvals/need-meta.mjs；只带有值的）
-  return { kind: e.kind === 'permission' ? 'permission' : 'question', text: String(q.question || q.header || ''), ...(cardNeedOf(e) || {}) };
+  return { kind: e.kind === 'permission' ? 'permission' : 'question', text: String(q.question || q.header || ''), ...(cardNeedOf(e) || {}), ...(e.userOnly ? { userOnly: true } : {}), ...(e.qid ? { id: String(e.qid) } : {}) };
 }
 
 /** 一个 Codex gen → 在跑记录（原始形状，核心 presence.mjs normRun 再规整）。 */
@@ -210,6 +210,7 @@ export const codexCollabDriver = {
   exists(ctx, sid) {
     try { return ownsThread(ctx, sid); } catch { return false; }
   },
+  traces: (ctx, sid) => threadTraces(ctx, sid),
   available(ctx) { return !!ctx?.allowCodex && installed(); },
   // 同步、不发请求：这一轮在 gen 表里没收尾就是在跑
   state(ctx, sid) {
@@ -338,6 +339,7 @@ export const codexCollabDriver = {
   configure: configureCodex,
   actions: codexActions,
   pending: codexPending,
+  userOnlyPending: codexUserOnlyPending,
   apiHint: CODEX_API_HINT,
 };
 

@@ -13,8 +13,8 @@
   import { accLabel, whoseLabel } from '../../lib/codex/settings-logic.js';
   import { turnSummary } from '../../lib/codex/turns.js';
   import { splitPath, bar5 } from '../../lib/codex/thread/diff.js';
-  import { fmtUntil, pickAccount, firstLine, isMultiline, fmtSize, inlinePaths, pathKey } from '../../lib/codex/thread/words.js';
-  import { codexMdClick } from '../../lib/codex/thread/links.js';
+  import { fmtUntil, pickAccount, firstLine, isMultiline, fmtSize, inlinePaths, answerShows, pathKey } from '../../lib/codex/thread/words.js';
+  import { codexImages, codexMdClick, openCodexFile } from '../../lib/codex/thread/links.js';
   import { rise } from '../../lib/codex/thread/fx.js';
 
   let { turn, sid = '', last = false, running = false } = $props();
@@ -78,16 +78,19 @@
 
   // 正文里已经就地摆出来的（Codex 生的图等）不再在这里列第二遍
   const inline = $derived(inlinePaths(turn.rows));
-  const outs = $derived((turn.live ? [] : turn.attachments || []).filter((a) => a?.path && !inline.has(pathKey(a.path))).map((a) => {
+  const shown = $derived(answerShows(turn.answer, (turn.attachments || []).filter((a) => a?.path && kindOf(a.name || a.path, a.mime) === 'image').map((a) => a.path)));
+  const outs = $derived((turn.live ? [] : turn.attachments || []).filter((a) => a?.path && !inline.has(pathKey(a.path)) && !shown.has(pathKey(a.path))).map((a) => {
     const name = String(a.name || splitPath(a.path).name);
     const k = kindOf(name, a.mime);
     return { ...a, name, kind: k === 'other' ? a.kind || 'other' : k };
   }));
   const imgs = $derived(outs.filter((a) => a.kind === 'image'));
   const docs = $derived(outs.filter((a) => a.kind !== 'image'));
+  // 回答里链接出来的文件和正文那条链接去同一处（右侧工作区）；生成的图片整组进查看器，可以左右翻
   function openOut(a) {
-    const items = outs.map((x) => ({ origin: 'codex', id: sid, path: x.path, name: x.name, kind: x.kind, size: x.size, mime: x.mime }));
-    openPreview(items, Math.max(0, outs.indexOf(a)));
+    const view = () => openPreview(outs.map((x) => ({ origin: 'codex', id: sid, path: x.path, name: x.name, kind: x.kind, size: x.size, mime: x.mime })), Math.max(0, outs.indexOf(a)));
+    if (a.kind === 'image' && a.source !== 'assistant_link') view();
+    else openCodexFile(sid, a.path, view);
   }
 </script>
 
@@ -95,7 +98,7 @@
   <div class="cx-planres sq" use:enter>
     <div class="pr-hd"><Icon name="plan" class="mi-ico" /><b>{t('计划')}</b></div>
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-    <div class="md pr-md sel-text" onclick={(e) => codexMdClick(e, sid)}>{@html turn.live ? renderStreamingMarkdown(turn.planText) : renderMarkdown(turn.planText)}</div>
+    <div class="md pr-md sel-text" use:codexImages={sid} onclick={(e) => codexMdClick(e, sid)}>{@html turn.live ? renderStreamingMarkdown(turn.planText) : renderMarkdown(turn.planText)}</div>
     {#if canRunPlan}
       <div class="pr-ft"><button class="tbtn pri" onclick={runPlan}>{t('是的，执行此计划')}</button></div>
     {/if}
@@ -166,7 +169,7 @@
     {#if imgs.length}
       <div class="o-imgs">
         {#each imgs as a}
-          <button class="o-img sq" onclick={() => openOut(a)} title={a.name}><img src={codexArtifactUrl(sid, a.path, { name: a.name })} alt={a.name} loading="lazy" /></button>
+          <button class="o-img sq" onclick={() => openOut(a)} title={a.name}><img src={codexArtifactUrl(sid, a.path, { thumb: 'grid' })} alt={a.name} loading="lazy" /></button>
         {/each}
       </div>
     {/if}

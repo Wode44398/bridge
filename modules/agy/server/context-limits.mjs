@@ -3,14 +3,15 @@
 // 但内嵌 language server 实际按各模型的 CASCADE_USE_EXPERIMENT_CHECKPOINTER[/<checkpoint-variant>].max_token_limit
 // 触发自动压缩（与会话轨迹里 contextWindowMetadata.maxContextTokens 一致，如 Claude 5.5 在 claude-1m_840k 变体下 = 840k、
 // Gemini 4 = 512k、3.8 Flash = 256k、Claude 4.6 = 160k、GPT-OSS = 80k）。
-// 优先从内嵌 language server 的 GetAvailableModels + GetMendelFlags 实时读取（本机缓存 1–2ms、不联网、不耗额度），
-// 端口未就绪或不可达时回退到静态兜底表，保证界面占比与上限数字对得上真实压缩线。
+// 首选经 bridge 上游代理交给 agy 的那份模型目录（compact.mjs 记进来的 noteOfficialLimits）：agy 1.6.1 起内嵌接口要校验令牌，读不到了，
+// 而且用户调过压缩点后，从 agy 那边读到的是改过的线。没经过代理的（成员自己的账号）再试内嵌 language server 的
+// GetAvailableModels + GetMendelFlags，都没有才用静态兜底表。
 
 import { findLanguageServerPort, clearLanguageServerPortCache } from './quota.mjs';
 
 const RPC = 'exa.language_server_pb.LanguageServerService/GetAvailableModels';
 const MENDEL_RPC = 'exa.language_server_pb.LanguageServerService/GetMendelFlags';
-const DEFAULT_CHECKPOINT_VARIANT = 'claude-1m_840k';
+export const DEFAULT_CHECKPOINT_VARIANT = 'claude-1m_840k';
 const CACHE_TTL_MS = 5 * 60_000;
 const ERROR_RETRY_MS = 10_000;
 
@@ -52,6 +53,11 @@ export const FALLBACK_MODEL_CONTEXT_LIMITS = Object.freeze({
 
 // client -> { pid, limits, at, errorAt, inflight }
 let clientCaches = new WeakMap();
+
+// 'host' | 'member' → { 型号: 官方压缩线 }。两份只差外接模型，它们的 id 互不相同，查的时候并着用
+const official = new Map();
+export function noteOfficialLimits(scope, limits) { official.set(scope, limits); }
+export function officialLimits() { return official.size ? Object.assign({}, ...official.values()) : null; }
 
 export function normalizeModelKey(raw = '') {
   return String(raw || '').trim().toLowerCase();
@@ -225,7 +231,7 @@ function cacheOf(client) {
 export function peekAgyContextLimits(client) {
   if (!client || typeof client !== 'object') return null;
   const c = cacheOf(client);
-  return c.limits;
+  return client.launch ? c.limits || officialLimits() : officialLimits() || c.limits;
 }
 
 async function fetchOnce(client, timeoutMs = 3000) {
@@ -267,6 +273,7 @@ async function fetchOnce(client, timeoutMs = 3000) {
 
 export async function getAgyContextLimits(client, { force = false, timeoutMs = 3000 } = {}) {
   if (!client || typeof client !== 'object') return null;
+  if (!client.launch && official.size) return officialLimits();
   const c = cacheOf(client);
   const now = Date.now();
   if (!force && c.limits && now - c.at < CACHE_TTL_MS) return c.limits;
@@ -296,7 +303,7 @@ export async function getAgyContextLimits(client, { force = false, timeoutMs = 3
 }
 
 export function warmAgyContextLimits(client) {
-  if (!client || typeof client !== 'object') return;
+  if (!client || typeof client !== 'object' || (!client.launch && official.size)) return;
   const c = cacheOf(client);
   const now = Date.now();
   if (c.inflight) return;
@@ -306,5 +313,6 @@ export function warmAgyContextLimits(client) {
 }
 
 export function _resetAgyContextLimitsForTest() {
+  official.clear();
   clientCaches = new WeakMap();
 }

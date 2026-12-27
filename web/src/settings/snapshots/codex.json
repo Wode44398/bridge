@@ -140,6 +140,15 @@
    "[words]",
    "codex.instructions：text，改成  时确认"
   ],
+  "agents/codex/prompt ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:admin": [
+   "[main]",
+   "codexPrompt.presets：panel codex/PromptPresets",
+   "codexPrompt.presets › codexPrompt.source",
+   "codexPrompt.presets › codexPrompt.g-base",
+   "codexPrompt.presets › codexPrompt.append",
+   "codexPrompt.presets › codexPrompt.files",
+   "codexPrompt.presets › codexPrompt.assign"
+  ],
   "agents/codex/memory ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:admin": [
    "[main]",
    "codexMemory.enabled：toggle",
@@ -266,6 +275,15 @@
    "[words]",
    "codex.instructions：text，改成  时确认"
   ],
+  "agents/codex/prompt ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:admin": [
+   "[main]",
+   "codexPrompt.presets：panel codex/PromptPresets",
+   "codexPrompt.presets › codexPrompt.source",
+   "codexPrompt.presets › codexPrompt.g-base",
+   "codexPrompt.presets › codexPrompt.append",
+   "codexPrompt.presets › codexPrompt.files",
+   "codexPrompt.presets › codexPrompt.assign"
+  ],
   "agents/codex/memory ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:admin": [
    "[main]",
    "codexMemory.enabled：toggle",
@@ -390,6 +408,15 @@
    "codex.resetStyle：action ? codex.styled",
    "[words]",
    "codex.instructions：text，改成  时确认"
+  ],
+  "agents/codex/prompt ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:admin": [
+   "[main]",
+   "codexPrompt.presets：panel codex/PromptPresets",
+   "codexPrompt.presets › codexPrompt.source",
+   "codexPrompt.presets › codexPrompt.g-base",
+   "codexPrompt.presets › codexPrompt.append",
+   "codexPrompt.presets › codexPrompt.files",
+   "codexPrompt.presets › codexPrompt.assign"
   ],
   "agents/codex/memory ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:admin": [
    "[main]",
@@ -516,6 +543,15 @@
    "[words]",
    "codex.instructions：text，改成  时确认"
   ],
+  "agents/codex/prompt ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:admin": [
+   "[main]",
+   "codexPrompt.presets：panel codex/PromptPresets",
+   "codexPrompt.presets › codexPrompt.source",
+   "codexPrompt.presets › codexPrompt.g-base",
+   "codexPrompt.presets › codexPrompt.append",
+   "codexPrompt.presets › codexPrompt.files",
+   "codexPrompt.presets › codexPrompt.assign"
+  ],
   "agents/codex/memory ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:admin": [
    "[main]",
    "codexMemory.enabled：toggle",
@@ -640,6 +676,15 @@
    "codex.resetStyle：action ? codex.styled",
    "[words]",
    "codex.instructions：text，改成  时确认"
+  ],
+  "agents/codex/prompt ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:admin": [
+   "[main]",
+   "codexPrompt.presets：panel codex/PromptPresets",
+   "codexPrompt.presets › codexPrompt.source",
+   "codexPrompt.presets › codexPrompt.g-base",
+   "codexPrompt.presets › codexPrompt.append",
+   "codexPrompt.presets › codexPrompt.files",
+   "codexPrompt.presets › codexPrompt.assign"
   ],
   "agents/codex/memory ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:admin": [
    "[main]",

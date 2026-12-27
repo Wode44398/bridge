@@ -27,7 +27,7 @@ const pages = [
     sections: [
       { id: 'setup', owner: 'server', when: [admin], rows: agentSetup('agy', { page: 'agents/agy/account-new' }, [], t('使用 Google 账号登录')) },
       { id: 'common', title: t('常用'), when: [use], rows: [agentCommon('agy', ['agy.defaultMode', 'agy.defaultProjectId', 'agy.theme', 'agy.fontSize'])] },
-      { id: 'all', when: [use], rows: [{ type: 'panel', id: 'agy.pages', panel: 'AgentPages', props: { page: 'agents/agy', values: { 'agents/agy/accounts': 'agyPool.count', 'agents/agy/sessions': 'agy.hidden' } } }] },
+      { id: 'all', when: [use], rows: [{ type: 'panel', id: 'agy.pages', panel: 'AgentPages', uses: ['agyPrompt.count'], props: { page: 'agents/agy', values: { 'agents/agy/accounts': 'agyPool.count', 'agents/agy/prompt': 'agyPrompt.count', 'agents/agy/sessions': 'agy.hidden' } } }] },
     ] },
 
   sub('accounts', tc('page', '账号'), { owner: 'server', hero: 'accounts', wet: 'agyPool.quotaWide',
@@ -106,6 +106,17 @@ const pages = [
       ] },
       { id: 'words', rows: [
         { type: 'text', id: 'agy.prompt', label: t('追加系统提示词'), bind: 'agy.systemPromptAppend', lines: 9, max: 8000 },
+      ] },
+    ] }),
+
+  sub('prompt', t('系统提示词'), { owner: 'account', admin: true, width: 'split', status: ['agyPrompt.when'], when: [on, use, admin],
+    sections: [
+      { id: 'main', rows: [
+        // 各节由面板画；能搜到、能直达的列在 find 里
+        { type: 'panel', id: 'agyPrompt.presets', panel: 'agy/PromptPresets', find: [
+          { row: 'agyPrompt.source', label: t('正文来源') }, { row: 'agyPrompt.g-base', label: t('Bridge 说明') }, { row: 'agyPrompt.append', label: t('追加指令') },
+          { row: 'agyPrompt.files', label: t('附加文件') }, { row: 'agyPrompt.assign', label: t('适用项目') },
+        ] },
       ] },
     ] }),
 

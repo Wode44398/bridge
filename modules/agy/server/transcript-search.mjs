@@ -19,6 +19,7 @@ import { normQuery, findInEntry } from '@bridge/core/runtime/session-search.mjs'
 import { agyDataDirsOf } from './acp/index.mjs';
 import { isAgySessionId } from './purge-files.mjs';
 import { listAgySessions } from './sessions.mjs';
+import { stripPluginNote } from './plugin-note.mjs';
 
 const INDEX_V = 1;
 const CHUNK = 1 << 20;
@@ -70,7 +71,7 @@ export function transcriptMessage(o) {
   let user = false;
   if (o.type === 'USER_INPUT') {
     if (o.source && o.source !== 'USER_EXPLICIT') return null;
-    text = userRequestText(o.content);
+    text = stripPluginNote(userRequestText(o.content));
     user = true;
   } else if (o.type === 'PLANNER_RESPONSE') {
     if (typeof o.content !== 'string') return null;
@@ -252,6 +253,7 @@ function hitOf(s, match, extra = {}) {
     projectName: s.projectName || '',
     updatedAt: s.updatedAt || '',
     ...(s.hidden ? { hidden: true } : {}),
+    ...(s.background ? { background: true } : {}),
     match,
     ...extra,
   };
@@ -270,7 +272,7 @@ export async function searchAgySessions(ctx, query, { limit = 20, includeHidden 
   await loadStore(sc);
   let pool = sessions;
   if (!Array.isArray(pool)) {
-    const res = await listAgySessions(ctx, { includeHidden: includeHidden || onlyHidden });
+    const res = await listAgySessions(ctx, { includeHidden: includeHidden || onlyHidden, background: 'include' });
     pool = res.sessions || [];
   }
   if (onlyHidden) pool = pool.filter((s) => s.hidden);

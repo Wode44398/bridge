@@ -8,7 +8,7 @@
 #   WITH_OFFICE=1       额外装 LibreOffice（Word/Excel/PPT 预览转 PDF 用，镜像大约多 600MB）
 #   WITH_CLAUDE_CLI=1   把 Claude Code 运行组件（Agent SDK 的平台包，约 250MB）留在镜像里。默认 0：它是 Anthropic 的
 #                       专有二进制，公开发布的镜像不预装（开源路线 2.2 / N6）；服务端第一次启动时从官方 npm 源下载到
-#                       数据卷 /data/.bin/claude-code（按 SDK 自带的 sha256 校验，进度在「设置 › Claude」），只下一次。
+#                       数据卷 /data/.bin/claude-code（按 SDK 自带的 sha256 校验，进度在「设置 › Claude Code」），只下一次。
 #                       自己构建、离线部署时可以设 1。
 #   WITH_CODEX_CLI=1    构建时就把 Codex 运行组件（OpenAI 的独立 codex-app-server 发行包，Apache-2.0，压缩包约 150MB）下进
 #                       镜像的 /app/.bin/codex。默认 0：镜像小一些，ChatGPT · Codex 分页第一次用到时由服务端从官方源

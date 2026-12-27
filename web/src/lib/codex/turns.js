@@ -9,7 +9,8 @@
 //   web      搜索了网页：{ query }
 //   tool     bridge 工具 / 动态工具：{ ns, tool, args, status, ok, text, ms, images }
 //   mcp      MCP 工具：{ server, tool, status, err }
-//   agent    派出子智能体：{ tool, prompt, status, threads }
+//   agent    子智能体：新版 { act:'started'|'interacted'|'interrupted'|'completed', threads, paths, ids }（一条活动，没有 status）；
+//            老版协作工具 { tool, prompt, status, threads }
 //   say      进度说明（commentary）：{ text }
 //   mid      中途助手消息（异步提问 / 阶段答复 / 后面又继续工作或被插话打断的回复）：{ itemId, text, delivery, questions }
 //   think    思考摘要：{ text, part }（一个 reasoning 条目一行，排在它发生的位置；part = 正在写第几段）
@@ -208,11 +209,30 @@ function commandRow(turn, tool) {
   return upsert(turn, row);
 }
 
+/** 子智能体的一条活动 → 行。发消息一次一条、往往连着好几条，合成一行；启动、中断、完成各占一行。 */
+function agentActivity(turn, tool) {
+  const known = turn.rows.find((r) => r.id === tool.id || r.ids?.includes(tool.id));
+  if (known) return known;
+  const act = tool.activity || 'started', id = tool.agentThreadId || '', path = tool.agentPath || '';
+  const prev = lastRow(turn);
+  if (act === 'interacted' && prev?.kind === 'agent' && prev.act === act) {
+    prev.ids.push(tool.id);
+    if (!prev.threads.includes(id)) { prev.threads.push(id); prev.paths.push(path); }
+    return prev;
+  }
+  turn.rows.push({ kind: 'agent', id: tool.id, ids: [tool.id], act, threads: [id], paths: [path] });
+  return lastRow(turn);
+}
+
+// 子智能体在后台做完，和主线程此刻在写什么无关：不能把正在写的回答截成两段
+const background = (tool) => tool.kind === 'subagent' && tool.activity === 'completed';
+
 /** 后端已经映射过的 tool 事件（runtime/turn.mjs 的 toolEvent）→ 行。返回动到的那一行。 */
 export function applyTool(turn, tool) {
   if (!tool || !tool.id) return null;
+  if (background(tool)) return agentActivity(turn, tool);
   const known = turn.rows.some((r) => r.id === tool.id || r.ids?.includes(tool.id));
-  const st = cmdStatus(tool.status, tool.exitCode ?? null);
+  const st = tool.kind === 'subagent' ? 'ok' : cmdStatus(tool.status, tool.exitCode ?? null);
   if (turn.answer && (!known || st === 'run')) archiveAnswer(turn);
   if (turn.status === 'think' || (turn.status === 'write' && (!known || st === 'run'))) turn.status = 'exec';
   switch (tool.kind) {
@@ -243,6 +263,8 @@ export function applyTool(turn, tool) {
         text: tool.text || '', ms: Number.isFinite(tool.durationMs) ? tool.durationMs : null, images: tool.images || 0,
       });
     }
+    case 'subagent':
+      return agentActivity(turn, tool);
     case 'collab_agent':
       return upsert(turn, { kind: 'agent', id: tool.id, tool: tool.tool || '', prompt: tool.prompt || '', status: cmdStatus(tool.status), threads: tool.receiverThreadIds || [] });
     case 'image_view':
@@ -529,7 +551,7 @@ export function applyEvent(turn, ev) {
     case 'done':
     case 'interrupted':
     case 'error':
-      finish(turn, ev);
+      finishTurn(turn, ev);
       out.terminal = true;
       out.haptic = ev.type === 'done' ? 'done' : ev.type === 'error' ? 'error' : 'click';
       return out;
@@ -585,7 +607,8 @@ export function sameAsLastMid(turn, text) {
   return false;
 }
 
-function finish(turn, ev) {
+/** 收尾：ev.type 为 done | interrupted | error。 */
+export function finishTurn(turn, ev) {
   turn.live = false;
   turn.endedAt = Date.now();
   if (ev.result) {
@@ -614,11 +637,13 @@ function finish(turn, ev) {
 /** 统计一组工作记录行：用了多久、几条命令、改了几个文件、增删行数（单段 / 整轮共用）。 */
 export function rowsSummary(rows = [], { diff = null, ms = null } = {}) {
   let commands = 0, explored = 0, tools = 0, moved = null;
+  const agents = new Set();
   const files = new Map();
   for (const r of rows || []) {
     if (r.kind === 'cmd' && r.status !== 'deny') commands++;
     else if (r.kind === 'explore') explored += r.items.length;
     else if (r.kind === 'tool' || r.kind === 'mcp' || r.kind === 'web') tools++;
+    else if (r.kind === 'agent' && r.act === 'started') agents.add(r.threads[0]);
     else if (r.code === 'switch' && r.data?.reason === 'member') moved = r.data;   // 成员换了号：收起来以后也要看得到换到了谁的
     else if (r.kind === 'edit') for (const f of r.files) {
       const cur = files.get(f.path) || { path: f.path, name: f.name, a: 0, d: 0 };
@@ -630,7 +655,7 @@ export function rowsSummary(rows = [], { diff = null, ms = null } = {}) {
   // 整轮 diff 是准的（多次编辑同一文件时逐次相加会重复算）：有就以它为准
   if (diff?.files?.length) list = diff.files;
   const a = list.reduce((s, f) => s + f.a, 0), d = list.reduce((s, f) => s + f.d, 0);
-  return { commands, explored, tools, files: list, a, d, ms, ...(moved ? { moved } : {}) };
+  return { commands, explored, tools, files: list, a, d, ms, ...(moved ? { moved } : {}), ...(agents.size ? { agents: agents.size } : {}) };
 }
 
 /** 收起来那一行要写的：用了多久、几条命令、改了几个文件、增删行数。 */
@@ -756,6 +781,8 @@ export function toolFromItem(item) {
       return { kind: 'web_search', id: item.id, query: item.query || item.action?.query || '' };
     case 'collabAgentToolCall':
       return { kind: 'collab_agent', id: item.id, tool: item.tool, status: item.status, prompt: item.prompt, receiverThreadIds: item.receiverThreadIds };
+    case 'subAgentActivity':
+      return { kind: 'subagent', id: item.id, agentThreadId: item.agentThreadId, agentPath: item.agentPath, activity: item.kind };
     case 'imageView':
       return { kind: 'image_view', id: item.id, path: item.path };
     case 'imageGeneration':
@@ -844,7 +871,7 @@ export function turnFromHistory(t) {
     if (item.type === 'plan') { flushFinalsToMid(); turn.planText = item.text || ''; continue; }
     const tool = toolFromItem(item);
     if (tool) {
-      flushFinalsToMid();
+      if (!background(tool)) flushFinalsToMid();
       applyTool(turn, tool);
     }
   }

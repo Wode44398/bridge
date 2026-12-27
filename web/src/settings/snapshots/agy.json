@@ -210,6 +210,15 @@
    "[words]",
    "agy.prompt：text agy.systemPromptAppend"
   ],
+  "agents/agy/prompt ? agent:agy 且 agents.need.agy 属于 [\"\",\"login\"] 且 who:admin": [
+   "[main]",
+   "agyPrompt.presets：panel agy/PromptPresets",
+   "agyPrompt.presets › agyPrompt.source",
+   "agyPrompt.presets › agyPrompt.g-base",
+   "agyPrompt.presets › agyPrompt.append",
+   "agyPrompt.presets › agyPrompt.files",
+   "agyPrompt.presets › agyPrompt.assign"
+  ],
   "agents/agy/tools ? agent:agy 且 agents.need.agy 属于 [\"\",\"login\"]": [
    "[main]",
    "agy.tool.enabled：toggle",
@@ -332,6 +341,15 @@
    "agy.fontSize：choice",
    "[words]",
    "agy.prompt：text agy.systemPromptAppend"
+  ],
+  "agents/agy/prompt ? agent:agy 且 agents.need.agy 属于 [\"\",\"login\"] 且 who:admin": [
+   "[main]",
+   "agyPrompt.presets：panel agy/PromptPresets",
+   "agyPrompt.presets › agyPrompt.source",
+   "agyPrompt.presets › agyPrompt.g-base",
+   "agyPrompt.presets › agyPrompt.append",
+   "agyPrompt.presets › agyPrompt.files",
+   "agyPrompt.presets › agyPrompt.assign"
   ],
   "agents/agy/tools ? agent:agy 且 agents.need.agy 属于 [\"\",\"login\"]": [
    "[main]",
@@ -456,6 +474,15 @@
    "[words]",
    "agy.prompt：text agy.systemPromptAppend"
   ],
+  "agents/agy/prompt ? agent:agy 且 agents.need.agy 属于 [\"\",\"login\"] 且 who:admin": [
+   "[main]",
+   "agyPrompt.presets：panel agy/PromptPresets",
+   "agyPrompt.presets › agyPrompt.source",
+   "agyPrompt.presets › agyPrompt.g-base",
+   "agyPrompt.presets › agyPrompt.append",
+   "agyPrompt.presets › agyPrompt.files",
+   "agyPrompt.presets › agyPrompt.assign"
+  ],
   "agents/agy/tools ? agent:agy 且 agents.need.agy 属于 [\"\",\"login\"]": [
    "[main]",
    "agy.tool.enabled：toggle",
@@ -579,6 +606,15 @@
    "[words]",
    "agy.prompt：text agy.systemPromptAppend"
   ],
+  "agents/agy/prompt ? agent:agy 且 agents.need.agy 属于 [\"\",\"login\"] 且 who:admin": [
+   "[main]",
+   "agyPrompt.presets：panel agy/PromptPresets",
+   "agyPrompt.presets › agyPrompt.source",
+   "agyPrompt.presets › agyPrompt.g-base",
+   "agyPrompt.presets › agyPrompt.append",
+   "agyPrompt.presets › agyPrompt.files",
+   "agyPrompt.presets › agyPrompt.assign"
+  ],
   "agents/agy/tools ? agent:agy 且 agents.need.agy 属于 [\"\",\"login\"]": [
    "[main]",
    "agy.tool.enabled：toggle",
@@ -701,6 +737,15 @@
    "agy.fontSize：choice",
    "[words]",
    "agy.prompt：text agy.systemPromptAppend"
+  ],
+  "agents/agy/prompt ? agent:agy 且 agents.need.agy 属于 [\"\",\"login\"] 且 who:admin": [
+   "[main]",
+   "agyPrompt.presets：panel agy/PromptPresets",
+   "agyPrompt.presets › agyPrompt.source",
+   "agyPrompt.presets › agyPrompt.g-base",
+   "agyPrompt.presets › agyPrompt.append",
+   "agyPrompt.presets › agyPrompt.files",
+   "agyPrompt.presets › agyPrompt.assign"
   ],
   "agents/agy/tools ? agent:agy 且 agents.need.agy 属于 [\"\",\"login\"]": [
    "[main]",

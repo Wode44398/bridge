@@ -38,7 +38,7 @@ const pages = [
       { id: 'mine', title: t('会话'), owner: 'account', when: [use, member], rows: [
         { type: 'link', id: 'codex.archivedMine', label: t('已归档的对话'), value: 'codex.archived', go: { page: 'agents/codex/archived' } },
       ] },
-      { id: 'all', when: [use], rows: [{ type: 'panel', id: 'codex.pages', panel: 'AgentPages', props: { page: 'agents/codex', values: { 'agents/codex/accounts': 'codexPool.count' } } }] },
+      { id: 'all', when: [use], rows: [{ type: 'panel', id: 'codex.pages', panel: 'AgentPages', uses: ['codexPrompt.count'], props: { page: 'agents/codex', values: { 'agents/codex/accounts': 'codexPool.count', 'agents/codex/prompt': 'codexPrompt.count' } } }] },
     ] },
 
   sub('accounts', tc('page', '账号'), { hero: 'accounts', wet: 'codexPool.quotaWide', when: [on, use],
@@ -144,6 +144,17 @@ const pages = [
       ] },
       { id: 'words', rows: [
         { type: 'text', id: 'codex.instructions', label: t('自定义指令'), bind: 'codex.instructions', lines: 7, max: 8000, clear: true, confirm: { title: t('清空自定义指令？'), yes: t('清空'), on: [''] } },
+      ] },
+    ] }),
+
+  sub('prompt', t('系统提示词'), { owner: 'account', admin: true, width: 'split', status: ['codexPrompt.when'], when: [on, use, admin],
+    sections: [
+      { id: 'main', rows: [
+        // 各节由面板画；能搜到、能直达的列在 find 里
+        { type: 'panel', id: 'codexPrompt.presets', panel: 'codex/PromptPresets', find: [
+          { row: 'codexPrompt.source', label: t('正文来源') }, { row: 'codexPrompt.g-base', label: t('Bridge 说明') }, { row: 'codexPrompt.append', label: t('追加指令') },
+          { row: 'codexPrompt.files', label: t('附加文件') }, { row: 'codexPrompt.assign', label: t('适用项目') },
+        ] },
       ] },
     ] }),
 

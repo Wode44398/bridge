@@ -105,6 +105,7 @@ export function codexChatEntry(req, res, { parsed, message, sessionId, ctx, atta
     codexSandbox: pick(parsed.codexSandbox, 30),
     ...(ctx?.kind === 'admin' && parsed.codexMemory ? { codexMemory: draftMemory(parsed.codexMemory) } : {}),
     codexMode: parsed.codexMode === 'plan' ? 'plan' : undefined,
+    codexPromptPreset: pick(parsed.codexPromptPreset, 48),   // 新对话点名的系统提示词预设；没选过不带，按文件夹指派
     // 这条消息从哪台客户端发来：设备工具的默认目标、手机工具能不能用、图表按手机版还是桌面版出
     turnOrigin: client?.origin || null,
     vizPlatform: vizPlatform({ phone: client?.fromPhone === true, narrow: client?.narrow === true }),

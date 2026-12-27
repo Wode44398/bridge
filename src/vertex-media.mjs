@@ -39,7 +39,11 @@ export function save(id, buf, ext, meta, dir = MEDIA) {
   try { mkdirSync(dir, { recursive: true }); } catch {}
   writeFileSync(mediaPath(id, ext, dir), buf);
   const rec = { id, ext, kind: 'video', created: Date.now(), ...meta };
-  writeJson(metaFile(id, dir), rec);
+  // 没有侧车，文件在盘上也列不出来，等于把付过费的结果弄丢：占用多是一瞬间的事，重试几次；还不行就抛，不能当成存好了
+  for (let i = 1; !writeJson(metaFile(id, dir), rec); i++) {
+    if (i === 4) throw new Error('作品记录写入失败');
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  }
   // 预热缩略图（fire-and-forget）：生成完成时顺手出两档衍生图，首次打开历史不用现做
   derivedFor(id, dir, 'thumb').catch(() => {});
   derivedFor(id, dir, 'preview').catch(() => {});

@@ -237,6 +237,24 @@ test('正文里就地摆出来的文件：Codex 生图与只回了路径的媒�
   assert.equal(set.size, 2);
 });
 
+test('回答正文用 ![]() 摆出来的图片，收尾产物区不再列第二遍；普通链接、代码里的写法不算', async () => {
+  const { answerShows, pathKey } = await import('./words.js');
+  const md = ['![对比](Renders/A/Compare.png)', '![b](<./out dir/b (1).png> "图")', '![c](C:/tmp/c%20d.png)', '![e](file:///D:/x/e.png)',
+    '[数据](Renders/A/report.png)', '`![x](x.png)`', '```md', '![y](y.png)', '```', '![z](https://a.com/z.png)'].join('\n');
+  const yes = ['D:\\P\\renders\\A\\Compare.png', 'D:\\P\\out dir\\b (1).png', 'C:\\tmp\\c d.png', 'D:\\x\\e.png'];
+  const no = ['D:\\P\\Renders\\A\\report.png', 'D:\\P\\x.png', 'D:\\P\\y.png', 'D:\\P\\z.png', 'D:\\P\\Renders\\A\\OtherCompare.png'];
+  assert.deepEqual([...answerShows(md, [...yes, ...no])].sort(), yes.map(pathKey).sort());
+  assert.equal(answerShows('![a](Compare.png)', ['D:\\P\\Compare.png', 'D:\\P\\other\\Compare.png']).size, 0, '同名的分不清是哪张，都留着');
+});
+
+test('渲染回答、进度说明与计划的容器都要换本机图片的地址，漏一处就裂图', () => {
+  for (const f of ['Answer', 'LogRow', 'TurnFoot']) {
+    const tags = read('components', 'codex', f + '.svelte').match(/<div class="[^"]*\bmd\b[^>]*sel-text"[^\n]*renderMarkdown\(|<div class="md answer[^\n]*/g) || [];
+    assert.ok(tags.length, f);
+    for (const tag of tags) assert.ok(tag.includes('use:codexImages={sid}'), f + '：' + tag.slice(0, 80));
+  }
+});
+
 test('会话协作工具那一行联系的会话：start_session 开出来的、send_message 的目标；认不出 / 调用号 / 别的工具不可点', () => {
   const links = [
     { id: 'c-3', agent: 'claude', parent: 'cx-1', parentAgent: 'codex', title: '写文档', name: 'docs' },

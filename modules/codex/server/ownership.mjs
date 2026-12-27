@@ -64,6 +64,16 @@ export function ownsThread(ctx, id) {
   return true;
 }
 
+/**
+ * 归属查不到（ownsThread 回 false）时：能不能断定是删了。经 bridge 删的，台账与侧车两样都会清掉；
+ * 台账读不出来、台账还记着是他的、侧车还在，任一样都说明只是此刻认不出。
+ */
+export function threadTraces(ctx, id) {
+  const sid = String(id || '');
+  const rec = load().threads[sid];
+  return broken || rec?.owner === ctx.key || codexHist.owns(sid, ctx.codexHist);
+}
+
 /** 台账里有没有这个线程，不管是谁的。 */
 export const threadKnown = (id) => Object.hasOwn(load().threads, String(id || ''));
 

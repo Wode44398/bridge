@@ -4,7 +4,7 @@ import { agentEnabled } from '@bridge/core/runtime/agent-status.mjs';
 import { getLiveGens, listGens } from '@bridge/core/runtime/gen.mjs';
 import { setAgyHubProbe } from '@bridge/core/runtime/model-hub/overview.mjs';
 import {
-  agyInstalled, warmupAgy, restartAgy, shutdownAgy, getAgyDaemonStatus, getAcpClient, allAcpClients,
+  agyAgentsDir, agyInstalled, warmupAgy, restartAgy, shutdownAgy, getAgyDaemonStatus, getAcpClient, allAcpClients,
 } from './acp/index.mjs';
 import { startByokWatch } from './byok/index.mjs';
 import { handleAgyChat } from './agents/agy.mjs';
@@ -29,7 +29,10 @@ import { sweepLogins } from './member/creds.mjs';
 import { keepOf } from './member/launch.mjs';
 import { settleData } from './member/records.mjs';
 import { agyGenKey } from './presence.mjs';
+import { sweepAgentDirs } from './prompt/agent-file.mjs';
+import { DATA_ROOT } from '@bridge/core/runtime/paths.mjs';
 import { stopAllMonitorsForKey, stopAllSubagentMonitors, countBackgroundBusySessions, hasPlannedTasks } from './subagent-monitor.mjs';
+import { agyPluginTurn } from './plugin-turn.mjs';
 
 export { warmupAgy, restartAgy, shutdownAgy, getAgyDaemonStatus };
 
@@ -112,6 +115,7 @@ export function register(router, { authOk, identify }) {
 }
 
 export function startup() {
+  sweepAgentDirs(agyAgentsDir(), { root: DATA_ROOT });
   // 外接模型变了让 agy 进程空闲时重拉模型目录（它只在启动时拉一次）
   startByokWatch({ clientsOf: (scope) => (scope === 'member' ? allTenantClients().filter((c) => !c.launch) : allAcpClients()) });
   if (FEATURES.multiUser) {
@@ -153,3 +157,5 @@ export const collab = { agy: { ...agyCollabDriver, ops: agyAgentOps } };
 export const usage = { agy: agyUsageSource };
 // 设置 › Antigravity › 运行组件（核心 src/runtime/harness-version/）：agy 版本、官方最新版、agy update
 export const harness = { agy: agyHarness };
+// 插件的 ctx.chat.run({ agent:'agy' }) 与归档（核心 src/plugins/chat-engine.mjs）
+export const pluginTurn = { agy: agyPluginTurn };

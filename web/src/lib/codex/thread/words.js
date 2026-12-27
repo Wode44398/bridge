@@ -60,6 +60,7 @@ export function summaryLine(status, sum) {
   if (sum.moved) parts.push(movedText(sum.moved));
   if (sum.commands) parts.push(t('{n} 条命令', { n: sum.commands }));
   if (sum.tools) parts.push(t('{n} 次工具调用', { n: sum.tools }));
+  if (sum.agents) parts.push(t('{n} 个子智能体', { n: sum.agents }));
   if (sum.files.length) parts.push(t('已更改 {n} 个文件', { n: sum.files.length }));
   else if (!sum.commands && sum.explored) parts.push(t('已查看 {n} 个文件', { n: sum.explored }));
   if (!parts.length) parts.push(t('工作记录'));
@@ -293,6 +294,27 @@ export function mediaCount(row) {
 
 /* ---------------- 子智能体 ---------------- */
 
+/**
+ * 显示名。新版 Codex 派生时由模型起一个任务名，记在路径末段（/root/iris_review → iris_review）；老版本没有路径，
+ * 用 Codex 随机给的昵称。/root 是主智能体自己（子智能体给它发消息时会出现）。
+ */
+export function agentName(a) {
+  if (a?.path === '/root') return t('主智能体');
+  return String(a?.path || '').split('/').filter(Boolean).pop() || a?.nick || a?.role || t('子智能体');
+}
+
+/** 记录里的一条子智能体活动 → { verb, obj }。 */
+export function agentLine(row) {
+  if (!row.act) return { verb: agentVerb(row.tool), obj: firstLine(row.prompt, 120) };
+  const obj = row.paths.map((path) => agentName({ path })).join(t('、'));
+  switch (row.act) {
+    case 'interacted': return { verb: row.paths.every((p) => p === '/root') ? t('已发送消息给') : t('已向子智能体发送消息'), obj };
+    case 'interrupted': return { verb: t('已中断子智能体'), obj };
+    case 'completed': return { verb: t('子智能体已完成'), obj };
+    default: return { verb: t('已启动子智能体'), obj };
+  }
+}
+
 export function agentVerb(tool) {
   const k = String(tool || '').replace(/[_-]/g, '').toLowerCase();
   if (k === 'sendinput' || k === 'send') return t('已向子智能体发送消息');
@@ -404,6 +426,27 @@ export function inlinePaths(rows) {
     if (r?.kind === 'image' && r.gen && r.path) { out.add(pathKey(r.path)); continue; }
     const mk = mediaKindOf(r);
     if (mk && r.status === 'ok' && !mediaFromText(mk, r.text).length) for (const p of mediaPaths(r.text)) out.add(pathKey(p));
+  }
+  return out;
+}
+
+/**
+ * paths（附件的绝对路径）里，哪些已经在回答正文里用 ![说明](本机路径) 摆出来了，返回 pathKey 的集合。
+ * 正文多写相对项目根的路径，按路径结尾对；对上不止一个就都留着，宁可重复也不藏掉没显示的。paths 只传图片：别的文件在正文里显示不出来。
+ */
+export function answerShows(text, paths) {
+  const all = (paths || []).map(pathKey);
+  const out = new Set();
+  // 代码块、行内代码里的写法不会渲染成图片
+  const src = String(text || '').replace(/^ {0,3}(```|~~~)[\s\S]*?^ {0,3}\1.*$/gm, '').replace(/`[^`\n]*`/g, '');
+  for (const m of src.matchAll(/!\[[^\]]*\]\(\s*(?:<([^>\n]+)>|((?:[^()\s]|\([^()\s]*\))+))(?:\s+"[^"]*")?\s*\)/g)) {
+    let p = m[1] || m[2];
+    if (/^(?!file:)[a-z][a-z0-9+.-]+:/i.test(p)) continue;
+    try { p = decodeURIComponent(p); } catch {}
+    p = pathKey(p).replace(/^file:\/*/, '').replace(/^(?:\.\/)+/, '');
+    if (!p || p.startsWith('../')) continue;
+    const hits = all.includes(p) ? [p] : all.filter((k) => k.endsWith(p.startsWith('/') ? p : '/' + p));
+    if (new Set(hits).size === 1) out.add(hits[0]);
   }
   return out;
 }

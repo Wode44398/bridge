@@ -23,7 +23,7 @@ import * as approvals from '../approvals/index.mjs';
 import { genEmit } from '@bridge/core/runtime/gen.mjs';
 import { hubAutoAllow } from './approval.mjs';
 import { codexWording, rewordResult, namespaceOf } from './wording.mjs';
-import { buildInstructions } from './prompt.mjs';
+import { instructionParts } from './prompt.mjs';
 import { buildTurnContext } from './context.mjs';
 import { runTurnStart, runTurnEnd, runUserTurn } from './turn-hooks.mjs';
 import { relayTurn } from './deliver.mjs';
@@ -132,7 +132,7 @@ export async function namespaceSpec(group, ctx, cwd) {
   };
 }
 
-/** 新线程的动态工具与说明。 */
+/** 新线程的动态工具与说明（parts：[段名, 文字]，见 prompt.mjs）。 */
 export async function threadSpec(ctx, { cwd = '' } = {}) {
   const dynamicTools = [];
   const keys = [];
@@ -146,12 +146,13 @@ export async function threadSpec(ctx, { cwd = '' } = {}) {
       console.error(`[codex-hub] 列出 ${group.key} 组工具失败：`, e?.message || e);
     }
   }
-  return { dynamicTools, instructions: buildInstructions(ctx, keys, { cwd: cwd || ctx?.cwd || '' }) };
+  const parts = instructionParts(ctx, keys, { cwd: cwd || ctx?.cwd || '' });
+  return { dynamicTools, parts, instructions: parts.map(([, text]) => text).join('\n') };
 }
 
 /** resume 时重给的说明（动态工具不重给；按眼下能用的组拼，与冻结的清单可能略有出入）。 */
-export async function threadInstructions(ctx, { cwd = '' } = {}) {
-  return buildInstructions(ctx, enabledGroups(ctx).map((g) => g.key), { cwd: cwd || ctx?.cwd || '' });
+export function threadInstructionParts(ctx, { cwd = '' } = {}) {
+  return instructionParts(ctx, enabledGroups(ctx).map((g) => g.key), { cwd: cwd || ctx?.cwd || '' });
 }
 
 // —— 结果转换 ——
@@ -204,7 +205,7 @@ export function callHandler(ctx, getGen) {
     if (bad) return fail(bad);
     const group = groupOfNamespace(ctx, ns);
     if (!group) return fail(`没有 ${ns} 这组 bridge 工具。`);
-    if (!isOn(group, ctx)) return fail(`${ns}.${tool} 现在用不了：对应的功能没开（扩展中心 / 设置里关了），或这个身份没有这项能力。`);
+    if (!isOn(group, ctx)) return fail(`${ns}.${tool} 现在用不了：对应的功能没开（在 设置 › 管理插件 或 Codex 的设置里关了），或这个身份没有这项能力。`);
     let why = '';
     try { why = group.callable ? String(group.callable(ctx, gen, tool, args) || '') : ''; } catch (e) { why = String(e?.message || e); }
     if (why) return fail(`${ns}.${tool} 现在用不了：${why}`);

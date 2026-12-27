@@ -24,7 +24,7 @@ function slice(kind, band, r, REF, CAP) {
 }
 
 let seq = 0;
-/** svg 里建一个滤镜。W × H：挂滤镜的那个元素多大；r / ref：停稳时的圆角与高。返回 { url, place(x, y, w, h) } */
+/** svg 里建一个滤镜。W × H：挂滤镜的那个元素最大到多大；r / ref：停稳时的圆角与高。返回 { url, place(x, y, w, h) } */
 export function lens(svg, W, H, L, r, ref) {
   const CAP = Math.ceil(r + 6), band = Math.min(L.band, ref * 0.25), bend = L.bend * (band / L.band);
   const id = `nd-lens-${++seq}`, el = (n, a, p) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); p.append(e); return e; };

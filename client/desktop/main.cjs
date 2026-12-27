@@ -24,8 +24,11 @@ const updateDownload = lazyObject(() => require('./update-download.cjs'));
 // 更新不把自己踢下线（S1-5）：等空闲装、装完自动拉起、远程更新的取舍、确认框文案（ut）——纯逻辑在 update-gate.cjs（按需懒加载）
 const updateGate = lazyObject(() => require('./update-gate.cjs'));
 const { getLru, setLru } = require('./bounded-map.cjs');
+const { createDownloadGuard, createFailureNotifier, expectedBodyBytes } = require('./downloads.cjs');
 const { appendRotatingLog } = require('./rotating-log.cjs');
 const createCdpProxy = (...args) => require('./cdp-proxy.cjs').createCdpProxy(...args);
+const createLayeredInput = (...args) => require('./layered-input.cjs').createLayeredInput(...args);
+const { wireSelectPicker, isPopupTexture } = require('./layered-popup.cjs');
 const { loadWin32Native } = require('./win32-native.cjs');
 const { queryFastAdminStatus } = require('./fast-admin-status.cjs');
 const { createAgentStream } = require('./agent-stream.cjs');
@@ -665,7 +668,7 @@ async function askLocalPcAppConsent(app, action, who = {}) {
     if (who.title) lines.push(t('来自会话「{title}」。', { title: who.title }));
     lines.push(sensitive
       ? t('此程序属于密码管理、系统安全或凭据类，仅可按会话授权。「本会话允许」：此会话 1 小时内不再询问。')
-      : t('「本会话允许」：此会话 1 小时内不再询问。「始终允许」：此后操作该程序不再询问，可在「设置 › 设备」中移除。'));
+      : t('「本会话允许」：此会话 1 小时内不再询问。「始终允许」：此后操作该程序不再询问，可在「设置 › 让 agent 操作此电脑」中移除。'));
     const buttons = sensitive ? [t('本会话允许'), t('拒绝')] : [t('本会话允许'), t('始终允许'), t('拒绝')];
     const r = await dialog.showMessageBox(parent, {
       type: 'question',
@@ -1353,12 +1356,20 @@ function createDevice() {
 // 这台电脑托管着本机服务端时只走「空闲时更新 + 自动回来」（不打断任何人的对话）；用临时地址时直接拒绝——服务端一重启
 // 快速隧道就换地址，发起更新的人在外面就再也连不回来（update-gate.cjs 的 remoteDecision）。
 let remoteUpdateBusy = false;
+let updateSettling = false;   // 上次的安装器可能还在跑，等它的回执（见 reconcileInstall）
+// 更新是不是正忙着：只认本进程内存里的标记，不认落盘的 updateState.state（见 update-gate.cjs 的 updateBusy）
+function updateBusyNow({ remoteBusy = false } = {}) {
+  return updateGate.updateBusy({ downloading: downloadFlight.active, remoteBusy, pendingInstall, installLaunching, settling: updateSettling, state: updateState.state });
+}
 async function remoteUpdate() {
   if (isAttach()) return { status: 'unsupported', reason: t('此客户端连接的是本机工程，随工程一并更新') };
   // 已在下载 / 等对话跑完 / 交接安装：回原因（控制台原样显示，别只剩一个英文 busy）
-  if (remoteUpdateBusy || pendingInstall || installLaunching || ['waiting-idle', 'handing-off'].includes(updateState.state)) {
-    return { status: 'busy', reason: updateState.state === 'waiting-idle' ? updateGate.ut('该电脑已在等待对话完成后安装更新') : updateGate.ut('该电脑正在下载或安装更新') };
-  }
+  const busyReply = () => {
+    const busy = updateBusyNow({ remoteBusy: remoteUpdateBusy });
+    return busy && { status: 'busy', reason: busy === 'waiting' ? updateGate.ut('该电脑已在等待对话完成后安装更新') : updateGate.ut('该电脑正在下载或安装更新') };
+  };
+  const busy = busyReply();
+  if (busy) return busy;
   const decision = updateGate.remoteDecision({ hosting: hostsLocalServer(), temporary: publicAddr.kind === 'temporary' });
   if (decision.action === 'refuse') {
     log('[remote-update] 拒绝：托管着本机服务端且用的是临时地址');
@@ -1366,10 +1377,13 @@ async function remoteUpdate() {
   }
   const checked = await checkUpdate();
   if (!checked.available) return { status: 'latest', current: checked.current.version, latest: checked.latest.version };
+  // 查版本的工夫里别处可能已经开始下载 / 安装
+  const busySince = busyReply();
+  if (busySince) return busySince;
   remoteUpdateBusy = true;
   (async () => {
     try {
-      const st = updateState.state === 'ready' && updateState.version === checked.latest.version ? updateState : await downloadUpdate();
+      const st = updateState.state === 'ready' && updateState.version === checked.latest.version && installReady() ? updateState : await downloadUpdate();
       if (st.state === 'ready') await installUpdate({ mode: decision.action === 'idle' ? 'idle' : 'now', source: 'remote' });
     } catch (error) { log('[remote-update] 失败：' + (error.stack || error.message)); }
     finally { remoteUpdateBusy = false; }
@@ -3535,6 +3549,7 @@ function prepareBrowserView(view, targetId, tag = 'server', layered = false) {
     if (!hit) return;
     hit.ready = true;
     applyViewMetrics(hit, hit.scale ?? 1, true);
+    hit.input?.start();
   };
   contents.on('did-navigate', () => { changed(); settled(); });
   contents.once('did-finish-load', settled);   // about:blank 不一定报 did-navigate
@@ -3649,19 +3664,6 @@ function layoutLayered(entry) {
   applyViewMetrics(entry, 1);
 }
 
-// 下拉框：离屏渲染里 <select> 的原生弹出层画不进纹理（单独的系统弹窗）。点下去那一刻把它切成
-// Chromium 的页内可定制下拉（appearance: base-select），选项列表就画在页面里、跟着画面走；失焦还原外观。
-const LAYERED_SELECT_CSS = 'select[data-bridge-picker],select[data-bridge-picker]::picker(select){appearance:base-select}';
-const LAYERED_SELECT_JS = `(() => {
-  if (window.__bridgeSelectPicker) return; window.__bridgeSelectPicker = 1;
-  document.addEventListener('mousedown', (e) => {
-    const s = e.target && e.target.closest ? e.target.closest('select') : null;
-    if (!s || s.multiple || s.size > 1 || s.hasAttribute('data-bridge-picker')) return;
-    s.setAttribute('data-bridge-picker', '');
-    s.addEventListener('blur', () => s.removeAttribute('data-bridge-picker'), { once: true });
-  }, true);
-})()`;
-
 function wireLayered(entry, targetId) {
   const contents = entry.contents;
   contents.on('paint', (event) => onLayeredPaint(entry, targetId, event));
@@ -3670,10 +3672,10 @@ function wireLayered(entry, targetId) {
       try { if (!sink.wc.isDestroyed()) sink.wc.send('browser:cursor', targetId, String(type || 'default')); } catch { /* 窗口刚关 */ }
     }
   });
-  contents.on('dom-ready', () => {
-    contents.insertCSS(LAYERED_SELECT_CSS).catch(() => {});
-    contents.executeJavaScript(LAYERED_SELECT_JS, true).catch(() => {});
-  });
+  wireSelectPicker(contents);
+  entry.input = createLayeredInput({ contents, log, size: () => ({ width: entry.logicalW || 1280, height: entry.logicalH || 900 }) });
+  // 输入那边也会附着 debugger，applyViewMetrics 就不一定有机会挂它自己的那次性监听
+  contents.debugger.on('detach', () => { entry.metricsKey = ''; });
   contents.once('destroyed', () => {
     if (entry.idleFpsTimer) { clearTimeout(entry.idleFpsTimer); entry.idleFpsTimer = null; }
     try { entry.pending?.release(); } catch { /* 已释放 */ }
@@ -3721,6 +3723,8 @@ function noteLayeredCdpActivity(targetId, method) {
 }
 
 function onLayeredPaint(entry, targetId, event) {
+  // 弹出层的小纹理不进整页画面，也不计数：补帧那边靠计数判断整页有没有画出来
+  if (isPopupTexture(event?.texture)) { try { event.texture.release(); } catch {} return; }
   const st = entry.stats || (entry.stats = { paint: 0, noTex: 0, sent: 0, err: 0 });
   st.paint++;
   const tex = event?.texture;
@@ -3872,47 +3876,12 @@ function layeredCdp(entry, method, params) {
   dbg.sendCommand(method, params).catch(() => {});
 }
 
-const LAYERED_MOUSE = new Set(['mouseDown', 'mouseUp', 'mouseMove', 'mouseEnter', 'mouseLeave']);
-const LAYERED_KEY = new Set(['keyDown', 'keyUp', 'char']);
-const LAYERED_MODS = new Set(['shift', 'control', 'alt', 'meta', 'isAutoRepeat', 'leftButtonDown', 'middleButtonDown', 'rightButtonDown', 'capsLock', 'numLock']);
-const clampNum = (v, lo, hi) => Math.min(hi, Math.max(lo, Number(v) || 0));
-
-// 画布上的输入 → 离屏页面。坐标已由 preload 换算成页面 CSS 像素；这里只做白名单与夹取。
+// 画布上的输入 → 离屏页面（白名单、夹取与投递见 layered-input.cjs）
 function layeredInput(sender, payload) {
   if (!layeredSinkKind(sender)) return;
   const entry = browserViews.get(String(payload?.targetId || ''));
   if (!entry || !entry.layered || entry.contents.isDestroyed()) return;
-  const ev = payload?.ev || {};
-  const type = String(ev.type || '');
-  const modifiers = Array.isArray(ev.modifiers) ? ev.modifiers.filter((m) => LAYERED_MODS.has(m)) : [];
-  if (type === 'ime') {
-    const text = String(ev.text || '').slice(0, 2000);
-    layeredCdp(entry, 'Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
-    return;
-  }
-  if (type === 'insertText') {
-    layeredCdp(entry, 'Input.insertText', { text: String(ev.text || '').slice(0, 100000) });
-    return;
-  }
-  const W = entry.logicalW || 1280, H = entry.logicalH || 900;
-  try {
-    if (LAYERED_MOUSE.has(type)) {
-      const button = ['left', 'middle', 'right'].includes(ev.button) ? ev.button : 'left';
-      entry.contents.sendInputEvent({
-        type, x: Math.round(clampNum(ev.x, 0, W - 1)), y: Math.round(clampNum(ev.y, 0, H - 1)),
-        button, clickCount: Math.round(clampNum(ev.clickCount || 1, 1, 3)), modifiers,
-      });
-    } else if (type === 'mouseWheel') {
-      entry.contents.sendInputEvent({
-        type, x: Math.round(clampNum(ev.x, 0, W - 1)), y: Math.round(clampNum(ev.y, 0, H - 1)),
-        deltaX: clampNum(ev.deltaX, -10000, 10000), deltaY: clampNum(ev.deltaY, -10000, 10000),
-        canScroll: true, hasPreciseScrollingDeltas: Boolean(ev.precise), modifiers,
-      });
-    } else if (LAYERED_KEY.has(type)) {
-      const keyCode = String(ev.keyCode || '').slice(0, 32);
-      if (keyCode) entry.contents.sendInputEvent({ type, keyCode, modifiers });
-    }
-  } catch { /* 页面刚销毁 */ }
+  entry.input.handle(payload?.ev || {});
 }
 
 // agent 的 browser(resize) 在壳模式下的落点（broker PUT target/<id>/viewport）：把这个
@@ -3980,8 +3949,9 @@ async function startBrowserBroker() {
     getView: (id) => {
       const entry = browserViews.get(String(id));
       // inputScale：几何归壳的设备指标覆盖管（见 applyViewMetrics），CDP 的鼠标/触摸坐标由 proxy 乘上画面比例
+      // input：同层视图与画布共用一个输入路由，远端的点击也进得了独立进程的帧；非同层视图没有
       return entry && entry.tag === tag && !entry.contents.isDestroyed()
-        ? { contents: entry.contents, inputScale: () => entry.scale ?? 1 }
+        ? { contents: entry.contents, inputScale: () => entry.scale ?? 1, input: entry.input }
         : null;
     },
     versionInfo: () => ({
@@ -4442,22 +4412,33 @@ function compareVersions(a, b) {
   return 0;
 }
 
-// 启动时对账上一轮安装：state 停在 installing，说明我们 spawn 完安装器就退出了，
+// 启动时对账上个进程留下的更新状态（规则在 update-gate.cjs 的 leftoverState）：下到一半、等空闲、交接中都随那个进程作废。
+// state 停在 installing，说明我们 spawn 完安装器就退出了，
 // 谁也没确认它到底装没装上。拿真实 version.json 比一比——不一致就是被静默中止了
 // （一个被占用的文件足矣），必须说出来，否则用户只会看到「又提示有新版」而不知道为什么。
+const RECEIPT_POLL_MS = 3000;
 function reconcileInstall() {
-  // 上次正等服务端空闲去装 / 正交接（S1-5），壳却退了（崩溃 / 用户退出）：那次等待作废，包还在就回到「可以装」
-  if (updateState.state === 'waiting-idle' || updateState.state === 'handing-off') {
-    const rest = handoffFree(updateState);
-    setUpdate({ ...rest, state: rest.file && fs.existsSync(rest.file) ? 'ready' : 'none' });
-    return;
-  }
-  if (updateState.state !== 'installing' || !updateState.attempted) return;
+  if (updateState?.state === 'none') return;
   const current = currentVersion().version;
   // 小助手装完写的回执（S1-5）：安装器的退出码，装没装上之外再说清为什么
   let receipt = null;
-  if (updateState.receipt) { try { receipt = updateGate.readReceipt(fs.readFileSync(updateState.receipt, 'utf8')); } catch {} }
-  if (compareVersions(current, updateState.attempted) >= 0) {
+  if (updateState?.receipt) { try { receipt = updateGate.readReceipt(fs.readFileSync(updateState.receipt, 'utf8')); } catch {} }
+  const left = updateGate.leftoverState(updateState, { fileExists: (file) => fs.existsSync(file), current, compare: compareVersions, receipt });
+  if (left?.action === 'wait') {
+    // 安装器还在跑时壳又被打开了：现在就判「没装成」会接着去下载，随后被安装器收尾时结束在半路。等它的回执
+    if (!updateSettling) log(`[update] ${updateState.attempted} 的安装程序还没有回执，等它结束再对账`);
+    updateSettling = true;
+    setTimeout(reconcileInstall, RECEIPT_POLL_MS);
+    return;
+  }
+  updateSettling = false;
+  if (!left) return;
+  if (left.action === 'reset') {
+    if (updateState?.state === 'downloading') log(`[update] 上次下载未完成（${updateState.version || '?'}），已重置，可继续下载`);
+    setUpdate(left.state === 'ready' ? { ...handoffFree(updateState), state: 'ready' } : { state: 'none' });
+    return;
+  }
+  if (left.action === 'installed') {
     log(`[update] ${updateState.attempted} 安装成功${receipt ? `（安装器退出码 ${receipt.exit}）` : ''}`);
     const hosting = Boolean(updateState.hosting);
     setUpdate({ state: 'none', current });
@@ -4498,7 +4479,7 @@ async function checkUpdate() {
   const available = compareVersions(latest.version, current.version) > 0;
   // 正在下 / 正等服务端空闲去装 / 正交接安装时别把状态冲成 none（S1-5）：清单一时回退或回的是当前版本，等服务端为装更新
   // 让位退出后就接不上安装器了
-  if (!available && !pendingInstall && !installLaunching && !['downloading', 'waiting-idle', 'handing-off'].includes(updateState.state)) {
+  if (!available && !updateBusyNow()) {
     setUpdate({ state: 'none', current: current.version, latest: latest.version });
   }
   return { available, current, latest };
@@ -4509,10 +4490,30 @@ async function checkUpdate() {
 const UPDATE_WORKERS = Math.max(1, Math.min(16, Number(process.env.BRIDGE_UPDATE_WORKERS) || 6));
 const UPDATE_CHUNK_BYTES = Math.max(1 << 20, Number(process.env.BRIDGE_UPDATE_CHUNK) || (8 * 1024 * 1024));
 
+// 从查版本到扩展排好，整段算一次下载。downloadInstaller 之外的步骤（改名、建目录…）抛错时状态还停在「下载中」，在这里统一落到 error。
+const downloadFlight = lazyObject(() => updateGate.singleFlight(runDownloadUpdate, (error) => {
+  if (updateState.state === 'downloading') setUpdate({ state: 'error', error: error.message, version: updateState.version });
+}));
+
 async function downloadUpdate() {
-  // 已下好、正等服务端空闲去装（S1-5）：别再查一遍把状态冲回 ready
-  if (['downloading', 'waiting-idle', 'handing-off'].includes(updateState.state) || pendingInstall || installLaunching) return updateState;
-  const checked = await checkUpdate();
+  // 正在下，或已下好、正等服务端空闲去装（S1-5）：别再查一遍把状态冲回 ready。界面靠广播看进度，不用等它下完
+  if (updateBusyNow()) return updateState;
+  return downloadFlight.start();
+}
+
+async function runDownloadUpdate() {
+  // 查版本、给本地主包算校验都可能要几秒，这段也算「下载中」：设置页点完半秒就按状态判成败，读到上一次的 none / error 会当成下载失败。
+  // 手上有能装的包时例外：它随时可装，不为重查把它藏起来
+  const before = updateState;
+  const marked = !installReady();
+  if (marked) setUpdate({ state: 'downloading', pct: 0, received: 0, total: 0, speed: 0 });
+  let checked;
+  try { checked = await checkUpdate(); }
+  catch (error) {
+    // 版本都没查成，等于没开始下：放回原来的状态，上次安装失败的说明别被一次断网冲掉
+    if (marked) setUpdate(before);
+    throw error;
+  }
   if (!checked.available) return setUpdate({ state: 'none', current: checked.current.version, latest: checked.latest.version });
   const base = capabilityBase();
   const latest = checked.latest;
@@ -5036,7 +5037,7 @@ async function launchInstallerNow({ hidden = true } = {}, run, fail) {
   }
   // 记下「这次想装的是哪一版」：下次启动拿它和真实 version.json 对账，装没装上一目了然。
   const rest = handoffFree(updateState);
-  setUpdate({ ...rest, state: 'installing', attempted: updateState.version, logFile: installLog, receipt: viaHelper ? receipt : '', hosting: serverSpec().kind === 'managed' });
+  setUpdate({ ...rest, state: 'installing', attempted: updateState.version, logFile: installLog, receipt: viaHelper ? receipt : '', launchedAt: Date.now(), hosting: serverSpec().kind === 'managed' });
   setTimeout(() => { app.quit(); }, 450);
   return { ok: true };
 }
@@ -7255,16 +7256,30 @@ function registerIpc() {
   });
 
   // 页面里任何下载（save-as 队列的、<a download> 直点的）统一走系统「另存为」，
-  // 不再出现浏览器式的静默落盘/无名下载条。
-  const onWillDownload = (_e, item) => {
-    let key = '';
-    try { key = String((item.getURLChain?.()[0]) || item.getURL() || '').split('#')[0]; } catch {}
-    const name = takePendingSaveName(key) || sanitizeSaveName(item.getFilename()) || 'download';
-    try { item.setSaveDialogOptions({ title: t('另存为'), defaultPath: path.join(app.getPath('downloads'), name) }); } catch {}
-  };
-  session.defaultSession.on('will-download', onWillDownload);
+  // 不再出现浏览器式的静默落盘/无名下载条；断线续传与失败清理也在 downloads.cjs。
+  const downloadGuard = createDownloadGuard({
+    takeName: takePendingSaveName,
+    rememberName: rememberPendingSaveName,
+    sanitizeName: sanitizeSaveName,
+    downloadsDir: () => app.getPath('downloads'),
+    isOnline: () => require('electron').net.isOnline(),
+    notify: createFailureNotifier({
+      Notification,
+      showMessage: ({ title, body }) => { dialog.showMessageBox({ type: 'warning', title, message: title, detail: body, buttons: [t('确定')] }).catch(() => {}); },
+      log,
+    }),
+    log,
+  });
+  downloadGuard.attach(session.defaultSession);
   // agent 浏览器在自己的分区里（见 AGENT_BROWSER_PARTITION），面板里点下载也得走系统另存为。
-  try { session.fromPartition(AGENT_BROWSER_PARTITION).on('will-download', onWillDownload); } catch { /* 分区未就绪 */ }
+  try { downloadGuard.attach(session.fromPartition(AGENT_BROWSER_PARTITION)); } catch { /* 分区未就绪 */ }
+  // 挂在 will-quit：before-quit 之后退出仍可能被取消，那时不能把正在下的东西停掉。
+  // 其余 will-quit 监听此刻也都会跑到，清理完用 app.exit 收尾，不再走一遍退出流程。
+  app.on('will-quit', (event) => {
+    if (!downloadGuard.busy()) return;
+    event.preventDefault();
+    downloadGuard.shutdown().finally(() => app.exit());
+  });
   // ── 连接哪台服务端（连接页 / 设置页「服务器」）──
   // 同步版：preload 在页面脚本之前就要知道服务端是不是在本机、本机在它那儿的设备 id。
   // 设备 id 不解密令牌（deviceIdFor）：这是同步 IPC，渲染进程在等它才往下跑。
@@ -7606,6 +7621,7 @@ function registerIpc() {
     }
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 20000);
+    let partialDir = '';
     try {
       const res = await e.sender.session.fetch(url, { headers, credentials: 'include', signal: ctrl.signal });
       if (!res.ok) return { ok: false, error: 'HTTP ' + res.status };
@@ -7626,10 +7642,17 @@ function registerIpc() {
       }
       const dir = path.join(DRAG_TMP, randomBytes(6).toString('hex'));
       await fsp.mkdir(dir, { recursive: true });
+      partialDir = dir;
       const file = path.join(dir, name);
       await streamPipeline(Readable.fromWeb(res.body), fs.createWriteStream(file));
+      // 残缺的文件交给资源管理器就会被当成完整的拷走
+      const total = expectedBodyBytes(res.headers);
+      const received = (await fsp.stat(file)).size;
+      if (total !== null && received !== total) throw new Error(t('下载不完整（{received}/{total}）', { received, total }));
+      partialDir = '';
       return await startNativeDrag(e.sender, [file]);
     } catch (error) {
+      if (partialDir) await fsp.rm(partialDir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
       return { ok: false, error: String(error?.message || error) };
     } finally { clearTimeout(timer); }
   });

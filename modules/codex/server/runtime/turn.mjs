@@ -8,7 +8,9 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { normalizeContextUsage } from '../codex-usage.mjs';
-import { AppServerClient, messageOf } from './client.mjs';
+import { AppServerClient, isMethodNotFound, messageOf } from './client.mjs';
+import { bodyKey } from '../prompt/body-key.mjs';
+import { AgentLive } from '../subagents/live.mjs';
 import { isBridgeNamespace, bridgeToolEvent } from './bridge-tool-event.mjs';
 import { RELAY_NOTE } from '../tools/relay-text.mjs';
 
@@ -394,6 +396,11 @@ export class CodexAppServer extends AppServerClient {
     // 同一个进程里线程被重新载入、Codex 又把我们每轮覆盖的 sandboxPolicy 算进了线程原来的策略时，原始策略里也不会混进我们加的目录
     this.threadAddedRoots = new Map();
     this.loadingThreads = new Map();
+    // threadId -> 载入时带的正文指纹、自动压缩线（没带是 null），见 unloadIfStale；随进程走
+    this.threadBody = new Map();
+    this.threadCompact = new Map();
+    // 子智能体这类没有 bridge 轮在接的线程此刻在做什么
+    this.agentLive = new AgentLive();
   }
 
   addThreadCleanup(threadId, fn) {
@@ -415,6 +422,9 @@ export class CodexAppServer extends AppServerClient {
     for (const id of [...this.threadCleanups.keys()]) this._runThreadCleanups(id);
     this.threadSandbox.clear();
     this.effectiveSandbox.clear();
+    this.threadBody.clear();
+    this.threadCompact.clear();
+    this.agentLive.reset();
     super._handleExit(proc, reason);
   }
 
@@ -424,7 +434,7 @@ export class CodexAppServer extends AppServerClient {
       try { this.onUnsolicitedTurn(params.threadId, params.turn || {}); } catch {}
     }
     const turn = params.threadId ? this.turns.get(params.threadId) : null;
-    if (!turn) return;
+    if (!turn) { this.agentLive?.note(method, params); return; }
     if (turn.turnId && params.turnId && turn.turnId !== params.turnId) return;
     if (turn.onNotification) { try { turn.onNotification(method, params); } catch {} }
 
@@ -515,6 +525,7 @@ export class CodexAppServer extends AppServerClient {
     const workDir = workDirOf(cwd), sandbox = modeIn(this, wantSandbox);
 
     let foundId = threadId || null;
+    if (foundId) await this.unloadIfStale(foundId, thread);
     if (!foundId || !this.loadedThreads.has(foundId)) {
       foundId = await this.loadThread(foundId, { cwd: workDir, sandbox, approvalPolicy, model, thread, ephemeral });
     } else {
@@ -647,8 +658,40 @@ export class CodexAppServer extends AppServerClient {
     if (this.vouch && (threadId ? id !== threadId : !await this.vouch(id))) { thread?.onFailed?.(); throw new Error('Codex 返回的会话编号无效'); }
     try { thread?.onBound?.(id, response?.thread || null); } catch {}
     this.loadedThreads.add(id);
+    this.threadBody.set(id, bodyKey(extra.baseInstructions));
+    this.threadCompact.set(id, extra.config?.model_auto_compact_token_limit ?? null);
     this.noteThreadSandbox(id, sandbox, response?.sandbox);
     return id;
+  }
+
+  /**
+   * 系统提示词的正文、自动压缩线只在载线程时收：这一轮要的和载着的不一样，就先卸下，接着照常带新的载回来（约几十毫秒）。
+   * 卸下会连带停掉它开着的后台命令、和派出去的子智能体断开，有这些在跑就这一轮照旧，下一轮再换。
+   */
+  async unloadIfStale(threadId, thread) {
+    if (!this.loadedThreads.has(threadId) || this.turns.has(threadId)) return;
+    const body = thread?.params?.baseInstructions, limit = thread?.compactLimit;
+    const same = (typeof body !== 'string' || this.threadBody.get(threadId) === bodyKey(body))
+      && (limit === undefined || (this.threadCompact.get(threadId) ?? null) === limit);
+    if (same) return;
+    if (await this._threadBusy(threadId) || this.turns.has(threadId)) return;
+    try { await this.request('thread/unsubscribe', { threadId }, 10_000); } catch { return; }
+    this.loadedThreads.delete(threadId);
+    this.threadBody.delete(threadId);
+    this.threadCompact.delete(threadId);
+    this._runThreadCleanups(threadId);
+  }
+
+  async _threadBusy(threadId) {
+    try {
+      const r = await this.request('thread/backgroundTerminals/list', { threadId }, 10_000);
+      if (r?.data?.length) return true;
+    } catch (e) { if (!isMethodNotFound(e)) return true; }   // 问不出来当有；旧版没有这个接口，当没有
+    if (![...this.runningThreads].some((id) => id !== threadId && !this.turns.has(id))) return false;
+    try {
+      const r = await this.request('thread/list', { ancestorThreadId: threadId, limit: 100 }, 10_000);
+      return (r?.data || []).some((t) => this.runningThreads.has(t?.id));
+    } catch { return true; }
   }
 
   /**
@@ -775,6 +818,8 @@ export class CodexAppServer extends AppServerClient {
     if (this.turns.has(id)) throw new Error('该 Codex 会话仍在执行');
     await this.request('thread/delete', { threadId: id });
     this.loadedThreads.delete(id);
+    this.threadBody.delete(id);
+    this.threadCompact.delete(id);
     this._runThreadCleanups(id);
     return true;
   }

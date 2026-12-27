@@ -40,6 +40,7 @@ import { poolSettings } from '../pool/accounts.mjs';
 import { HUB_ID, hubRoute, resolveHubModel, hubTurnModel, hubEffort } from '../hub/provider.mjs';
 import { normSpeed } from '../models/speed.mjs';
 import { ownsThread, threadAccount, claimThread } from '../ownership.mjs';
+import { noteDraftContext } from '../draft-context.mjs';
 
 import { voicePaths, hearsAudio, voiceRefused } from './codex/voice.mjs';
 import { quoteFieldsOf, attachmentNote } from './codex/chat-quote.mjs';
@@ -200,7 +201,7 @@ export async function runCodexChat(req, res, o) {
   installAdopter(route.server);
   const ownerInfo = () => ({ ctx, histDir, project: codexProject, cwd, approvalPolicy: policy.approvalPolicy, sandbox: policy.sandbox, accountId: route.accountId, home: route.home, seat: route.seat });
   let threadTools = null;
-  let sessionNoted = false;
+  let sessionNoted = false, drafted = false;
   const selection = () => ({ model: codexModel, effort: codexEffort, ultra: power.ultra, serviceTier: speed, accountId: route.accountId, sandbox: policy.sandbox, approvalPolicy: policy.approvalPolicy });
   const sessionMeta = { ...selection(), ...chatLocation(codexProject) };
   const asking = askWait(ctx, { gen, send, enabled: () => behaviorSettings().askWait });
@@ -216,6 +217,7 @@ export async function runCodexChat(req, res, o) {
         codexHist.ensureConversation(tid, histDir, {
           projectId: codexProject?.id, projectName: codexProject?.name, ...chatLocation(codexProject), titleHint,
           accountId: route.accountId, tooling: threadTools?.tooling || null,
+          promptPreset: threadTools?.preset?.record, promptBody: threadTools?.preset?.body,
         });
       }
       // 归属、sidecar 都落好之后再告诉调用方（协作驱动据此登记父子关系；之后别人给它发消息要能认出是它的）
@@ -235,7 +237,8 @@ export async function runCodexChat(req, res, o) {
     const approve = approvals.approvalHandler(ctx, { getGen: () => gen, send, signal: gen.abort.signal });
     // reply：text 是提问的答复，附件在这一轮开头已经给过，不再带
     const runOnce = async (threadId, tooling, text = attNote + message, { reply = false } = {}) => {
-      threadTools = await threadSetup(ctx, { projectId: codexProject?.id, threadId, memoryDraft: o.codexMemory, cwd, server: route.server, tooling, resume: !!threadId, viaHub });
+      threadTools = await threadSetup(ctx, { projectId: codexProject?.id, threadId, memoryDraft: o.codexMemory, cwd, server: route.server, tooling, resume: !!threadId, viaHub, model: turnModel, promptPreset: o.codexPromptPreset, fresh: !resumeId });
+      gen.promptOff = new Set(threadTools.preset?.off || []);   // 预设关掉的说明，逐轮附带的那部分也不给
       const base = withMemories(tools.turnContext(ctx, gen, threadTools.tooling), threadTools.memory, cwd, message);
       const additionalContext = codexProject?.id === PROJECTLESS
         ? { ...base, ...power.context, 'bridge.projectless': { kind: 'application', value:
@@ -269,7 +272,11 @@ export async function runCodexChat(req, res, o) {
           ...memoryGuard(route.server, threadTools.memory, callbacks),
           onTurnStarted: (turnId) => { spare?.release(); callbacks.onTurnStarted(turnId); asking.started(); },
           onNotification: (method, params) => { asking.note(route.server, method, params); approve.onNotification(method, params); callbacks.onNotification(method, params); },
-          onUsage: (contextUsage) => { state.contextUsage = contextUsage; callbacks.onUsage(contextUsage); },
+          onUsage: (contextUsage) => {
+            // 新对话第一次模型调用的输入量 = 系统提示词、工具、记忆 + 用户这句话：给下一条新对话当预计占用
+            if (!resumeId && !drafted) { drafted = true; if (!o.family && !(attachments || []).length) try { noteDraftContext(ctx, { cwd: codexProject?.id === PROJECTLESS ? null : cwd, model: turnModel, promptPreset: o.codexPromptPreset, message, usage: contextUsage }); } catch {} }
+            state.contextUsage = contextUsage; callbacks.onUsage(contextUsage);
+          },
         });
       } catch (error) {
         return { text: '', threadId: threadId || state.threadSeen || null, status: 'failed', isError: true, errorMsg: messageOf(error, 'Codex App Server 调用失败'), usage: null };
@@ -283,7 +290,7 @@ export async function runCodexChat(req, res, o) {
     const deaf = voice.length > 0 && !hearsAudio(route.key, codexModel, { viaHub, spec: hubSpec });
     // 空线程已按主机默认值预热。首轮就选择了独立记忆策略的对话要带着自己的配置新建。
     if (!resumeId && !viaHub && !deaf && !o.codexMemory && codexProject?.id !== PROJECTLESS) {
-      spare = await takeSpare(ctx, { accountId: route.key, server: route.server, cwd });
+      spare = await takeSpare(ctx, { accountId: route.key, server: route.server, cwd, model: turnModel, promptPreset: o.codexPromptPreset });
       if (spare) { firstThread = spare.threadId; firstTooling = spare.tooling; }
     }
     // 进沙箱的成员：没跑成的原因按他那一层说的算（断在门上的、服主的号撞线的，不听沙箱里的程序怎么讲）

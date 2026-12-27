@@ -25,7 +25,8 @@ const routines = json((v, m) => (Array.isArray(v) ? m.value(v).map(r => (r && ty
 // 唤醒用的身份头里有登录凭据
 const prs = json((v, m) => { const o = m.value(v); for (const s of Object.values(o.sessions || {})) if (s && typeof s === 'object') s.replay = null; return o; });
 const noHeaders = json(v => ({ ...v, providers: (Array.isArray(v.providers) ? v.providers : []).map(({ headers, google, ...p }) => ({ ...p, ...(headers && Object.keys(headers).length ? { headers: {} } : {}) })) }));
-const jobs = json(v => ({ ...v, jobs: (Array.isArray(v.jobs) ? v.jobs : []).map(({ resume, resumable, ...j }) => j) }));
+// spec 在，排队的到了那边一启动就会提交、计费；charge 是这边扣次数的凭据，by 是这边的进程
+const jobs = json(v => ({ ...v, jobs: (Array.isArray(v.jobs) ? v.jobs : []).map(({ resume, resumable, spec, charge, by, ...j }) => j) }));
 const familyLinks = json((v, m) => ({ v: 1, links: m.value(v.links || {}), inbox: {}, streak: {}, drive: {}, outbox: [], receipts: {}, peers: {} }));
 const runtimeConfig = to => json((v, m) => ({ ...m.value(v), workspace: m.path(v.workspace) || to.workspace }));
 

@@ -326,6 +326,9 @@ const layered = (() => {
     return { x, y, inside: x >= 0 && y >= 0 && x < vw && y < vh };
   }
   const BTN = ['left', 'middle', 'right'];
+  // 焦点在独立进程的帧里时按键改走 CDP，那边不认 keyCode 的写法，要这三样
+  const keyIdentity = (e) => ({ key: e.key, code: e.code, vk: e.keyCode });
+
   function mods(e, withButtons) {
     const m = [];
     if (e.shiftKey) m.push('shift');
@@ -409,10 +412,11 @@ const layered = (() => {
       if (!keyCode) return;
       e.preventDefault();
       const m = mods(e, false);
-      send(s, { type: 'keyDown', keyCode, modifiers: m });
+      const id = keyIdentity(e);
+      send(s, { type: 'keyDown', keyCode, modifiers: m, ...id });
       const printable = [...(e.key || '')].length === 1 && !e.ctrlKey && !e.metaKey && !(e.altKey && !e.getModifierState?.('AltGraph'));
-      if (printable) send(s, { type: 'char', keyCode: e.key, modifiers: m });
-      else if (e.key === 'Enter') send(s, { type: 'char', keyCode: '\r', modifiers: m });
+      if (printable) send(s, { type: 'char', keyCode: e.key, modifiers: m, ...id });
+      else if (e.key === 'Enter') send(s, { type: 'char', keyCode: '\r', modifiers: m, ...id });
     });
     on(sink, 'keyup', (e) => {
       e.stopPropagation();
@@ -420,7 +424,7 @@ const layered = (() => {
       const keyCode = keyCodeOf(e);
       if (!keyCode) return;
       e.preventDefault();
-      send(s, { type: 'keyUp', keyCode, modifiers: mods(e, false) });
+      send(s, { type: 'keyUp', keyCode, modifiers: mods(e, false), ...keyIdentity(e) });
     });
     on(sink, 'keypress', (e) => e.stopPropagation());
     on(sink, 'compositionupdate', (e) => send(s, { type: 'ime', text: e.data || '' }));
@@ -640,6 +644,8 @@ contextBridge.exposeInMainWorld('BridgeDesktop', Object.freeze({
     // 原生「另存为」：{ url, name, path }。path=产物本机绝对路径（能直拷不绕 HTTP），
     // url=下载链接兜底（主进程 downloadURL + will-download 弹系统保存对话框）。
     saveAs: (payload) => ipcRenderer.invoke('app:save-as', payload),
+    // 下载由壳核对、续传并清理残件（downloads.cjs）。网页据此把下载整个交给系统，不再自己在页面里收取核对。
+    verifiedDownloads: true,
     // 原生右键菜单：renderer 收集 { editable, selection, link, image, x, y } 后调用。
     contextMenu: (info) => ipcRenderer.invoke('app:context-menu', info),
     // 原生消息框：替代 window.alert/confirm（{ type, message, detail, buttons, defaultId, cancelId }）。

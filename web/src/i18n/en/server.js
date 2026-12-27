@@ -69,18 +69,22 @@ export default {
   '登录已失效': 'Sign-in expired',
   '令牌过期或被撤销：重新运行 claude setup-token，到「设置 › Claude › 订阅号池」（或服务端控制台「Claude 账号」）里更新这个号的令牌，即时生效；也可以运行 npm run set-auth -- <新令牌> 后重启服务。': 'The token expired or was revoked. Run claude setup-token again, then update this account’s token in Settings → Claude → Subscription account pool or under Claude accounts in Server admin. The change takes effect immediately. You can also run npm run set-auth -- <new token> and restart the service.',
   '令牌已过期或已被撤销。请重新运行 claude setup-token，并在「设置 › Claude › 订阅账号池」或「服务器管理 › Claude 账号」中更新该账号的令牌，更新后立即生效；也可运行 npm run set-auth -- <新令牌> 后重启服务器。': 'The token expired or was revoked. Run claude setup-token again, then update this account’s token in Settings → Claude → Subscription account pool or under Claude accounts in Server admin. The change takes effect immediately. You can also run npm run set-auth -- <new token> and restart the server.',
+  '令牌已过期或已被撤销。请重新运行 claude setup-token，并在「设置 › Claude Code › 账号（旧版为『订阅账号池』）」中更新该账号的令牌，更新后立即生效；也可运行 npm run set-auth -- <新令牌> 后重启服务器。': 'The token expired or was revoked. Run claude setup-token again, then update this account’s token in Settings → Claude Code → Accounts (“Subscription account pool” in the old settings). The change takes effect immediately. You can also run npm run set-auth -- <new token> and restart the server.',
   '令牌已过期或已被撤销。请重新运行 claude setup-token，并在「设置 › Claude › 订阅账号池」或服务端控制台的「Claude 账号」中更新该账号的令牌，更新后立即生效；也可运行 npm run set-auth -- <新令牌> 后重启服务。': 'The token expired or was revoked. Run claude setup-token again, then update this account’s token in Settings → Claude → Subscription account pool or under Claude accounts in the admin console. The change takes effect immediately. You can also run npm run set-auth -- <new token> and restart the service.',
   '服务端还没配置 Claude 认证': 'Claude sign-in isn’t set up on the server',
   '服务器尚未配置 Claude 认证': 'Claude sign-in isn’t set up on the server',
   '服务端尚未配置 Claude 认证': 'Claude sign-in isn’t set up on the server',
   '二选一：claude setup-token 生成的订阅令牌，或 Anthropic API key（ANTHROPIC_API_KEY）。订阅令牌直接加到「设置 › Claude › 订阅号池」（或服务端控制台「Claude 账号」）里，即时生效；也可以 Docker 写进 .env 的 CLAUDE_CODE_OAUTH_TOKEN 后 docker compose up -d，直接部署用 npm run set-auth -- <令牌> 后重启服务。': 'Use a subscription token from claude setup-token or an Anthropic API key (ANTHROPIC_API_KEY). Add the subscription token in Settings → Claude → Subscription account pool or under Claude accounts in Server admin. It takes effect immediately. With Docker, you can also set CLAUDE_CODE_OAUTH_TOKEN in .env and run docker compose up -d. With a direct install, run npm run set-auth -- <token>, then restart the service.',
   '可使用 claude setup-token 生成的订阅令牌或 Anthropic API Key（ANTHROPIC_API_KEY）。订阅令牌可添加到「设置 › Claude › 订阅账号池」或「服务器管理 › Claude 账号」，添加后立即生效。也可在 Docker 部署中将令牌写入 .env 的 CLAUDE_CODE_OAUTH_TOKEN 后运行 docker compose up -d；直接部署时运行 npm run set-auth -- <令牌> 后重启服务器。': 'Use a subscription token from claude setup-token or an Anthropic API key (ANTHROPIC_API_KEY). Add the subscription token in Settings → Claude → Subscription account pool or under Claude accounts in Server admin. It takes effect immediately. With Docker, you can also set CLAUDE_CODE_OAUTH_TOKEN in .env and run docker compose up -d. With a direct install, run npm run set-auth -- <token>, then restart the server.',
+  '可使用 claude setup-token 生成的订阅令牌或 Anthropic API Key（ANTHROPIC_API_KEY）。订阅令牌可添加到「设置 › Claude Code › 账号（旧版为『订阅账号池』）」，添加后立即生效。也可在 Docker 部署中将令牌写入 .env 的 CLAUDE_CODE_OAUTH_TOKEN 后运行 docker compose up -d；直接部署时运行 npm run set-auth -- <令牌> 后重启服务器。': 'Use a subscription token from claude setup-token or an Anthropic API key (ANTHROPIC_API_KEY). Add the subscription token in Settings → Claude Code → Accounts (“Subscription account pool” in the old settings). It takes effect immediately. With Docker, you can also set CLAUDE_CODE_OAUTH_TOKEN in .env and run docker compose up -d. With a direct install, run npm run set-auth -- <token>, then restart the server.',
   '可使用 claude setup-token 生成的订阅令牌或 Anthropic API Key（ANTHROPIC_API_KEY）。订阅令牌可添加到「设置 › Claude › 订阅账号池」或服务端控制台的「Claude 账号」，添加后立即生效。也可在 Docker 部署中将令牌写入 .env 的 CLAUDE_CODE_OAUTH_TOKEN 后运行 docker compose up -d；直接部署时运行 npm run set-auth -- <令牌> 后重启服务。': 'Use a subscription token from claude setup-token or an Anthropic API key (ANTHROPIC_API_KEY). Add the subscription token in Settings → Claude → Subscription account pool or under Claude accounts in the admin console. It takes effect immediately. With Docker, you can also set CLAUDE_CODE_OAUTH_TOKEN in .env and run docker compose up -d. With a direct install, run npm run set-auth -- <token>, then restart the service.',
   // 桌面客户端托管的本机服务端（BRIDGE_SUPERVISED=desktop）：指到托盘里的重新配置（runtime/status.mjs）
   '令牌过期或被撤销：重新运行 claude setup-token，到「设置 › Claude › 订阅号池」里更新这个号的令牌，即时生效；也可以在托盘「本机服务端 › 重新配置…」里重填。': 'The token expired or was revoked. Run claude setup-token again, then update this account’s token in Settings → Claude → Subscription account pool. The change takes effect immediately. You can also re-enter it under Local server → Reconfigure… in the system tray.',
   '令牌已过期或已被撤销。请重新运行 claude setup-token，并在「设置 › Claude › 订阅账号池」中更新该账号的令牌，更新后立即生效；也可在托盘菜单「本机服务端 › 重新配置…」中重新填写。': 'The token expired or was revoked. Run claude setup-token again, then update this account’s token in Settings → Claude → Subscription account pool. The change takes effect immediately. You can also re-enter it under Local server → Reconfigure… in the system tray.',
+  '令牌已过期或已被撤销。请重新运行 claude setup-token，并在「设置 › Claude Code › 账号（旧版为『订阅账号池』）」中更新该账号的令牌，更新后立即生效；也可在托盘菜单「本机服务端 › 重新配置…」中重新填写。': 'The token expired or was revoked. Run claude setup-token again, then update this account’s token in Settings → Claude Code → Accounts (“Subscription account pool” in the old settings). The change takes effect immediately. You can also re-enter it under Local server → Reconfigure… in the system tray.',
   '二选一：claude setup-token 生成的订阅令牌，或 Anthropic API key。在托盘「本机服务端 › 重新配置…」里填写；订阅令牌也可以直接加到「设置 › Claude › 订阅号池」里，即时生效。': 'Enter a subscription token from claude setup-token or an Anthropic API key under Local server → Reconfigure… in the system tray. A subscription token can also be added in Settings → Claude → Subscription account pool, where it takes effect immediately.',
   '可使用 claude setup-token 生成的订阅令牌或 Anthropic API Key，在托盘菜单「本机服务端 › 重新配置…」中填写。订阅令牌也可添加到「设置 › Claude › 订阅账号池」，添加后立即生效。': 'Enter a subscription token from claude setup-token or an Anthropic API key under Local server → Reconfigure… in the system tray. A subscription token can also be added in Settings → Claude → Subscription account pool, where it takes effect immediately.',
+  '可使用 claude setup-token 生成的订阅令牌或 Anthropic API Key，在托盘菜单「本机服务端 › 重新配置…」中填写。订阅令牌也可添加到「设置 › Claude Code › 账号（旧版为『订阅账号池』）」，添加后立即生效。': 'Enter a subscription token from claude setup-token or an Anthropic API key under Local server → Reconfigure… in the system tray. A subscription token can also be added in Settings → Claude Code → Accounts (“Subscription account pool” in the old settings), where it takes effect immediately.',
   // 正在用按量 API Key 时失效的是 key（runtime/status.mjs，按 apiKeyMode 分说法）
   'API Key 无效': 'Invalid API key',
   'API Key 无效或已被撤销：在托盘「本机服务端 › 重新配置…」里换一个 key，或改选订阅令牌。': 'The API key is invalid or was revoked. Replace it under Local server → Reconfigure… in the system tray, or switch to a subscription token.',
@@ -90,9 +94,11 @@ export default {
   'API Key 无效或已被撤销。请更换为有效的 ANTHROPIC_API_KEY 后重启服务：Docker 部署需修改 .env 并运行 docker compose up -d，直接部署需修改服务的环境变量。设置该变量时，账号池中的订阅令牌不会生效。': 'The API key is invalid or was revoked. Set a valid ANTHROPIC_API_KEY (Docker: edit .env and run docker compose up -d; direct install: change the service’s environment variable), then restart the service. While it’s set, subscription tokens in the pool aren’t used.',
   'config.json 里的 anthropicApiKey 无效或已被撤销：换一个 key 后重启服务；或者把订阅令牌加到「设置 › Claude › 订阅号池」里，加上就改用订阅号，即时生效。': 'The anthropicApiKey in config.json is invalid or was revoked. Replace it and restart the service, or add a subscription token in Settings → Claude → Subscription account pool to switch to the subscription immediately.',
   'config.json 中的 anthropicApiKey 无效或已被撤销。请更换后重启服务器，或将订阅令牌添加到「设置 › Claude › 订阅账号池」，添加后立即改用订阅账号。': 'The anthropicApiKey in config.json is invalid or was revoked. Replace it and restart the server, or add a subscription token in Settings → Claude → Subscription account pool to switch to the subscription immediately.',
+  'config.json 中的 anthropicApiKey 无效或已被撤销。请更换后重启服务器，或将订阅令牌添加到「设置 › Claude Code › 账号（旧版为『订阅账号池』）」，添加后立即改用订阅账号。': 'The anthropicApiKey in config.json is invalid or was revoked. Replace it and restart the server, or add a subscription token in Settings → Claude Code → Accounts (“Subscription account pool” in the old settings) to switch to the subscription immediately.',
   'config.json 中的 anthropicApiKey 无效或已被撤销。请更换后重启服务，或将订阅令牌添加到「设置 › Claude › 订阅账号池」，添加后立即改用订阅账号。': 'The anthropicApiKey in config.json is invalid or was revoked. Replace it and restart the service, or add a subscription token in Settings → Claude → Subscription account pool to switch to the subscription immediately.',
   '令牌过期或被撤销：重新运行 claude setup-token，到「设置 › Claude › 订阅号池」（或服务端控制台「Claude 账号」）里更新这个号的令牌，即时生效。config.json 里的 anthropicApiKey 没在用：号池里有订阅令牌时优先用订阅号；要改用 API Key，把它设成环境变量 ANTHROPIC_API_KEY（Docker 写进 .env）后重启服务。': 'The token expired or was revoked. Run claude setup-token again, then update this account’s token in Settings → Claude → Subscription account pool or under Claude accounts in Server admin. The change takes effect immediately. The anthropicApiKey in config.json isn’t being used: subscription tokens in the pool take priority. To use the API key instead, set it as the ANTHROPIC_API_KEY environment variable (Docker: add it to .env), then restart the service.',
   '令牌已过期或已被撤销。请重新运行 claude setup-token，并在「设置 › Claude › 订阅账号池」或「服务器管理 › Claude 账号」中更新该账号的令牌，更新后立即生效。config.json 中的 anthropicApiKey 当前未使用：账号池中有订阅令牌时优先使用订阅账号。如需改用 API Key，请将其设为环境变量 ANTHROPIC_API_KEY（Docker 部署写入 .env）后重启服务器。': 'The token expired or was revoked. Run claude setup-token again, then update this account’s token in Settings → Claude → Subscription account pool or under Claude accounts in Server admin. The change takes effect immediately. The anthropicApiKey in config.json isn’t being used: subscription tokens in the pool take priority. To use the API key instead, set it as the ANTHROPIC_API_KEY environment variable (Docker: add it to .env), then restart the server.',
+  '令牌已过期或已被撤销。请重新运行 claude setup-token，并在「设置 › Claude Code › 账号（旧版为『订阅账号池』）」中更新该账号的令牌，更新后立即生效。config.json 中的 anthropicApiKey 当前未使用：账号池中有订阅令牌时优先使用订阅账号。如需改用 API Key，请将其设为环境变量 ANTHROPIC_API_KEY（Docker 部署写入 .env）后重启服务器。': 'The token expired or was revoked. Run claude setup-token again, then update this account’s token in Settings → Claude Code → Accounts (“Subscription account pool” in the old settings). The change takes effect immediately. The anthropicApiKey in config.json isn’t being used: subscription tokens in the pool take priority. To use the API key instead, set it as the ANTHROPIC_API_KEY environment variable (Docker: add it to .env), then restart the server.',
   '令牌已过期或已被撤销。请重新运行 claude setup-token，并在「设置 › Claude › 订阅账号池」或服务端控制台的「Claude 账号」中更新该账号的令牌，更新后立即生效。config.json 中的 anthropicApiKey 当前未使用：账号池中有订阅令牌时优先使用订阅账号。如需改用 API Key，请将其设为环境变量 ANTHROPIC_API_KEY（Docker 部署写入 .env）后重启服务。': 'The token expired or was revoked. Run claude setup-token again, then update this account’s token in Settings → Claude → Subscription account pool or under Claude accounts in the admin console. The change takes effect immediately. The anthropicApiKey in config.json isn’t being used: subscription tokens in the pool take priority. To use the API key instead, set it as the ANTHROPIC_API_KEY environment variable (Docker: add it to .env), then restart the service.',
   '账户额度 / 计费异常':'Billing or usage problem',
   '账户额度或计费异常': 'Billing or usage problem',
@@ -180,6 +186,7 @@ export default {
   '⚠️ 这一轮没跑完：服务器在它执行到一半时退出了（崩溃或重启）。服务器已经恢复，马上会自动让 Claude 从中断的地方接着做。': '⚠️ This turn didn’t finish: the server exited partway through (a crash or restart). The server is back, and Claude will automatically pick up from where it left off in a moment.',
   '⚠️ 这一轮没跑完：bridge 服务进程在它执行到一半时退出了（崩溃或重启）。服务已经恢复，马上会自动让 Claude 从中断的地方接着做。': '⚠️ This turn didn’t finish: the Bridge service process exited partway through (a crash or restart). The service is back, and Claude will automatically pick up from where it left off in a moment.',
   '⚠️ 这一轮没跑完：服务器在它执行到一半时退出了（崩溃或重启），本轮被中断。已经落盘的文件和已经写进记录的内容都还在——说一句「继续」就能从这里接着往下做。': '⚠️ This turn didn’t finish: the server exited partway through (a crash or restart), so the turn was interrupted. Files already saved and everything already recorded are still here. Say “Continue” to pick up from here.',
+  '⚠️ 这一轮没跑完：服务器在启动准备阶段退出（崩溃或重启），最后一条消息没有送达 Claude。此前的对话内容都还在，请重新发送这条消息。': '⚠️ This turn didn’t finish: the server exited while the session was being prepared (a crash or restart), so your last message never reached Claude. Everything before it is still here. Send that message again.',
   '⚠️ 这一轮没跑完：bridge 服务进程在它执行到一半时退出了（崩溃或重启），本轮被中断。已经落盘的文件和已经写进记录的内容都还在——说一句「继续」就能从这里接着往下做。': '⚠️ This turn didn’t finish: the Bridge service process exited partway through (a crash or restart), so the turn was interrupted. Files already saved and everything already recorded are still here. Say “Continue” to pick up from here.',
 
   // ——— 回滚（routes/sessions.mjs、agents/claude-rewind.mjs）———
@@ -660,8 +667,14 @@ export default {
   '桌面浏览器 broker 未返回 targetId': 'The desktop browser broker didn’t return a targetId',
   'Electron browser target 未暴露调试连接': 'The Electron browser target didn’t expose a debugging connection',
   '浏览器启动失败：{reason}': 'Couldn’t start the browser: {reason}',
-  '浏览器进程在暴露调试端口前退出了': 'The browser process exited before exposing its debugging port',
-  '浏览器进程在暴露调试端口前已退出': 'The browser process exited before exposing its debugging port',
+  '浏览器进程在暴露调试端口前已退出（退出码 0，配置档可能被另一个浏览器占用）': 'The browser process exited before exposing its debugging port (exit code 0; another browser may be using the profile)',
+  '浏览器进程在暴露调试端口前已退出（退出码 {code}）': 'The browser process exited before exposing its debugging port (exit code {code})',
+  '浏览器进程在暴露调试端口前已退出（信号 {signal}）': 'The browser process exited before exposing its debugging port (signal {signal})',
+  '浏览器在启动途中被关闭': 'The browser was closed while it was starting',
+  '浏览器启动后随即退出了': 'The browser exited right after starting',
+  '连接浏览器调试端口超时': 'Timed out connecting to the browser’s debugging port',
+  '连接浏览器调试端口失败': 'Couldn’t connect to the browser’s debugging port',
+  '浏览器调试连接断开': 'The browser debugging connection closed',
   '等待浏览器调试端口超时': 'Timed out waiting for the browser’s debugging port',
   '浏览器未暴露 page target': 'The browser didn’t expose a page target',
   '该浏览器不支持标签页管理': 'This browser doesn’t support tab management',
@@ -797,6 +810,11 @@ export default {
   '交代内容：{text}': 'Brief: {text}',
   '任务说明：{text}': 'Brief: {text}',
   '发送内容：{text}': 'Message: {text}',
+  // 助手要关掉「敏感操作须本人批准」时问用户的那张卡（runtime/settings-consent.mjs）
+  '设置确认': 'Confirm setting',
+  'Claude 请求关闭「敏感操作须本人批准」，是否允许？': 'Claude requests to turn off “Sensitive actions need your own approval”. Allow?',
+  '关闭后，助手可以代为批准插件标明须由本人批准的操作，以及删除会话、放宽权限。': 'Once off, assistants can approve actions a plugin marks as needing your own approval, as well as deleting sessions and loosening permissions.',
+  '当前界面以 agent 密钥登录，按助手处理，不能关闭「敏感操作须本人批准」。请改用扫码或访问令牌登录后再操作。': 'You’re signed in here with an agent key, which counts as an assistant, so “Sensitive actions need your own approval” can’t be turned off. Sign in by scanning a code or with an access token, then try again.',
   '仅允许这一次': 'Allow this once',
   '仅允许本次': 'Allow this once',
   '跳过这一步': 'Skip this step',
@@ -807,6 +825,66 @@ export default {
   '计划待批准': 'Plan awaiting approval',
 
   // ——— 手机端「有新版本」说明（src/config/versions.mjs APP_RELEASE_NOTES，每次出包会换，换了就回退中文原文）———
+  '修复大会话卡顿、下载残缺等一批反馈问题':
+    'Fixes for large sessions, truncated downloads and other reported issues',
+  '①大会话：记录很大的 Claude 与 Antigravity 对话不再拖慢整个服务，达到 200 MB 时建议新建会话。②模型：子 agent 指定的模型不可用时直接报错，不再改用主模型，卡片标出实际使用的型号；官方 OpenAI 的新型号可同时使用工具与推理。③会话树：其他 agent 的子会话删除后不再残留在侧栏，也可手动移出。④Media Studio：图像、视频等可分别限制并发，可开启等待队列（默认关闭）；超时、断网或重启后，已提交的任务可继续查询，不会重复提交。⑤审批：插件可要求操作由本人批准，默认开启，可在 设置 › 协作 关闭「敏感操作须本人批准」。⑥插件可使用 Antigravity；助手与插件可开启后台会话，不进入最近列表、不推送通知，在侧栏「后台」分组查看，可在 设置 › 协作 关闭。⑦其他：桌面客户端下载大文件会核对完整并断线续传；手机操作员的步数上限可调；内置浏览器不再残留进程；服务器升级后，手机可正常检测到新版 App；自行安装的 Codex 版本更高时优先使用。':
+    '1) Large sessions: very long Claude and Antigravity conversations no longer slow down the whole server; at 200 MB Bridge suggests starting a new session. 2) Models: a subagent asked to use an unavailable model now reports an error instead of falling back to the main model, and its card shows the model that actually answered; newer official OpenAI models can use tools and reasoning together. 3) Session tree: child sessions deleted in another agent no longer linger in the sidebar, and can be removed by hand. 4) Media Studio: separate concurrency limits for images, video and more, with an optional queue (off by default); submitted jobs can be picked up again after a timeout, a dropped connection or a restart, without being submitted twice. 5) Approvals: plugins can require your own approval; turn off “Sensitive actions need your own approval” in Settings › Collaboration if you don’t need it. 6) Plugins can use Antigravity; agents and plugins can open background sessions, which stay out of the recent list and send no notifications; find them under Background in the sidebar, or turn them off in Settings › Collaboration. 7) Also: large downloads in the desktop app are checked for completeness and resume after a dropped connection; the phone operator’s step limit is adjustable; the built-in browser no longer leaves processes behind; phones detect a new app version again after the server is upgraded; a Codex you installed yourself is used when it is newer.',
+  '设置默认换成新版界面':
+    'Settings now opens in the new design',
+  '① 设置默认使用新版界面，手机、网页与桌面客户端为同一套：窄屏逐层推入，宽屏分左右两栏。服务器管理的各页并入「服务器」一组；「订阅账号池」改名「账号」，「扩展」分为「技能与连接器」和「管理插件」，「多用户模式」改名「轻量共享」。搜索旧名称仍可找到对应位置。② 服务器断线时也可打开设置，更换服务器地址无需等待重新连接。③ 仍可使用旧版：在「设置 › 关于」底部的「旧版设置」选择「返回」。此前选择过旧版的设备保持旧版。④ 命令面板可搜索设置中的全部页面，通知、外观与 Claude Code 的设置项可直接修改；需要确认的设置先显示说明并请求确认，保存失败时显示原因。⑤ 对话、横条与菜单中的「打开设置」直达对应的设置项；agent 打开设置后会确认实际停留的页面。⑥ 修复：默认文件夹由环境变量指定时，手机上的路径遮挡标签；未配置公网线路时，「网络」中的地址显示不全。':
+    '① Settings now opens in the new design by default, the same on phone, web and desktop: pages slide in on narrow screens and split into two columns on wide ones. Server admin pages are now under “Server”; “Subscription account pool” is now “Accounts”, “Extensions” is split into “Skills & connectors” and “Manage plugins”, and “Multi-user mode” is now “Lightweight sharing”. Searching for the old names still finds them. ② Settings opens even when the server is unreachable, so you can change the server address without waiting to reconnect. ③ The old settings are still available: choose “Back” next to “Old settings” at the bottom of Settings → About. Devices that had already chosen the old settings keep them. ④ The command palette finds every settings page. Notification, appearance and Claude Code settings can be changed right there; settings that need confirmation explain the effect and ask first, and a failed save shows the reason. ⑤ “Open settings” links in chats, banners and menus go straight to the relevant setting, and agents confirm which page actually opened. ⑥ Fixed: a long default folder path set by an environment variable covered its label on phones; addresses in “Network” were cut off when no public routes were set up.',
+  '新对话显示预计上下文占用，Codex 与 Antigravity 可调自动压缩点':
+    'New conversations show estimated context; auto-compact point is adjustable in Codex and Antigravity',
+  '①新对话在发送第一条消息之前即显示上下文占用条：根据当前的模型、项目与提示词预设给出预计占用，更换预设后数值随之更新。Claude、Codex 与 Antigravity 均已支持。②Codex 与 Antigravity 新增自动压缩点滑块，位于上下文占用条上，默认为最大值；调整后新对话立即采用，已有对话自下一条消息起采用。③已停止或出错的 Claude 会话可以查看上下文占用明细并调整自动压缩点，较早的会话也会显示占用情况。':
+    '(1) New conversations show the context bar before you send the first message, with an estimate based on the current model, project and prompt preset; it updates when you switch presets. Available in Claude, Codex and Antigravity. (2) Codex and Antigravity now have an auto-compact slider on the context bar, set to the maximum by default. New conversations use a change right away; existing ones use it from the next message. (3) Claude sessions that were stopped or ended with an error now show the context breakdown and let you adjust the auto-compact point, and older sessions show their usage too.',
+  '修复会话反复自动压缩与分隔条粘住鼠标':
+    'Fix repeated auto-compaction and dividers sticking to the mouse',
+  '①修复会话被反复自动压缩的问题：调整自动压缩点后，正在运行或挂有后台任务的会话会立即采用新的设置，此前会一直沿用旧的压缩点，直到会话进程重新启动。②修复切换模型后，自动压缩点仍按上一个模型的上下文窗口计算的问题。③修复拖动分栏后分隔条持续跟随鼠标的问题，涉及工作区、侧栏、分屏、文件列宽与图片缩放。':
+    '① Fixed sessions being compacted over and over: changing the auto-compact point now applies immediately to sessions that are running or holding background tasks. Previously they kept the old point until the session process restarted. ② Fixed the auto-compact point still being based on the previous model\'s context window after switching models. ③ Fixed pane dividers sticking to the mouse after a drag, across the workspace, sidebars, split view, file columns and image resizing.',
+  '手机在家查看图片更快':
+    'Faster image viewing on your home network',
+  '①手机在家查看图片时，单张图片加载失败不再导致其余图片全部改走公网线路；②Codex 对话、附件与产物中的小图改用缩略图，打开大图时先显示高清预览；③修复在家时从预览中分享或用其他应用打开文件失败的问题；④修复 Claude 会话中的图片被同名覆盖后仍显示旧缩略图的问题。':
+    '① On your home network, one image failing to load no longer sends all other images over the public connection; ② small images in Codex chats, attachments and artifacts now use thumbnails, and full-screen view opens with a high-quality preview first; ③ fixed sharing or opening a file in another app from the preview while on your home network; ④ fixed Claude session images showing an old thumbnail after the file was overwritten.',
+  '子会话等待批准时通知派活的会话':
+    'Delegating sessions are told when a child session needs approval',
+  '派出去的会话停在待批准或提问的卡片上时，现在会通知派活的会话：① 卡片停留 10 秒仍未处理，派活的会话会收到一条通知，写明是哪个会话、在等什么，空闲时随即处理，正忙时插入当前这一轮；② 派出卡、协作看板与会话列表显示「待批准」等实际状态，不再显示为运行中；③ 向停在卡片上的会话发消息时，回执会说明该消息要等卡片处理后才会读到。Claude、Codex、Antigravity 与 dimensio 均适用。':
+    'When a session you delegated to stops at an approval or a question, the session that started it is now told: (1) if the card is still unanswered after 10 seconds, the delegating session gets a notice saying which session is waiting and for what; an idle session acts on it right away, and a busy one receives it during its current turn; (2) delegation cards, the collaboration board and session lists show the actual state, such as Awaiting approval, instead of Running; (3) when you message a session that is stopped at a card, the receipt says the message will be read only after the card is answered. This applies to Claude, Codex, Antigravity and dimensio.',
+  '文件预览支持 EPUB 电子书':
+    'EPUB e-books in file preview',
+  '文件预览新增电子书查看器，工作空间、手机本地文件与聊天附件中的 .epub 文件可直接打开：① 左侧显示目录，正文连续滚动，书内链接与注释可跳转并返回；② 支持全书查找与字号调整；③ 自动记录阅读位置，再次打开时回到上次读到的地方；④ 文件信息显示书名、作者、出版社与出版日期。受版权保护的电子书无法预览，MOBI、AZW3 等格式暂不支持。另外，各类预览中的操作提示不再遮挡底部的缩放与页码栏，在手机上也不再折行。':
+    'File preview now includes an e-book viewer. .epub files in the workspace, on your phone and in chat attachments open directly: (1) the table of contents is on the left, the text scrolls continuously, and links and notes inside the book can be followed and returned from; (2) search the whole book and adjust the text size; (3) your reading position is saved, so a book reopens where you left off; (4) File info shows the title, author, publisher and publication date. Copy-protected books can’t be previewed, and formats such as MOBI and AZW3 aren’t supported yet. Also, messages shown in previews no longer cover the zoom and page bar at the bottom, and no longer wrap on phones.',
+  'Codex 对话中的文件改为在工作区打开':
+    'Files in Codex chats now open in the workspace',
+  '①在 Codex 对话中点按文件或文件夹链接、回答末尾的文件，以及工作记录中读取过的文件，现在会在工作区的「文件」中打开，与 Claude 一致；图片仍以全屏显示，工作区无法定位的文件也仍以全屏打开；②Antigravity 会话审查面板中的文件同样改为在工作区打开；③修复从对话打开以「.」开头的文件，或所在文件夹内容过多时，只定位到文件夹而未打开文件的问题。':
+    '① In Codex chats, file and folder links, files listed at the end of a response, and files read in the work log now open in Files in the workspace, as they do in Claude. Images still open full screen, as do files the workspace can\'t locate. ② Files in the Antigravity session review panel now open in the workspace too. ③ Fixed files opened from a chat stopping at the folder when the file name starts with a dot or the folder has too many items.',
+  'Codex 与 Antigravity 可以查看和修改系统提示词':
+    'View and edit the system prompt in Codex and Antigravity',
+  '设置 › Codex 与 设置 › Antigravity 新增「系统提示词」页，用法与 Claude Code 一致，各产品的预设相互独立：① 预设可指定给项目，新对话也可选用：Codex 在权限菜单中，Antigravity 在输入框右下的模型面板中；② 正文分为官方、微调、全部重写，微调只记录改动，其余部分随官方更新；③ Bridge 说明可逐段关闭，Codex 官方附带的环境信息等段落也可关闭；④ 全文显示在设置旁边，并标明每段来自官方、Bridge 还是自定义。Codex 的正文自下一条消息起生效，其余内容仅在新对话中生效；Antigravity 的预设仅可在新对话中选用。目前仅主机账号可用。':
+    'Settings › Codex and Settings › Antigravity each have a new System instructions page that works like the one for Claude Code, with separate presets for each product: ① Assign a preset to a project, or pick one for a new chat: in the permissions menu for Codex, or in the model panel at the lower right of the input box for Antigravity. ② The body can be Official, Tweak or Rewrite. A tweak stores only your changes; the rest follows official updates. ③ Bridge instructions can be turned off one by one, as can sections Codex adds on its own, such as environment details. ④ The full text appears next to the settings, with each part marked as official, Bridge or custom. In Codex, the body applies from your next message and everything else applies in new chats only. Antigravity presets can only be chosen in new chats. Currently available to the host account only.',
+  '工作组目标支持长文本':
+    'Longer work group goals',
+  '新建和编辑工作组目标时可输入 32,000 字，保留段落和缩进。超出上限时保留输入并提示，侧栏显示摘要，看板保留全文。':
+    'Work group goals now accept up to 32,000 characters and keep paragraph breaks and indentation. Longer drafts stay editable with a warning. The sidebar shows a summary and the board retains the full goal.',
+  '系统提示词预览只显示所有项目共有的部分':
+    'System prompt preview shows only what all projects share',
+  '①系统提示词的预览在没有选择项目时，只显示所有项目共有的部分，不再混入工作空间根目录的 CLAUDE.md 与记忆；②CLAUDE.md 与记忆改为单独一章，标明文件路径，默认收起，不再计入「自定义」；③修正电脑上来源图例超出右边界的问题。':
+    '① With no project selected, the system prompt preview now shows only what all projects share, and no longer mixes in CLAUDE.md and memory from the workspace root. ② CLAUDE.md and memory now have their own section, collapsed by default and labeled with file paths, and no longer count as Custom. ③ Fixed the source legend running past the right edge on desktop.',
+  '可以查看和修改 Claude Code 的系统提示词':
+    'View and edit Claude Code\'s system prompt',
+  '设置 › Claude Code 新增「系统提示词」页，可以查看并修改 Claude Code 的系统提示词：① 预设：一套预设包含正文、Bridge 说明、附加内容、工具与上下文，可指定给项目，新对话也可在用量环面板里选择；② 正文分为官方、微调、全部重写，微调只记录改动，其余部分随官方更新；③ Bridge 说明可逐段关闭，减少用量；④ 全文显示在设置旁边，并标明每段来自官方、Bridge 还是自定义；⑤ 原「空白」模式改为内置预设，已有的空白对话自动转换。目前仅主机账号可用。':
+    'Settings › Claude Code has a new System instructions page for viewing and editing Claude Code\'s system prompt: ① Presets hold the body text, Bridge instructions, additional content, tools and context. Assign one to a project, or pick one for a new chat in the usage ring panel. ② The body can be Official, Tweak or Rewrite. A tweak stores only your changes; the rest follows official updates. ③ Bridge instructions can be turned off one by one to reduce usage. ④ The full text appears next to the settings, with each part marked as official, Bridge or custom. ⑤ The former Blank mode is now a built-in preset, and existing blank chats are converted automatically. Currently available to the host account only.',
+  '修复通知的方形背景并优化弹出流畅度':
+    'Fix square notification backgrounds and smooth out their entrance',
+  '① 修复通知横幅与底部提示偶尔露出方形背景的问题；② 优化手机端首次弹出通知时的流畅度，主页动态壁纸下改善最明显。':
+    '① Fixed notification banners and bottom toasts occasionally showing a square background. ② Smoother first notification on phones, most noticeably over the live home wallpaper.',
+  '修复 Codex 回答中的图片无法显示':
+    'Fixed images not displaying in Codex responses',
+  '①修复 Codex 回答中的本机图片无法显示的问题，点按图片可打开预览；②回答中已显示的图片不再于末尾文件区重复列出。':
+    '① Fixed local images in Codex responses not displaying; tap an image to open the preview. ② Images already shown in a response are no longer listed again in the files section.',
+  'Codex 分页可以查看子智能体':
+    'View Codex subagents',
+  'Codex 分页现在可以查看子智能体：① 对话中，工作记录下方会列出每个子智能体的名字、状态、当前步骤与用时，点击即可打开完整过程；② 工作区新增「子智能体」卡片，列出整个对话派出的全部子智能体，包括子智能体再派出的，过程在运行中实时更新，断线后自动接回；③ 手机上以整屏页面查看，返回键逐层退回。派给子智能体的任务说明由 Codex 加密保存，无法显示。同时修复：子智能体在后台完成时，正在输出的回答可能被截断。':
+    'You can now view Codex subagents: ① In chat, a card under the work log lists each subagent with its status, current step, and elapsed time; click one to see everything it did. ② A new Subagents card in the workspace lists every subagent in the thread, including nested ones, with transcripts that update live and reconnect automatically. ③ On mobile, transcripts open full screen, and Back steps out one level at a time. Codex encrypts the task given to each subagent, so it can\'t be shown. Also fixed: a subagent finishing in the background could cut off the answer being written.',
   '修复连接器授权档位可被绕过的问题':
     'Fixed a way around the connector access level',
   '修复一个权限漏洞：外部 agent 连接器只授权「Bridge 操作」时，不再能生成 agent 密钥。密钥等同本人登录，此前可借此绕过授权档位。':
@@ -844,7 +922,7 @@ export default {
   '①折叠屏展开再合上后，主页协作卡片的圆角外侧不再露出暗色方块；②主页玻璃的投影在边界处一律平滑收尾，不再出现直边。':
     '① On foldables, collaboration cards on the home screen no longer show dark square corners after unfolding and folding. ② Shadows of the home screen glass now fade out smoothly at every boundary.',
   'Codex 提问后等待回答':
-    'Codex waits for your answers',
+    'Codex: wait for answers',
   '① Codex 提问时会停下，在输入栏的提问面板里作答后，在同一轮内继续，不再边问边做；② 等待期间排队的消息留到本轮结束后发送，刷新或换设备打开，提问仍在；③ 设置 › Codex 新增「提问后等待回答」，默认打开，关闭后 Codex 提问时不停下；④ 无人值守的任务最多等待 30 分钟，之后由 Codex 按自己的判断继续。':
     '① Codex now stops when it asks a question. Answer in the panel that replaces the composer and it resumes in the same turn, instead of working on while it waits; ② Messages queued while it waits are sent after the turn ends, and the question is still there after a refresh or on another device; ③ New setting under Settings › Codex: Wait for answers, on by default. Turn it off to let Codex keep working while it asks; ④ Unattended tasks wait up to 30 minutes, then Codex continues on its own judgment.',
   '拖动时可用右键点击切换页面':
@@ -2617,6 +2695,7 @@ export default {
   '运行模式不可用': 'Mode unavailable',
   '运行模式准备失败': 'Couldn’t prepare the mode',
   '此对话使用插件「{plugin}」的运行模式，该插件未启用或当前账号无权使用。请在「设置 › 扩展 › 功能扩展」中启用后重新发送，或新建对话。': 'This chat uses a mode from the “{plugin}” plugin, which is turned off or not available to your account. Turn it on in Settings → Extensions → Features and send again, or start a new chat.',
+  '此对话使用插件「{plugin}」的运行模式，该插件未启用或当前账号无权使用。请在「设置 › 管理插件（旧版为『扩展 › 功能扩展』）」中启用后重新发送，或新建对话。': 'This chat uses a mode from the “{plugin}” plugin, which is turned off or not available to your account. Turn it on in Settings → Manage plugins (“Extensions → Modules” in the old settings) and send again, or start a new chat.',
   '此设备已被吊销': 'This device has been revoked',
   '此设备所属的账号已停用或已删除': 'The account this device belongs to has been disabled or deleted',
   '未找到该功能扩展的离线包': 'Offline package for this extension not found',
@@ -2637,6 +2716,7 @@ export default {
   '近 7 日已用 {used}，上限 {max}；最早一日的用量移出 7 日窗口后逐步恢复。如需更多额度，请联系管理员。': 'You’ve spent {used} of {max} in the last 7 days. Usage frees up as the oldest day leaves the 7-day window. Contact your admin if you need more.',
   '此项目的讨论串已达上限（{n} 条），请新建项目对话继续': 'This project has reached its thread limit ({n}). Start a new project conversation to continue.',
   '今日新建讨论串已达上限（{n} 条），可在「设置 › Claude › 项目对话」中调整': 'Today’s new-thread limit ({n}) has been reached. You can change it in Settings → Claude → Project conversations.',
+  '今日新建讨论串已达上限（{n} 条），可在「设置 › Claude Code › 会话 › 项目对话」中调整': 'Today’s new-thread limit ({n}) has been reached. You can change it in Settings → Claude Code → Sessions → Project conversation.',
   '此项目运行中的讨论串已达上限（{n} 条），请在其中一条结束后重试': 'This project has reached its limit of running threads ({n}). Try again after one of them finishes.',
   '原父会话无效': 'Invalid original parent session',
   '接任者会话 ID 无效': 'Invalid successor session ID',

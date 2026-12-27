@@ -34,6 +34,8 @@ put('codex/settings-logic.js', 'export const visibleCodexAccounts = () => [];');
 put('codex/feedback.js', 'export const haptic = () => {}, processHaptic = haptic, resetProcessHaptic = haptic, chime = haptic;');
 put('codex/motion.js', 'export const reduced = () => false;');
 put('codex/prefs.svelte.js', 'export const codexPrefs = { splitUltra: false };');
+put('codex/promptPresets.svelte.js', 'export const codexPresets = { adoptPresetDraft() {}, resetPresetDraft() {}, notePresetSent() {}, draftPreset: () => null, presetSettled: () => null };');
+put('codex/context.svelte.js', 'export const draftContext = () => null;');
 put('codex/store/warm.js', 'export const prewarm = () => {}, prewarmUsed = prewarm;');
 put('codex/api.js', 'export const codexApi = { turns: async () => ({}), usage: async () => ({}) };');
 put('sse.js', `

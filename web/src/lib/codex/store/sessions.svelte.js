@@ -6,6 +6,7 @@ import { joinAskReplies, mergeHistory } from '../turns.js';
 import { codex, NEW, threadOf, blankThread, sessionMeta } from './state.svelte.js';
 import { restoreSelection, loadUsage } from './catalog.svelte.js';
 import { prewarm } from './warm.js';
+import { codexPresets } from '../promptPresets.svelte.js';
 import { attachIfLive } from './run.svelte.js';   // 互相引用：只在调用时取，加载顺序无碍
 import { noticeSessionSeen } from '../../notices.svelte.js';
 
@@ -108,6 +109,7 @@ export function goHistory(step) {
 }
 
 export function newThread({ projectId, fromHistory = false } = {}) {
+  codexPresets.resetPresetDraft();
   selectProject(projectId);
   const th = codex.threads[NEW];
   // 新线程那份里如果还挂着一轮没认领到 id 的在跑，别清掉它

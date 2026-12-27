@@ -154,7 +154,7 @@ async function againParams(server, threadId, { ctx, histDir, project, cwd, accou
     // 速度档每轮都要明说，不带会落回标准
     serviceTier: !viaHub && meta.serviceTier === 'fast' ? 'priority' : null,
     // 等答复时进程可能退出过：重新载线程要带齐工具与指令
-    thread: await threadSetup(ctx, { projectId: project?.id, threadId, cwd, server, tooling: meta.tooling || null, resume: true, viaHub }),
+    thread: await threadSetup(ctx, { projectId: project?.id, threadId, cwd, server, tooling: meta.tooling || null, resume: true, viaHub, model: meta.model || null }),
     ...(roots.length ? { writableRoots: roots } : {}),
   };
 }

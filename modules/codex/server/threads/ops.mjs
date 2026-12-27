@@ -84,7 +84,7 @@ async function ensureLoaded(ctx, t) {
   const s = t.server;
   if (s.loadedThreads.has(t.sessionId) || s.turns.has(t.sessionId)) return;
   const policy = threadPolicy(ctx, t.meta);
-  const setup = await threadSetup(ctx, { projectId: t.project?.id, threadId: t.sessionId, cwd: t.cwd, server: s, tooling: t.meta.tooling || null, resume: true, viaHub: t.accountId === HUB_ID });
+  const setup = await threadSetup(ctx, { projectId: t.project?.id, threadId: t.sessionId, cwd: t.cwd, server: s, tooling: t.meta.tooling || null, resume: true, viaHub: t.accountId === HUB_ID, model: t.meta.model || null });
   await s.loadThread(t.sessionId, { cwd: t.cwd, sandbox: policy.sandbox, approvalPolicy: policy.approvalPolicy, model: t.meta.model || null, thread: setup });
 }
 
@@ -216,7 +216,7 @@ export async function fork(ctx, { session, turnId = null } = {}) {
   const t = threadOf(ctx, session);
   // 分叉出来的线程直接加载在进程里：参数与发消息同一份（动态工具随源线程继承，不重给），否则之后带参数的 resume 被忽略
   const policy = threadPolicy(ctx, t.meta), sandbox = t.server.sandboxFor?.(policy.sandbox) || policy.sandbox;
-  const setup = await threadSetup(ctx, { projectId: t.project?.id, cwd: t.cwd, server: t.server, tooling: t.meta.tooling || null, resume: true, viaHub: t.accountId === HUB_ID });
+  const setup = await threadSetup(ctx, { projectId: t.project?.id, forkOf: t.sessionId, cwd: t.cwd, server: t.server, tooling: t.meta.tooling || null, resume: true, viaHub: t.accountId === HUB_ID, model: t.meta.model || null });
   const { dynamicTools: _frozen, ...forkParams } = setup.params;
   let r;
   try {
@@ -229,6 +229,8 @@ export async function fork(ctx, { session, turnId = null } = {}) {
   if (!id || (t.server.vouch && !await t.server.vouch(id))) { setup.onFailed(); throw err(502, 'Codex 没有返回新会话的 id'); }
   setup.onBound(id);
   t.server.loadedThreads.add(id);
+  t.server.threadBody?.set(id, setup.preset?.key ?? null);
+  t.server.threadCompact?.set(id, setup.compactLimit ?? null);
   // 分叉出来的线程也记下它实际的沙箱档：不记的话之后换档不会在 turn/start 上覆盖
   t.server.noteThreadSandbox?.(id, sandbox, r?.sandbox);
   claimThread(ctx, id, t.accountId);
@@ -237,6 +239,7 @@ export async function fork(ctx, { session, turnId = null } = {}) {
     projectId: parent?.projectId, projectName: parent?.projectName, workspacePath: parent?.workspacePath,
     titleHint: '分叉：' + (codexHist.listConversations(ctx.codexHist).find((c) => c.id === t.sessionId)?.title || ''),
     accountId: t.accountId, tooling: t.meta.tooling, parentId: t.sessionId, forkedFromTurnId: turnId || null,
+    promptPreset: setup.preset?.record, promptBody: setup.preset?.body,
   });
   // 整段分叉时把会话列表里的那几轮也带过去（只带到某一轮时历史以 thread/turns 为准）
   if (!turnId && parent?.messages?.length) codexHist.copyTurns(t.sessionId, id, ctx.codexHist);
@@ -512,7 +515,7 @@ export async function queueReorder(ctx, { session, ids } = {}) {
 // ── 目标：无人时 Codex 会自己续跑、耗额度——只给管理员，且设置里打开才行 ─────────────────
 function goalsAllowed(ctx) {
   if (ctx?.kind !== 'admin') throw err(403, '只有管理员能设目标');
-  if (!poolSettings().goalsEnabled) throw err(403, '目标功能没开（设置 › Codex › 目标）', 'goals-off');
+  if (!poolSettings().goalsEnabled) throw err(403, '目标功能没开（设置 › Codex › 对话 › 目标）', 'goals-off');
 }
 export async function goalSet(ctx, { session, objective, tokenBudget = null } = {}) {
   goalsAllowed(ctx);

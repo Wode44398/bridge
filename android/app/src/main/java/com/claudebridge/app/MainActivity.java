@@ -67,7 +67,7 @@ public class MainActivity extends Activity {
     private static final int FILE_CHOOSER = 1001;
     private static final int LOCAL_PICK = 1003;   // SAF 选「本地工作空间」根文件夹
     private static final int UPLOAD_PICK = 1013;  // 工作空间「上传文件」：原生选文件 → UploadService
-    private static final int TONE_PICK = 1014;    // 设置 › 通用 › 通知 › 提示音 › 手机铃声：系统铃声选择器
+    private static final int TONE_PICK = 1014;    // 设置 › 通知 › 提示音 › 手机铃声：系统铃声选择器
     // 点会话消息通知进来、页面还没起好时先记下要打开的会话（网页 initNotices 经 takeOpenSession 取走）
     private static volatile String pendingOpenSession = null;
     // 选择器打开期间 Activity 可能被重建：上传参数放静态字段，回来时照样接得上

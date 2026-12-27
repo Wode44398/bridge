@@ -18,6 +18,7 @@ import {
 } from '@bridge/core/runtime/gen.mjs';
 import { startMultiHeartbeat } from '@bridge/core/runtime/sse.mjs';
 import { questionTimeoutMs } from '@bridge/core/runtime/questions.mjs';
+import { userOnlyOn } from '@bridge/core/runtime/user-only.mjs';
 import { unansweredSenders, sessionBrainDir } from './background.mjs';
 import { AGY_WAKE_PROMPT } from './wake-prompt.mjs';
 import { runAgyPassiveEndHooks, runAgyBackgroundSettledHooks } from './turn-hooks.mjs';
@@ -25,6 +26,7 @@ import { collabPolicy } from '@bridge/core/collab/spaces.mjs';
 import { agyMemoryTurnStart } from './collab-memory.mjs';
 import { collectDeliverableAttachments } from './deliverables.mjs';
 import { getSessionMeta, noteSessionMeta } from './sessions.mjs';
+import { unattendedSession } from './plugin-origin.mjs';
 import { runningLane } from './member/running.mjs';
 import { BYPASS_MODE } from './acp/bypass.mjs';
 import {
@@ -474,6 +476,7 @@ async function triggerFallbackWake(mon) {
       projectId: meta.projectId || null,
       additionalDirectories: Array.isArray(meta.additionalDirectories) ? meta.additionalDirectories : [],
       internalWake: true,
+      ...(unattendedSession(ctx, sessionId) ? { unattended: true, mode: 'default' } : {}),
       ctx,
     });
     return true;
@@ -877,7 +880,7 @@ function handleBackgroundPermission(client, payload) {
 
 function handleBackgroundQuestion(client, payload) {
   const sid = payload?.sessionId, ctx = ownerOf(client, sid);
-  if (!ctx) return null;
+  if (!ctx || unattendedSession(ctx, sid)) return null;
   const mon = armSubagentMonitor(ctx, client, sid, { pollNow: false });
   if (!mon) return null;
 
@@ -942,10 +945,12 @@ export function attachAcpBackgroundBridge(client) {
     hasSessionOwner: (sid) => !!ownerOf(client, sid),
     // 不在一轮里的审批：按这个会话的文件夹现算协作空间的「先问我」（整分支审查 M2）
     collabStrict: (sid) => collabStrictOf(client, sid),
+    userOnlyCards: (sid) => userOnlyOn(ownerOf(client, sid)),
     isBypass: (sid) => {
       const ctx = ownerOf(client, sid);
       return Boolean(ctx && getSessionMeta(ctx.agyDir, sid)?.config?.mode === BYPASS_MODE);
     },
+    unattended: (sid) => unattendedSession(ownerOf(client, sid), sid),
     onPermission: (payload) => handleBackgroundPermission(client, payload),
     onQuestion: (payload) => handleBackgroundQuestion(client, payload),
     resolveSessionId: () => resolveActiveBackgroundSessionId(client),

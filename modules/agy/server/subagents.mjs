@@ -9,12 +9,13 @@
 // 注意：严禁修改 agy 的任何文件，所有 SQLite 读取使用只读模式并立即关闭，避免占锁。
 
 import {
-  closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync,
+  closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync,
 } from 'node:fs';
 import path from 'node:path';
 import { sessionBrainDir } from './background.mjs';
 import { normalizeAgyPath } from './paths.mjs';
 import { isWakePrompt } from './wake-prompt.mjs';
+import { MAX_TRANSCRIPT_BYTES } from './disk-history.mjs';
 import { extractUserRequestText } from './user-media.mjs';
 import { hasActiveSwarm, listSwarmMemberNodes, readSwarmSummary } from './swarm.mjs';
 import { agyProcessEpoch } from './proc-epoch.mjs';
@@ -23,7 +24,8 @@ import { readActivity } from './db-activity.mjs';
 import { askActivity, readsInBox } from './member/db.mjs';
 
 const ID_RE = /^[0-9a-f-]{8,64}$/i;
-const MAX_TRANSCRIPT_BYTES = 32 * 1024 * 1024;
+// 监视器与子代理面板反复在读，整份读的上限比「打开会话」那次（MAX_TRANSCRIPT_BYTES）低；更大的转录只从末尾往前找新步骤
+const POLL_READ_BYTES = 32 * 1024 * 1024;
 const TAIL_BYTES = 256 * 1024;
 const PROMPT_CAP = 120_000;
 const OUTPUT_CAP = 8_000;
@@ -365,7 +367,7 @@ function readSubagentRefs(dataDir, sessionId) {
   return out.sort((a, b) => a.spawnedAt - b.spawnedAt || a.id.localeCompare(b.id));
 }
 
-function readLinesSafe(file, maxBytes = MAX_TRANSCRIPT_BYTES) {
+function readLinesSafe(file, maxBytes) {
   let st;
   try { st = statSync(file); } catch { return { lines: [], mtimeMs: 0, size: 0 }; }
   if (!st.isFile() || !st.size) return { lines: [], mtimeMs: st.mtimeMs, size: 0 };
@@ -393,6 +395,39 @@ function readLinesSafe(file, maxBytes = MAX_TRANSCRIPT_BYTES) {
     return { lines: [], mtimeMs: st.mtimeMs, size: st.size };
   }
 }
+
+/**
+ * 从文件末尾往前读，窗口逐次放大，直到 enough(行) 说够了、读到文件头，或到 MAX_TRANSCRIPT_BYTES。
+ * 窗口不能写死：单独一步就可能比它长，两次读取之间新增的内容也可能比它多。whole = 已从文件头读起。
+ */
+function readTailLines(file, enough) {
+  let fd;
+  try {
+    fd = openSync(file, 'r');
+    const size = fstatSync(fd).size;
+    const max = Math.min(size, MAX_TRANSCRIPT_BYTES);
+    for (let want = TAIL_BYTES; ; want *= 4) {
+      const len = Math.min(want, max);
+      const buf = Buffer.allocUnsafe(len);
+      readSync(fd, buf, 0, len, size - len);
+      const lines = buf.toString('utf8').split('\n');
+      const whole = len === size;
+      if (!whole) lines.shift();   // 第一行多半不完整
+      const kept = lines.filter((l) => l.trim());
+      if (len === max || enough(kept)) return { lines: kept, whole };
+    }
+  } catch {
+    return { lines: [], whole: false };
+  } finally {
+    if (fd !== undefined) { try { closeSync(fd); } catch {} }
+  }
+}
+
+function parseStep(line) {
+  try { const o = JSON.parse(line); return o && typeof o === 'object' ? o : null; } catch { return null; }
+}
+const fileSize = (file) => { try { return statSync(file).size; } catch { return 0; } };
+const hasStepIndex = (o) => Number.isFinite(Number(o?.step_index));
 
 // 在跑的后台任务：agy 把它的输出实时写在 brain/<会话>/.system_generated/tasks/task-N.log。
 // 只读尾部 4KB 取最后一行非空输出与文件修改时间，给界面写「最近输出」和判断有没有动静（只对 running 的任务读，每拍几个文件）。
@@ -605,33 +640,13 @@ function summarizeTranscriptFile(file) {
 export function readLatestTranscriptStepIndex(dataDir, sessionId) {
   const file = transcriptFileOf(dataDir, sessionId);
   if (!file) return { stepIndex: -1, lastStep: null };
-  let fd;
-  try {
-    const size = statSync(file).size;
-    if (!size) return { stepIndex: -1, lastStep: null };
-    const len = Math.min(size, TAIL_BYTES);
-    const buf = Buffer.allocUnsafe(len);
-    fd = openSync(file, 'r');
-    readSync(fd, buf, 0, len, size - len);
-    const lines = buf.toString('utf8').split('\n');
-    const partialHead = len < size;
-    if (partialHead) lines.shift();
-    const nonEmpty = lines.filter((l) => l.trim());
-    for (let i = nonEmpty.length - 1; i >= 0; i--) {
-      let o;
-      try { o = JSON.parse(nonEmpty[i]); } catch { continue; }
-      if (Number.isFinite(Number(o?.step_index))) {
-        return { stepIndex: Number(o.step_index), lastStep: o };
-      }
-      // 无 step_index 字段（如精简/测试日志）：若整文件都在缓冲内直接用行号，否则整读计数
-      if (!partialHead) {
-        return { stepIndex: i, lastStep: o };
-      }
-      const full = readLinesSafe(file, MAX_TRANSCRIPT_BYTES).lines;
-      return { stepIndex: full.length - 1, lastStep: o };
-    }
-  } catch {} finally {
-    if (fd !== undefined) { try { closeSync(fd); } catch {} }
+  const { lines, whole } = readTailLines(file, (ls) => ls.some(parseStep));
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const o = parseStep(lines[i]);
+    if (!o) continue;
+    if (hasStepIndex(o)) return { stepIndex: Number(o.step_index), lastStep: o };
+    // 无 step_index 字段（如精简/测试日志）：若整文件都在缓冲内直接用行号，否则整读计数
+    return { stepIndex: whole ? i : readLinesSafe(file, MAX_TRANSCRIPT_BYTES).lines.length - 1, lastStep: o };
   }
   return { stepIndex: -1, lastStep: null };
 }
@@ -640,7 +655,15 @@ export function readLatestTranscriptStepIndex(dataDir, sessionId) {
 export function readTranscriptStepsAfter(dataDir, sessionId, afterStep = -1) {
   const file = transcriptFileOf(dataDir, sessionId);
   if (!file) return [];
-  const { lines } = readLinesSafe(file, MAX_TRANSCRIPT_BYTES);
+  // 增量读大转录：窗口里已经看得到 afterStep 或更早的步骤，后面的就齐了。
+  // 没有步号的记录只能按行号算，会一直读到文件头
+  const partial = afterStep >= 0 && fileSize(file) > POLL_READ_BYTES;
+  const { lines } = partial
+    ? readTailLines(file, (ls) => {
+      const first = parseStep(ls.find(parseStep));
+      return hasStepIndex(first) && Number(first.step_index) <= afterStep;
+    })
+    : readLinesSafe(file, MAX_TRANSCRIPT_BYTES);
   const out = [];
   for (let i = 0; i < lines.length; i++) {
     let o;
@@ -1211,7 +1234,7 @@ export function readSubagentTranscript(dataDir, rootSessionId, targetAgentId, { 
   const mtime = st.mtimeMs;
   const start = Number.isFinite(from) && from > 0 && from <= size ? Math.floor(from) : 0;
   const delta = start > 0;
-  if (size - start > MAX_TRANSCRIPT_BYTES) throw Object.assign(new Error('too large'), { status: 413 });
+  if (size - start > POLL_READ_BYTES) throw Object.assign(new Error('too large'), { status: 413 });
   if (delta && start === size) {
     return {
       sessionId: rootSessionId,

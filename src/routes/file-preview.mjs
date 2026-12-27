@@ -268,6 +268,7 @@ export async function handleFile(req, res, url, identify) {
     contentType,
     cacheControl: 'private, max-age=30',
     highWaterMark: 1 << 20,
+    validators: true,         // 下载器续传前要核对还是不是同一份文件；没有校验头时 Chromium 断线只能从零重下
     wavPlayable: !download,   // wav 预览不发 data 块后的尾块（Lyria 的 C2PA 会让安卓 WebView 卡住，见 http-file.mjs）
     ...(download ? { downloadName: path.basename(file), download: true } : {}),
   });

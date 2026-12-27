@@ -113,7 +113,7 @@ status.json
 # 5 小时限额重置后自动继续的待续会话（含重放用的身份头，见 src/runtime/limit-resume.mjs）
 claude-limit-resume.json
 claude-limit-resume.json.tmp
-# 设置 › Claude › 运行组件的更新进度与结果（空闲安装脚本 scripts/idle-restart.ps1 -SdkVersion 写，见 src/runtime/harness-version/claude.mjs）
+# 设置 › Claude Code › 高级 › 运行组件的更新进度与结果（空闲安装脚本 scripts/idle-restart.ps1 -SdkVersion 写，见 src/runtime/harness-version/claude.mjs）
 /harness-update/
 # 服务意外重启后待自动继续的会话（同样含重放用的身份头，见 src/runtime/restart-resume.mjs）
 claude-restart-resume.json
@@ -137,6 +137,7 @@ claude-session-prs.json.tmp
 # Media Studio 的媒体服务：配置 + 加密的 Key / 服务账号、个人设置、任务记录（modules/studio/server/providers.mjs）
 /studio-providers/
 ctx-usage.json
+/draft-context.json
 code-stats-cache.json
 code-stats-cache.json.tmp
 usage-stats-cache.json
@@ -220,6 +221,7 @@ crashdumps/
 /dispatch-policy.json
 /dispatch-policy.dimensio.json
 /plugin-sessions.json
+/background-sessions.json
 /plugins.json.bak-*
 /project-memory/
 /harness/session-family.json

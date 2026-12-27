@@ -2,6 +2,7 @@
 
 import { settleUsage } from '@bridge/core/runtime/usage-stats.mjs';
 import { findGenBySession } from '@bridge/core/runtime/gen.mjs';
+import { sessionGone } from '@bridge/core/runtime/session-family.mjs';
 import * as codexHist from '../codex-history.mjs';
 import * as pool from '../pool/index.mjs';
 import { ownsThread, threadAccount, forgetThread } from '../ownership.mjs';
@@ -30,5 +31,6 @@ export async function deleteCodexThread(ctx, sessionId) {
   try { if (route?.server) codexDeleted = !!(await route.server.deleteThread(id)); } catch {}
   // 进沙箱的成员：换过号的会在几处留底，一并删掉
   if (eraseRecords(ctx, id)) codexDeleted = true;
+  try { sessionGone(ctx, id, { agent: 'codex' }); } catch {}   // 会话树跟着清，侧栏不再留着打不开的一行
   return { ok: true, codexDeleted };
 }

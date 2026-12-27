@@ -7,9 +7,11 @@ import { registerCodexHistoryRoutes } from './routes/codex.mjs';
 import { registerCodexBrowserRoutes } from './routes/codex-browser.mjs';
 import { registerCodexPoolRoutes } from './routes/pool.mjs';
 import { registerCodexThreadRoutes } from './routes/threads.mjs';
+import { registerCodexSubagentRoutes } from './routes/subagents.mjs';
 import { registerCodexSettingsRoutes } from './routes/settings.mjs';
 import { registerCodexModelRoutes } from './routes/models.mjs';
 import { registerCodexAssetRoutes } from './routes/assets.mjs';
+import { registerCodexPromptRoutes } from './prompt/routes.mjs';
 import { registerCodexHubRoutes } from './hub/router.mjs';
 import { anySignedIn, startPool, registerVirtualAccount } from './pool/index.mjs';
 import { activeAccountId } from './pool/accounts.mjs';
@@ -47,9 +49,11 @@ export function register(router, { authOk, identify }) {
   registerCodexHistoryRoutes(router, { authOk, identify });    // /api/codex/sessions、session、session/delete、artifact、active、attach、stop、usage
   registerCodexPoolRoutes(router, { identify });               // /api/codex/pool*
   registerCodexThreadRoutes(router, { identify });             // /api/codex/thread/*
+  registerCodexSubagentRoutes(router, { identify });           // /api/codex/subagents*
   registerCodexSettingsRoutes(router, { identify });           // /api/codex/settings
   registerCodexModelRoutes(router, { identify });              // /api/codex/models
   registerCodexAssetRoutes(router, { identify });              // /api/codex/assets/*：本机桌面版的官方素材
+  registerCodexPromptRoutes(router, { identify });             // /api/codex/prompt-presets*：系统提示词预设
   registerCodexHubRoutes(router);                              // 本机 + 令牌：hub 进程的提供方地址
   registerVirtualAccount(HUB_ID, hubThreadRoute);              // 模型中心的会话：会话操作与删除路由到 hub 进程
   setCodexHubProbe(hubAvailable);                              // 模型中心界面据此给出「Codex」去向

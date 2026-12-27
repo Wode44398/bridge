@@ -46,6 +46,7 @@ import {
   groupOfModel,
 } from './router.mjs';
 import { serveByok, patchModelCatalog, scrubForGoogle, noteCatalogServed } from '../byok/index.mjs';
+import { applyCompactLimits } from '../compact.mjs';
 import { controlCacheKind, controlCacheKey, readControlCache, storeControlCache, controlCacheStatus, _resetControlCacheForTest } from './control-cache.mjs';
 
 const DEBUG = process.env.BRIDGE_AGY_UPSTREAM_DEBUG === '1';
@@ -307,6 +308,9 @@ function rewriteProjectBody(rawBody, bodyObj, targetProject) {
   return Buffer.from(JSON.stringify({ ...bodyObj, project: targetProject }), 'utf8');
 }
 
+// 交给 agy 的模型目录：加上这个范围的外接模型、按用户定的压缩点改压缩线；都用不上、或应答不是认得的形状就是原文
+const catalogFor = (text, scope) => applyCompactLimits(patchModelCatalog(text, scope) ?? text, scope);
+
 // 地址第一段是哪一把键 → 'host' | 'member'；都不是回 ''
 function scopeOf(rawUrl) {
   for (const scope of ['host', 'member']) {
@@ -385,7 +389,7 @@ async function handleRequest(req, res) {
     const hit = readControlCache(cacheKey);
     if (hit) {
       if (DEBUG) console.log(`[agy-upstream] ${upstreamPath.split('?')[0]} 缓存命中（${Math.round(hit.ageMs / 1000)}s 前）`);
-      const text = isModelsList ? (patchModelCatalog(hit.text, scope) ?? hit.text) : hit.text;
+      const text = isModelsList ? catalogFor(hit.text, scope) : hit.text;
       if (isModelsList) noteCatalogServed(scope);
       res.writeHead(hit.status, Object.fromEntries(hit.headers));
       res.end(text);
@@ -449,14 +453,14 @@ async function handleRequest(req, res) {
       return;
     }
 
-    // 模型目录：加上这个范围的外接模型（没有外接模型、或应答不是认得的形状就原样转发）。缓存存的是 Google 的原文，取用时再加
+    // 模型目录：缓存存的是 Google 的原文，取用时再改
     if (isModelsList && up.ok) {
       const text = await up.text().catch(() => '');
       storeControlCache(cacheKey, cacheKind, { status: up.status, headers: headerPairs(up), text });
-      const patched = patchModelCatalog(text, scope);
+      const served = catalogFor(text, scope);
       noteCatalogServed(scope);
       writeHead(res, up);
-      res.end(patched ?? text);
+      res.end(served);
       return;
     }
 

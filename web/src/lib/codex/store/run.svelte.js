@@ -18,9 +18,11 @@ import { haptic, processHaptic, resetProcessHaptic, chime } from '../feedback.js
 import { reduced } from '../motion.js';
 import { ui } from '../../state.svelte.js';
 import { codex, NEW, threadOf, blankThread, lastTurn } from './state.svelte.js';
+import { draftContext } from '../context.svelte.js';
 import { PERMS, permOf, loadPool, loadUsage, loadModels, speedOf, powerOf, restoreSelection, modelGroups, findModel } from './catalog.svelte.js';
 import { refreshSessions, ctxOf, errText, loadThread } from './sessions.svelte.js';
 import { prewarmUsed } from './warm.js';
+import { codexPresets } from '../promptPresets.svelte.js';
 
 /** 正在跑的：线程对象 -> { handle, turn, pending, budget, lastAt } */
 const runs = new Map();
@@ -86,9 +88,14 @@ function schedule() {
 function moveNewThread(th, sid) {
   if (th.id || !sid) return;
   th.id = sid;
+  th.ctx ||= draftContext();   // 第一次用量报回来之前，接着显示发送前的预计占用
   codex.threads[sid] = th;
   if (codex.threads[NEW] === th) codex.threads[NEW] = blankThread('');
-  if (!codex.sessionId && codex._pendingNew === th) codex.sessionId = sid;
+  if (!codex.sessionId && codex._pendingNew === th) {
+    codexPresets.adoptPresetDraft(sid);   // 选的提示词预设转记成这条线程的，菜单不闪回默认
+    codexPresets.resetPresetDraft();
+    codex.sessionId = sid;
+  }
   codex._pendingNew = null;
   // 侧栏先放一行（标题先用你的第一句），列表随后从服务端补齐
   if (!codex.sessions.some((s) => s.id === sid)) {
@@ -252,6 +259,7 @@ function openTurn(msg, attachments) {
     // 生效的速度档（'standard' / 'fast' / 'ultrafast'）：服务端按号池（fast → priority）/ 模型中心（型号名后缀）各自落地
     codexServiceTier: inherit ? undefined : speedOf(),
     codexProjectId: isNew ? th.projectId : undefined,
+    codexPromptPreset: (isNew && codexPresets.draftPreset()) || undefined,
     codexApproval: perm.approval,
     codexSandbox: perm.sandbox,
     ...(isNew && th.memoryDraft ? { codexMemory: { ...th.memoryDraft } } : {}),
@@ -259,6 +267,8 @@ function openTurn(msg, attachments) {
   };
   const r = { handle: null, turn: live, pending: null, budget: 0, lastAt: 0, sentSelection: th.pendingSelection };
   runs.set(th, r);
+  const settled = codexPresets.presetSettled(codex.sessionId);
+  codexPresets.notePresetSent(codex.sessionId);
   const params = (list) => ({
     ...base,
     attachments: list.map((a) => a.path).filter(Boolean),
@@ -269,7 +279,7 @@ function openTurn(msg, attachments) {
       ...(a.kind === 'chat' ? { quoteId: a.quoteId, quoteAgent: a.quoteAgent } : {}),
     })),
   });
-  return { th, r, params };
+  return { th, r, params, settled };
 }
 
 /**
@@ -281,7 +291,9 @@ export function send(text, { attachments = [] } = {}) {
   if (!msg.trim() && !attachments.length) return false;
   const o = openTurn(msg, attachments);
   if (!o) return false;
-  o.r.handle = startChat(o.params(attachments), handlersFor(o.th, o.r), { scope: 'codex' });
+  const { th, r } = o, go = () => { r.handle = startChat(o.params(attachments), handlersFor(th, r), { scope: 'codex' }); };
+  // 刚换了提示词预设：等服务端认下再发，这一条才用得上。等的时候按了停就不发
+  if (o.settled) o.settled.then(() => { if (runs.get(th) === r && !r.pending) go(); }); else go();
   return true;
 }
 
@@ -307,6 +319,7 @@ export function sendVoice(clip) {
       const d = await api.uploadBlob(clip.name, blob);
       if (!d?.path) throw new Error(t('上传失败'));
       att.path = d.path;
+      await o.settled;
       if (!alive()) return;
       r.handle = startChat(o.params([att]), handlersFor(th, r), { scope: 'codex' });
     } catch (e) {

@@ -362,10 +362,11 @@ async function purgeTrash(ctx, { trashMs, now, onDrop }) {
     try {
       await rm(dir, { recursive: true, force: true });
       // 同名的桶又回到了列表里（恢复过）就别碰它的对话记录
-      if (!existsSync(orig)) await rm(tdir, { recursive: true, force: true });
+      const removed = !existsSync(orig);
+      if (removed) await rm(tdir, { recursive: true, force: true });
       await rm(marker, { force: true });
       n++;
-      for (const sid of ids) { try { onDrop?.(sid); } catch {} }
+      for (const sid of ids) { try { onDrop?.(sid, { removed }); } catch {} }   // removed = 对话记录真删了
     } catch {}
   }
   return n;
