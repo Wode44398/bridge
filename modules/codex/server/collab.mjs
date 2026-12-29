@@ -33,6 +33,7 @@ import { knownModel, mergedModels } from './models/catalog.mjs';
 import { resolveHubModel } from './hub/provider.mjs';
 import { deliverToCodex, runHeadless, RELAY_NOTE, sourceOf } from './tools/deliver.mjs';
 import { codexWording } from './tools/wording.mjs';
+import { codexAutoTier } from './dispatch.mjs';
 import { cardNeedOf } from './approvals/need-meta.mjs';
 import { paysSelfAt } from './member/place.mjs';
 import { codexSettings, configureCodex, codexActions, codexPending, codexUserOnlyPending, CODEX_API_HINT } from './collab/manage.mjs';
@@ -234,7 +235,6 @@ export const codexCollabDriver = {
   },
   // 可选的模型与档位（collab.agents 用）：各号拉到的 model/list 目录并成一张，一个都没拉到就用静态表；
   // 档位照厂商原名（Light / Medium / High / Extra High / Max / Ultra，id 是 low … ultra）。
-  // Codex 没有按难度的档位阶梯（没有 autoTier）：auto:<档> 由内核按默认模型 + 按难度取的档位开（collab/models.mjs）
   models(ctx) {
     let list = null;
     try { list = mergedModels(ctx); } catch { list = null; }
@@ -245,6 +245,8 @@ export const codexCollabDriver = {
     for (const id of knownEfforts(ctx)) if (!EFFORTS.has(id)) efforts.push({ id, label: titleCase(id) });
     return { models, efforts };
   },
+  // auto:<档>：子智能体调用策略的「发起新会话」范围开着才有落点，没开由内核按默认模型 + 按难度取的档位开（collab/models.mjs）
+  autoTier: codexAutoTier,
   // 模型 / 档位按 Codex 的口径认：认不出的丢掉（编排再按所选号的目录夹紧一次），在 note 里说一句
   normalize(ctx, { model, effort } = {}) {
     const out = {};

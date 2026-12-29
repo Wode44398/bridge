@@ -3,7 +3,7 @@
 import { draftBase, draftKey, noteDraftBase, presetRef } from '@bridge/core/runtime/draft-context.mjs';
 import { roughTokens } from '@bridge/core/runtime/prompt-presets/context.mjs';
 import { resolveNewTarget, wantsStandalone } from './agents/agy/work-dir.mjs';
-import { baseModelKey, lookupModelContextLimit, officialLimits } from './context-limits.mjs';
+import { baseModelKey, linesOpened, lookupModelContextLimit, servedLimits } from './context-limits.mjs';
 import { buildAgySessionTooling, effectiveBridgeToolCategories } from './mcp/config.mjs';
 import { listAgyBridgeCatalog } from './mcp/hub.mjs';
 import { anyOfficial } from './prompt/official.mjs';
@@ -48,7 +48,8 @@ export async function agyDraftContext(ctx, parsed = {}, { model = '', thoughtLev
   const target = wantsStandalone(parsed) ? { workDir: standaloneRoot(ctx) } : resolveNewTarget(ctx, { parsed, settings });
   if (target.error) throw Object.assign(new Error(target.error), { status: target.status || 400 });
   const cwd = target.workDir, m = model || settings.defaultModel;
-  const size = lookupModelContextLimit(m, { thoughtLevel, liveLimits: officialLimits() }) || SIZE;
+  const upstreamScope = isAgyTenant(ctx) ? 'member' : 'host';
+  const size = lookupModelContextLimit(m, { thoughtLevel, liveLimits: servedLimits(upstreamScope), opened: linesOpened({ upstreamScope }) }) || SIZE;
   const preset = presetOf(ctx, { requested: parsed.promptPreset, cwd });
   const base = draftBase(keyOf(ctx, { cwd, model: m, preset }));
   const used = base ? base.total : await estimate(ctx, { cwd, preset, settings });

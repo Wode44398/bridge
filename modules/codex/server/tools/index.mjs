@@ -17,13 +17,13 @@ import { renderBlocks } from '../prompt/sections.mjs';
 /**
  * 这次起 / 恢复线程要带的参数。
  * @param {object} ctx 身份
- * @param {{ cwd:string, server:any, tooling?:string|null, resume:boolean }} o
+ * @param {{ cwd:string, server:any, tooling?:string|null, resume:boolean, viaHub?:boolean }} o
  *   tooling：会话 sidecar 里记的工具形态（新会话不给）；resume：有没有已存在的线程 id
  * @returns {Promise<{ params:object, blocks:[string,string][][], tooling:string|null, onBound:(id:string)=>void, onFailed:()=>void }>}
  *   blocks：说明原文，一块是几行 [段名, 文字]（系统提示词预设按段名开关）；params.developerInstructions 是它们拼好的样子
  *   tooling：这个线程的工具形态，新会话要写进 sidecar（以后 resume 据此判断还要不要挂旧 MCP）
  */
-export async function threadTooling(ctx, { cwd, server, tooling = null, resume = false }) {
+export async function threadTooling(ctx, { cwd, server, tooling = null, resume = false, viaHub = false }) {
   const admin = ctx?.kind === 'admin';
   const ext = await extensionParams({ admin });
   const blocks = ext.instructions.map((text) => [['extensions', text]]);
@@ -32,11 +32,11 @@ export async function threadTooling(ctx, { cwd, server, tooling = null, resume =
   let legacy = null;
   let form = tooling || null;
 
-  const useHub = resume ? form === hub.TOOLING : hub.enabledFor(ctx);
+  const useHub = resume ? hub.isHub(form) : hub.enabledFor(ctx);
   if (useHub) {
-    form = hub.TOOLING;
     if (!resume) {
-      const built = await hub.threadSpec(ctx, { cwd });
+      const built = await hub.threadSpec(ctx, { cwd, viaHub });
+      form = built.tooling;
       if (built.dynamicTools.length) params.dynamicTools = built.dynamicTools;
       blocks.unshift(built.parts);
     } else {
@@ -75,10 +75,13 @@ export function turnContext(ctx, gen, tooling = null) {
 }
 
 function toolContext(ctx, gen, tooling) {
-  if (tooling === hub.TOOLING) return hub.turnContext(ctx, gen);
+  if (hub.isHub(tooling)) return hub.turnContext(ctx, gen);
   const mem = gen?.promptOff?.has('memory') ? '' : codexMemoryTurnNote(ctx, gen);
   return mem ? { 'bridge.memory': { kind: 'application', value: mem } } : null;
 }
+
+/** 这个线程有没有派外部子智能体的工具。 */
+export const hasExtAgents = hub.hasExtAgents;
 
 /** 一轮开跑（gen 上的这一轮上下文已就绪；新会话此时还没有 sessionId）。 */
 export function turnStarted(ctx, gen) {

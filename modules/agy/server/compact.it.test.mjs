@@ -1,4 +1,4 @@
-// 真的 agy 程序 + 假的 Google 接口（BRIDGE_AGY_IT=1 才跑，不花额度、不联网）：滑块改了压缩线，新会话按新线压缩，
+// 真的 agy 程序 + 假的 Google 接口（BRIDGE_AGY_IT=1 才跑，不花额度、不联网）：默认放开到接近原生窗口；滑块改了压缩线，新会话按新线压缩，
 // 老会话重挂之后也按新线；拖回默认就不压。
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,6 +25,7 @@ const REPLIES = {
   fetchAvailableModels: { models: { 'gemini-3.8-flash-high': { displayName: 'Gemini 3.8 Flash (High)', model: 'MODEL_PLACEHOLDER_M1001', supportsThinking: true, maxTokens: 1048576, maxOutputTokens: 65536, modelProvider: 'MODEL_PROVIDER_GOOGLE', apiProvider: 'API_PROVIDER_GOOGLE_GEMINI', tokenizerType: 'LLAMA_WITH_SPECIAL', modelExperiments: { experiments: { CASCADE_USE_EXPERIMENT_CHECKPOINTER: { stringValue: checkpointer } } } } }, defaultAgentModelId: 'gemini-3.8-flash-high', agentModelSorts: [{ displayName: 'Recommended', groups: [{ modelIds: ['gemini-3.8-flash-high'] }] }] },
 };
 const got = [];
+let tokens = 120_000;   // 每次调用报的占用
 const google = http.createServer(async (req, res) => {
   let body = ''; for await (const c of req) body += c;
   const what = /v1internal:(\w+)/.exec(req.url)?.[1];
@@ -32,7 +33,7 @@ const google = http.createServer(async (req, res) => {
   const { request } = JSON.parse(body);
   if (request?.tools?.length) got.push(JSON.stringify(request.contents.at(-1)));
   res.writeHead(200, { 'content-type': 'text/event-stream' });
-  res.end('data: ' + JSON.stringify({ response: { candidates: [{ content: { role: 'model', parts: [{ text: '好' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 120_000, candidatesTokenCount: 2, totalTokenCount: 120_002 }, modelVersion: 'gemini-3.8-flash' }, traceId: 't' }) + '\r\n\r\n');
+  res.end('data: ' + JSON.stringify({ response: { candidates: [{ content: { role: 'model', parts: [{ text: '好' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: tokens, candidatesTokenCount: 2, totalTokenCount: tokens + 2 }, modelVersion: 'gemini-3.8-flash' }, traceId: 't' }) + '\r\n\r\n');
 });
 await new Promise((r) => google.listen(0, '127.0.0.1', r));
 google.unref();
@@ -60,13 +61,19 @@ test('真程序：压缩点改了，新会话立刻、老会话下一轮按新�
   setAcpClientForTest(client);
   _setCompactFracForTest(null);
   const old = await say(null, '甲');
-  assert.equal((await say(old.sid, '乙')).compacted, false, '12 万没到官方的 51.2 万');
-  _setCompactFracForTest(0.2);   // 10.24 万
+  assert.equal((await say(old.sid, '乙')).compacted, false);
+  _setCompactFracForTest(0.1);   // 91.75 万的一成不到下限，按 10 万
   client.noteCatalogChanged();
-  assert.equal((await say(old.sid, '丙')).compacted, true, '老会话重挂后按 10.24 万压');
+  assert.equal((await say(old.sid, '丙')).compacted, true, '老会话重挂后按 10 万压');
   const fresh = await say(null, '丁');
   assert.equal((await say(fresh.sid, '戊')).compacted, true);
   _setCompactFracForTest(null);
   client.noteCatalogChanged();
   assert.equal((await say(fresh.sid, '己')).compacted, false);
+  tokens = 900_000;
+  const long = await say(null, '庚');
+  assert.equal((await say(long.sid, '辛')).compacted, false, '过了官方的 51.2 万也不压');
+  tokens = 920_000;
+  await say(long.sid, '壬');
+  assert.equal((await say(long.sid, '癸')).compacted, true, '到放开后的 91.75 万才压');
 });

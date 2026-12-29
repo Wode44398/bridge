@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 7.x（没有自适应图标）的回落图标：自带圆角暖墨底，标记按 0.8 缩小留内边距。
+     几何与自适应图标前景层一致。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path android:pathData="M26,4 h56 a22,22 0 0 1 22,22 v56 a22,22 0 0 1 -22,22 h-56 a22,22 0 0 1 -22,-22 v-56 a22,22 0 0 1 22,-22 z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="0" android:startY="4"
+                android:endX="0" android:endY="104">
+                <item android:offset="0" android:color="#FF282521" />
+                <item android:offset="1" android:color="#FF0F0E0C" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <group android:scaleX="0.8" android:scaleY="0.8" android:pivotX="54" android:pivotY="54">
+        <path
+            android:pathData="M35 55A19 19 0 0 1 73 55"
+            android:strokeColor="#FFF3EEE4"
+            android:strokeWidth="7.4" />
+        <path
+            android:pathData="M23 55H85"
+            android:strokeColor="#FFF3EEE4"
+            android:strokeWidth="2.2"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M72.651 58.625A19 19 0 0 1 35.349 58.625"
+            android:strokeColor="#FFF3EEE4"
+            android:strokeAlpha="0.4"
+            android:strokeWidth="2.8"
+            android:strokeLineCap="round" />
+    </group>
+</vector>

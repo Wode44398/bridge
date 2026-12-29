@@ -309,7 +309,7 @@ defineOp({
     + 'models?（[{ id, label, efforts?, default? }]：开这一家会话时 model 能写的型号 id 与它支持的档位；拿不到就没有这一项，如 dimensio 的型号在它自己的实例里）, '
     + 'efforts?（[{ id, label }]：effort 能写的档位，label 是厂商原名，如 Codex 的 Light / Medium / High / Extra High / Max / Ultra）, '
     + 'auto（{ mode, note, tiers? }：model 写 auto:top / auto:hard / auto:normal / auto:light 时怎么落——ladder = 按调用策略的阶梯落到具体模型与档位，tiers 给四档落点 { model, label, effort }；'
-    + 'native = 交给那一家按它自己的调用策略换算；default = 这一家没有配档位阶梯，按它的默认模型开、思考档按难度取，tiers 给四档的 effort。三种都不会因为 auto:<档> 开不成） }] }，只含你能用的几家。'
+    + 'native = 交给那一家按它自己的调用策略换算；default = 这一家没有生效的档位阶梯，按它的默认模型开、思考档按难度取，tiers 给四档的 effort。三种都不会因为 auto:<档> 开不成） }] }，只含你能用的几家。'
     + '给别家开会话（start_session / sessions 的 agent 参数）按难度派活时直接写 auto:<档>，要点名具体型号再从 models 里挑。擅长表用 collab.agents_set 改。',
   handler: async (ctx) => {
     try { return collabAgents(ctx); } catch (e) { throw asOpError(e); }

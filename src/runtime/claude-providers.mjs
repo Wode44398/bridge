@@ -828,4 +828,7 @@ export function subagentServiceUrl(providerId, owner) {
   return (s && hubRealUrls().get(s.sid)) || null;   // Vertex（vertex-c / vertex-d）不在模型中心的服务列表里 → null
 }
 
+/** 模型服务（modelServices 给的那种）真实的上游地址；没有固定地址的 → ''。 */
+export const modelServiceUrl = (s) => s.realUrl || (s.plugin === HUB_PLUGIN ? hubRealUrls().get(s.sid) : s.baseUrl) || '';
+
 export function _resetProvidersForTests() { regs.clear(); }

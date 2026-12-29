@@ -6,6 +6,7 @@
 // 呈现：网络 SSE 和屏幕上出字是解耦的——宿主按积压量匀速放字（72–320 字/秒，收尾时 0.55 秒内放完），
 // 终态等显示缓冲排空再收口，所以小球和光标会领着最后几个字走完再收起。
 
+import { clearAsks, dropAsk, pushAsk } from './asks.js';
 import { startChat, resumeActive } from '../../sse.js';
 import { noteFsChange } from '../../fsSync.svelte.js';
 import { noteCodexAgentBrowser } from '../../dock.svelte.js';
@@ -13,7 +14,7 @@ import { busOn } from '../../bus.js';
 import { t, tr } from '../../i18n.js';
 import { codexApi } from '../api.js';
 import { api } from '../../api.js';
-import { newTurn, applyEvent, keepAsked, userImages, liveHead, sameAsLastMid } from '../turns.js';
+import { newTurn, applyEvent, keepAsked, userImages, liveHead, replayed, sameAsLastMid } from '../turns.js';
 import { haptic, processHaptic, resetProcessHaptic, chime } from '../feedback.js';
 import { reduced } from '../motion.js';
 import { ui } from '../../state.svelte.js';
@@ -22,6 +23,7 @@ import { draftContext } from '../context.svelte.js';
 import { PERMS, permOf, loadPool, loadUsage, loadModels, speedOf, powerOf, restoreSelection, modelGroups, findModel } from './catalog.svelte.js';
 import { refreshSessions, ctxOf, errText, loadThread } from './sessions.svelte.js';
 import { prewarmUsed } from './warm.js';
+import { pickAccount } from '../thread/words.js';
 import { codexPresets } from '../promptPresets.svelte.js';
 
 /** 正在跑的：线程对象 -> { handle, turn, pending, budget, lastAt } */
@@ -144,8 +146,10 @@ function onEvent(th, r, ev) {
     loadQueue(th);
     return;
   }
+  if (r.turn.joining && ev?.type !== 'session') r.turn.joining = false;
   const hadAnswer = !!r.turn.answer;
   const out = applyEvent(r.turn, ev);
+  if ((ev?.type === 'turn' || ev?.type === 'steer') && th.turns.some((x) => replayed(r.turn, x))) th.turns = th.turns.filter((x) => !replayed(r.turn, x));
   if (hadAnswer && !r.turn.answer) {
     r.budget = 0;
     r.lastAt = 0;
@@ -168,10 +172,13 @@ function onEvent(th, r, ev) {
   if (ev.type === 'tool' && ev.tool?.kind === 'mcp' && /bridge[_-]browser/i.test(String(ev.tool.server || ''))) noteCodexAgentBrowser(ev.tool.url || 'about:blank');
   if (out.haptic?.startsWith('tick:')) { if (watching(th)) processHaptic(out.haptic.slice(5)); }
   if (out.ask) {
-    th.ask = { ...out.ask, kind: out.ask.type === 'perm_request' ? 'perm' : 'question' };
+    pushAsk(th, { ...out.ask, kind: out.ask.type === 'perm_request' ? 'perm' : 'question' });
     if (watching(th)) haptic('tick');
   }
-  if (out.askClosed && th.ask?.qid === out.askClosed.qid) th.ask = null;
+  if (out.askClosed) {
+    dropAsk(th, out.askClosed.qid);
+    if (th.ask && r.turn.live) r.turn.status = 'ask';   // 后面还有等着的
+  }
   if (out.rateLimits?.limits && (!codex.usageAccount || codex.usageAccount === out.rateLimits.accountId)) {
     codex.usage = { ...out.rateLimits.limits, accountId: out.rateLimits.accountId };
     codex.usageAccount = out.rateLimits.accountId || codex.usageAccount;
@@ -192,7 +199,7 @@ function settle(th, r) {
   runs.delete(th);
   th.running = false;
   if (th.queue?.length) loadQueue(th);
-  if (th.ask && (ev.type !== 'done')) th.ask = null;
+  if (ev.type !== 'done') clearAsks(th);
   r.turn.shown = -1;
   // 历史载入也会还原 done，只有实时收尾的轮可以触发预测。
   r.turn.predictable = ev.type === 'done' && !!r.turn.id && !r.nextRun && !r.turn.planText;
@@ -216,7 +223,7 @@ function settle(th, r) {
 function handlersFor(th, r) {
   return {
     onEvent: (ev) => onEvent(th, r, ev),
-    onError: (e) => onEvent(th, r, { type: 'error', message: errText(e, t('连接失败，请重试')), status: e?.status || '' }),
+    onError: (e) => onEvent(th, r, { type: 'error', message: errText(e, t('连接失败，请重试')), status: e?.status || '', limit: e?.limit || null }),
     onReconnecting: () => {},
     onClose: () => {
       // 连接断了又没收到终态（服务端重启这类）：按停止收口，别让小球一直转
@@ -228,10 +235,50 @@ function handlersFor(th, r) {
 /* ---------------- 发送 ---------------- */
 
 /**
- * 在正在看的线程上开一轮：你的话先上屏、占住这条线程，请求参数按此刻的选择定好（模型、强度、权限档在开跑那一刻就定，
- * 之后再改选择器不影响这一轮）。返回 { th, r, params(attachments) }；开不了（已经在跑）返回 null。
+ * 会话钉在 ChatGPT 账号或模型中心的一边，只发消息换不了边：服务端照会话所在的那边跑，选了另一边的模型也不作数。
+ * 所以在这条线程上亲手选了另一边的模型时，先把会话迁过去再发。返回要迁到的号（'hub' = 模型中心），不用迁是 ''。
  */
-function openTurn(msg, attachments) {
+function crossing(th, sel) {
+  const m = th.id && sel?.picked && sel.picked === sel.model ? findModel(sel.model) : null;
+  if (!m || m.hub === (th.accountId === 'hub')) return '';
+  return m.hub ? 'hub' : pickAccount(codex.pool, 'hub')?.id || '';
+}
+async function cross(th, r, to) {
+  const from = th.accountId || '';
+  await codexApi.op('migrate', th.id, { toAccount: to, follow: true });
+  th.accountId = to;
+  if (runs.get(th) === r) applyEvent(r.turn, { type: 'account-switch', from, to, reason: 'picked' });
+}
+
+/**
+ * 服务端说所选的模型不在会话所在的那一边（code 'model-side'）：这台设备记着的账号可能是旧的（别的设备迁过），账号池也可能
+ * 没读到，crossing 就判成不用迁。按服务端给的账号更正，是亲手选的模型就迁过去重发一次；还是迁不了就把原因报出来。
+ */
+function sided(th, r, go) {
+  const h = handlersFor(th, r), alive = () => runs.get(th) === r && !r.pending;
+  let held = false;   // 被拒的那条连接报完错马上会 onClose：这一轮还没完，不能让它按「已停止」收掉
+  return { ...h, onClose: () => { if (!held) h.onClose(); }, onError: (e) => {
+    if (e?.code !== 'model-side' || !e.accountId || r.sided || !alive()) return h.onError(e);
+    r.sided = held = true;
+    (async () => {
+      th.accountId = e.accountId;
+      await loadPool();
+      const to = crossing(th, r.sentSelection);
+      if (!alive()) return;
+      if (!to) return h.onError(e);
+      try { await cross(th, r, to); } catch (x) { if (alive()) h.onError(x); return; }
+      if (alive()) go();
+    })();
+  } };
+}
+
+/**
+ * 在正在看的线程上开一轮：你的话先上屏、占住这条线程，请求参数按此刻的选择定好（模型、强度、权限档在开跑那一刻就定，
+ * 之后再改选择器不影响这一轮）。返回 { th, r, params(attachments), ready() }；开不了（已经在跑）返回 null。
+ * ready()：发请求之前要等的（提示词预设认下、会话迁到所选模型那一边），没有要等的返回 null。
+ * continues：接着跑没跑成的那一轮（它的编号），没有你的话。
+ */
+function openTurn(msg, attachments, continues = '') {
   const isNew = !codex.sessionId;
   const th = threadOf(codex.sessionId);
   if (runs.has(th)) return null;
@@ -241,7 +288,7 @@ function openTurn(msg, attachments) {
   th.turns.push(turn);
   const live = th.turns[th.turns.length - 1];     // 推进数组后拿回代理过的那份，之后改它界面才跟着动
   th.running = true;
-  th.ask = null;
+  clearAsks(th);
   resetProcessHaptic();
   haptic('click');
   const perm = PERMS[permOf()] || PERMS.auto;
@@ -251,7 +298,9 @@ function openTurn(msg, attachments) {
     (th.last?.model ? th.last.model !== codex.model : !th.loaded);
   const base = {
     agent: 'codex',
-    message: msg,
+    // 接着跑：原话已经在 Codex 的历史里，不重发；这句只给还不认识 codexContinue 的服务端当消息用
+    message: continues ? t('请从中断的地方继续。') : msg,
+    codexContinue: continues || undefined,
     sessionId: codex.sessionId || undefined,
     codexModel: inherit ? undefined : codex.model || undefined,
     codexEffort: inherit ? undefined : power.effort || undefined,
@@ -267,7 +316,8 @@ function openTurn(msg, attachments) {
   };
   const r = { handle: null, turn: live, pending: null, budget: 0, lastAt: 0, sentSelection: th.pendingSelection };
   runs.set(th, r);
-  const settled = codexPresets.presetSettled(codex.sessionId);
+  const settled = codexPresets.presetSettled(codex.sessionId), to = crossing(th, r.sentSelection);
+  const ready = () => (settled || to ? (async () => { await settled; if (to && runs.get(th) === r && !r.pending) await cross(th, r, to); })() : null);
   codexPresets.notePresetSent(codex.sessionId);
   const params = (list) => ({
     ...base,
@@ -279,7 +329,7 @@ function openTurn(msg, attachments) {
       ...(a.kind === 'chat' ? { quoteId: a.quoteId, quoteAgent: a.quoteAgent } : {}),
     })),
   });
-  return { th, r, params, settled };
+  return { th, r, params, ready };
 }
 
 /**
@@ -289,11 +339,23 @@ function openTurn(msg, attachments) {
 export function send(text, { attachments = [] } = {}) {
   const msg = String(text || '');
   if (!msg.trim() && !attachments.length) return false;
-  const o = openTurn(msg, attachments);
+  return begin(openTurn(msg, attachments), attachments);
+}
+
+/** 没跑成的那一轮（正开着的线程的最后一轮）接着跑，不重发你的话。它还没真正开跑过的（没有编号）返回 false，由调用方照原话再发。 */
+export function continueTurn(turn) {
+  const id = turn?.root || turn?.id;
+  return !!id && !!codex.sessionId && begin(openTurn('', [], id), []);
+}
+
+function begin(o, attachments) {
   if (!o) return false;
-  const { th, r } = o, go = () => { r.handle = startChat(o.params(attachments), handlersFor(th, r), { scope: 'codex' }); };
-  // 刚换了提示词预设：等服务端认下再发，这一条才用得上。等的时候按了停就不发
-  if (o.settled) o.settled.then(() => { if (runs.get(th) === r && !r.pending) go(); }); else go();
+  const { th, r } = o, go = () => { r.handle = startChat(o.params(attachments), sided(th, r, go), { scope: 'codex' }); };
+  const alive = () => runs.get(th) === r && !r.pending;
+  // 等的时候按了停就不发
+  const wait = o.ready();
+  if (wait) wait.then(() => { if (alive()) go(); }, (e) => { if (alive()) onEvent(th, r, { type: 'error', message: errText(e, t('切换失败，请重试')), status: e?.status || '' }); });
+  else go();
   return true;
 }
 
@@ -319,9 +381,10 @@ export function sendVoice(clip) {
       const d = await api.uploadBlob(clip.name, blob);
       if (!d?.path) throw new Error(t('上传失败'));
       att.path = d.path;
-      await o.settled;
+      await o.ready();
       if (!alive()) return;
-      r.handle = startChat(o.params([att]), handlersFor(th, r), { scope: 'codex' });
+      const go = () => { r.handle = startChat(o.params([att]), sided(th, r, go), { scope: 'codex' }); };
+      go();
     } catch (e) {
       if (alive()) onEvent(th, r, { type: 'error', message: errText(e, t('语音发送失败')), status: e?.status || '' });
     }
@@ -449,10 +512,10 @@ export async function answerAsk(th, payload) {
   if (!ask?.qid) return '';
   try {
     await codexApi.answer(ask.qid, payload);
-    if (th.ask?.qid === ask.qid) th.ask = null;
+    dropAsk(th, ask.qid);
     return '';
   } catch (e) {
-    if (e?.status === 404) { if (th.ask?.qid === ask.qid) th.ask = null; return ''; }
+    if (e?.status === 404) { dropAsk(th, ask.qid); return ''; }
     return errText(e, t('发送失败，请重试'));
   }
 }
@@ -468,11 +531,13 @@ async function attach(sessionId, userText = '', startedAt = 0, relaySource = nul
   let turn = lastTurn(th);
   // 历史里读到的「还在跑」那一轮（Codex 报 inProgress）：就地接上，别在后面再挂一轮——attach 事件会把它从头重放
   const reused = !!turn && !turn.live && turn.status === 'exec';
-  if (reused) Object.assign(turn, { live: true, shown: 0, status: 'think', endedAt: null });
+  // joining：还没重放到它在做什么，前沿先不写字
+  if (reused) Object.assign(turn, { live: true, shown: 0, status: 'think', endedAt: null, joining: !turn.rows.length });
   if (!turn?.live) {
     const head = liveHead(userText, relaySource);
     const fresh = newTurn({ text: head.text, live: true });
     if (head.relay) fresh.relay = head.relay;
+    fresh.joining = true;
     th.turns.push(fresh);
     turn = th.turns[th.turns.length - 1];
     if (startedAt) turn.startedAt = startedAt;
@@ -498,7 +563,7 @@ async function attach(sessionId, userText = '', startedAt = 0, relaySource = nul
     if (runs.get(th) === r) {
       runs.delete(th);
       th.running = false;
-      if (reused) Object.assign(turn, { live: false, shown: -1, status: 'exec' });
+      if (reused) Object.assign(turn, { live: false, shown: -1, status: 'exec', joining: false });
     }
   }
 }

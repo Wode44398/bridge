@@ -825,6 +825,42 @@ export default {
   '计划待批准': 'Plan awaiting approval',
 
   // ——— 手机端「有新版本」说明（src/config/versions.mjs APP_RELEASE_NOTES，每次出包会换，换了就回退中文原文）———
+  'Codex 压缩上下文的进度显示修正':
+    'Codex compaction progress now displays correctly',
+  '① Codex 压缩上下文期间显示「正在压缩上下文」，完成后才显示「已压缩上下文」。② 长对话压缩超过 30 秒时，用量卡不再提前显示「已压缩」；压缩失败时显示原因。':
+    '① Codex shows "Compacting context" while compaction is in progress, and "Context compacted" only once it finishes. ② The usage card no longer reports compaction as finished after 30 seconds on long threads, and shows the reason if compaction fails.',
+  'Codex 切换账号后对话直接继续':
+    'Codex: chats continue right after you switch accounts',
+  'Codex 多账号切换改为与 Claude 一致：①在账号菜单或设置中切换账号后，已有对话直接在新账号上继续，不再先提示额度已用尽；②任务进行到一半额度用尽时，点击「切换账号继续」从中断处接着完成，不再重新发送原消息，前后合并为同一轮；③开启自动切换时，会依次尝试其他可用账号，并跳过与已用尽账号相同的 ChatGPT 账号；④额度用尽时仍在排队的消息随任务一并转到新账号，不再丢失；⑤重新打开停在额度提示上的对话，仍可切换账号继续。':
+    'Switching accounts in Codex now works the way it does in Claude. ① After you switch accounts from the account menu or Settings, existing chats continue on the new account right away instead of showing the usage-limit error first. ② When a task hits the usage limit partway, “Switch and continue” picks up where it stopped. Your message isn’t sent again, and both parts stay in one turn. ③ With automatic switching on, Codex tries your other available accounts in turn and skips sign-ins that share the same ChatGPT account. ④ Messages still queued when the limit is reached move to the new account with the task instead of being lost. ⑤ Reopened chats that stopped at the limit still offer “Switch and continue”.',
+  'Codex 子智能体可使用模型中心的模型':
+    'Codex subagents can use Model Hub models',
+  '① 设置 › Codex › 子智能体调用策略 › 可用模型新增「含模型中心」：Codex 使用 ChatGPT 账号时，也可以把子智能体派给模型中心里的 Claude、Gemini、本机模型等，按四档判定线或手动指定选用。默认仍为「仅旗舰模型」。派到模型中心的子智能体与原生子智能体显示在同一张卡中，可查看完整过程，沿用对话的目录与权限；对话停止时一并停止。费用由对应的服务计算。仅对更新后新建的对话有效，仅管理员可用。② Codex 同时有多个操作需要批准时，改为逐张显示，不再只剩最后一张；子智能体的请求会注明来源。③ 修复 Codex 任务刚开始时点击停止，有时未能停止的问题。':
+    '① Settings › Codex › Subagent dispatch policy › Models adds “Include Model Hub”: when Codex runs on a ChatGPT account, subagents can now also use Model Hub models such as Claude, Gemini or local models, picked by the four tiers or assigned by hand. The default is still “Flagship only”. These subagents appear in the same card as native ones with their full transcript, use the chat’s folder and permissions, and stop when the chat stops. Usage is billed by the service you pick. Applies to chats created after this update, admins only. ② When several Codex actions need approval at once, they’re now shown one at a time instead of only the last one, and requests from subagents say which one is asking. ③ Fixed Stop sometimes having no effect right after a Codex task starts.',
+  'Codex 接入 DeepSeek 时思考文字不再抽动':
+    'Codex: steady thinking line with DeepSeek',
+  '① Codex 使用 DeepSeek 等没有思考小标题的模型时，「正在思考」那一行不再逐字抽动：改为显示最新写完的一句，每句至少停留 2.2 秒，后面的计时不再来回移动。② 工作记录里的思考行不再把句子中间的粗体词单独当成标题显示。':
+    '① When Codex runs on models whose reasoning has no headings, such as DeepSeek, the thinking line no longer jitters with every word: it shows the latest finished sentence and keeps each one for at least 2.2 seconds, so the timer stays steady. ② Thinking rows in the work log no longer show a bold word from the middle of a sentence as the title.',
+  'Antigravity 引用对话可直接附上完整内容':
+    'Referenced chats in Antigravity now include their full content',
+  '① 在 Antigravity 中引用对话时，较短的对话直接附上完整内容，模型无需先读取文件；较长的对话仍按需读取，并注明消息条数。② 引用对话的标题过长或断在半句时，末尾显示省略号，不再留下半个括号。③ 修复 Antigravity 历史消息末尾可能出现附件路径的问题。':
+    '① Referencing a chat in Antigravity now attaches the full content of shorter chats, so the model no longer has to open the file first. Longer chats are still read on demand, with the message count noted. ② Referenced chat titles that are too long or cut mid-sentence now end with an ellipsis instead of a stray bracket. ③ Fixed attachment paths sometimes appearing at the end of past messages in Antigravity.',
+  'Codex 与 Antigravity 可设置子 agent 调用策略':
+    'Subagent dispatch policy for Codex and Antigravity',
+  'Codex 和 Antigravity 也有了「子 agent 调用策略」：设置 › Codex › 子智能体调用策略、设置 › Antigravity › 子代理调用策略。和 Claude Code 那份一样，按「最难 / 难 / 常规 / 机械」四档决定派出去的子 agent 用哪个模型、多大推理强度，可以拖判定线、指定某一档的模型、写口述备注。① 预设三家共用：在任意一家新建或修改，另外两家都能看到并选用；「默认」各家各有一套。② 默认的可用模型不同：Codex 只派旗舰模型、按难度调推理强度；Antigravity 只派 Gemini，可放宽到内置的其他模型或模型中心的外接模型。③ 关闭总开关后，子 agent 的模型与推理强度由 Codex、Antigravity 自行决定。':
+    'Codex and Antigravity now have a subagent dispatch policy too: Settings › Codex › Subagent dispatch policy, and Settings › Antigravity › Subagent dispatch policy. As in Claude Code, four tiers (Hardest / Hard / Routine / Mechanical) decide which model and reasoning effort each subagent gets. You can drag the threshold lines, pin a model to a tier, and add notes. (1) Strategies are shared: create or edit one in any of the three and the others can use it. Each keeps its own Default. (2) The default models differ: Codex uses only the flagship model and adjusts reasoning effort by difficulty; Antigravity uses only Gemini, and can be widened to its other built-in models or external models from Model Hub. (3) With the main switch off, Codex and Antigravity choose the subagent model and reasoning effort themselves.',
+  'Codex 账号失效后可切换账号继续对话':
+    'Codex: switch accounts and continue when an account stops working',
+  '修复 Codex 会话所在的账号无法使用时不能继续对话的问题：①账号登录失效或已停用时，错误提示中可选择「切换账号继续」；②账号删除后，其会话在下次发送消息时自动切换至其他可用账号，删除前会显示受影响的会话数量；③在已有会话中选择模型中心的模型后，会话随之切换，不再沿用原账号；④登录失效的账号在设置中显示「登录已失效」，不再显示为已达用量上限。':
+    'Fixes Codex chats that couldn’t continue when their account stopped working. ① When an account is signed out or turned off, the error now offers “Switch account and continue”. ② After an account is deleted, its chats move to another available account the next time you send a message, and the delete prompt shows how many chats are affected. ③ Choosing a Model Hub model in an existing chat now moves the chat instead of staying on the original account. ④ Signed-out accounts are shown as such in Settings, instead of as having reached their usage limit.',
+  'Antigravity 的 Gemini 对话可以更长':
+    'Longer Gemini conversations in Antigravity',
+  'Antigravity 中 Gemini 模型的自动压缩点上限放开至接近模型的原生窗口：Gemini 4 由 512k 提高到 786k，Gemini 3.8 Flash 由 256k 提高到 917k，默认为最大值。对话越长，每条消息的响应越慢、消耗的额度越多，可在上下文占用条上向左拖动滑块调低；此前已调整过滑块的，压缩点按原比例随之提高。Claude 模型与外接模型不变。':
+    'The auto-compact limit for Gemini models in Antigravity is now close to each model’s native window: Gemini 4 goes from 512k to 786k and Gemini 3.8 Flash from 256k to 917k, set to the maximum by default. Longer conversations respond more slowly and use more quota per message; drag the slider on the context bar to the left to lower the limit. If you had already moved the slider, its point rises in proportion. Claude models and external models are unchanged.',
+  '修复损坏的图片可能使服务器退出的问题':
+    'Fixed damaged images causing the server to exit',
+  '①修复文件夹中含有多张损坏的图片时，服务器可能意外退出、中断所有进行中的对话的问题：图片改在独立进程中处理，个别图片出错不再影响其他功能；图片处理组件同步更新。②因服务器繁忙而未能生成的缩略图，几分钟后自动重试，不再需要重启服务器才能恢复。':
+    '1) Fixed an issue where a folder with several damaged images could make the server exit and interrupt every running conversation: images are now processed in separate processes, so one bad file no longer affects anything else, and the image library has been updated. 2) Thumbnails that could not be made because the server was busy are retried after a few minutes, without restarting the server.',
   '修复大会话卡顿、下载残缺等一批反馈问题':
     'Fixes for large sessions, truncated downloads and other reported issues',
   '①大会话：记录很大的 Claude 与 Antigravity 对话不再拖慢整个服务，达到 200 MB 时建议新建会话。②模型：子 agent 指定的模型不可用时直接报错，不再改用主模型，卡片标出实际使用的型号；官方 OpenAI 的新型号可同时使用工具与推理。③会话树：其他 agent 的子会话删除后不再残留在侧栏，也可手动移出。④Media Studio：图像、视频等可分别限制并发，可开启等待队列（默认关闭）；超时、断网或重启后，已提交的任务可继续查询，不会重复提交。⑤审批：插件可要求操作由本人批准，默认开启，可在 设置 › 协作 关闭「敏感操作须本人批准」。⑥插件可使用 Antigravity；助手与插件可开启后台会话，不进入最近列表、不推送通知，在侧栏「后台」分组查看，可在 设置 › 协作 关闭。⑦其他：桌面客户端下载大文件会核对完整并断线续传；手机操作员的步数上限可调；内置浏览器不再残留进程；服务器升级后，手机可正常检测到新版 App；自行安装的 Codex 版本更高时优先使用。':

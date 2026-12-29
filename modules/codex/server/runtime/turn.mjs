@@ -335,6 +335,7 @@ function createTurn(server, { threadId, signal, onText, onCommentary, onMidMessa
     finish: (status = 'completed', extraError = '') => {
       if (turn.done) return;
       turn.done = true;
+      turn.over.abort();
       clearTimeout(turn.killTimer);
       clearTimeout(turn.interruptTimer);
       if (signal) signal.removeEventListener?.('abort', turn.abort);
@@ -372,6 +373,7 @@ function createTurn(server, { threadId, signal, onText, onCommentary, onMidMessa
     killTimer: null,
     interruptTimer: null,
     releaseRequestHandler: null,
+    over: new AbortController(),   // 这一轮怎么结束的都算（做完、停止、进程没了）：只为它跑的活据此收工
   };
   return { turn, result };
 }
@@ -439,6 +441,10 @@ export class CodexAppServer extends AppServerClient {
     if (turn.onNotification) { try { turn.onNotification(method, params); } catch {} }
 
     switch (method) {
+      case 'turn/started':
+        // 停得太早：打断赶在 Codex 真正开轮之前到，会被它空收。这时补一次
+        if (turn.aborted) this._requestRaw('turn/interrupt', { threadId: params.threadId, turnId: params.turn?.id || turn.turnId }, 10_000).catch(() => {});
+        break;
       case 'item/agentMessage/delta':
         turn.emitMessage(params.itemId, params.delta || '');
         break;
@@ -465,6 +471,8 @@ export class CodexAppServer extends AppServerClient {
           parts.forEach((part, index) => turn.emitCompletedReasoning(item.id, index, part || ''));
         }
         const event = toolEvent(item);
+        // 压缩条目自己不带状态，开始和完成长得一样：不标出来，刚开始压就会被当成压完了
+        if (event?.kind === 'compaction') event.status = method === 'item/started' ? 'inProgress' : 'completed';
         if (event && turn.onTool) {
           turn.noteActivity?.();
           try { turn.onTool(event); } catch {}

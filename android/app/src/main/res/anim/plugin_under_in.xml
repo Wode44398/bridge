@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 插件页退出时底下的主界面：从 -20% 视差位回到原位，时长与曲线和 plugin_exit 一致。 -->
+<translate xmlns:android="http://schemas.android.com/apk/res/android"
+    android:fromXDelta="-20%p" android:toXDelta="0"
+    android:duration="380"
+    android:interpolator="@anim/plugin_ease_close" />

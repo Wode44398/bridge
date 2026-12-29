@@ -217,7 +217,14 @@ IPC（`preload.cjs` 的 `BridgeDesktop.serverSetup`）：
 - 客户端问它连着的服务端（`/d/<设备令牌>/client/version`）；服务端读发版目录 `client-dist\latest.json`，
   没有自己的发版目录（第三方服务器、本机服务端）就问上游公开发布清单（bridge 仓 `src/runtime/client-release.mjs`）。
 - 下载先试清单里的镜像（GitHub Release / OSS），失败再退回服务端；并发分块 + 断点续传（`update-download.cjs`），
-  下完校验 SHA-256，用 Inno `/VERYSILENT` 覆盖安装，装前先把本机服务端的 node 树杀干净（再加安装器自带的 `kill-stale.ps1` 双保险）。
+  下完校验 SHA-256，用 Inno 覆盖安装（用户守在窗口前点的用 `/SILENT`，露出进度；没人看着的用 `/VERYSILENT`），装前先把本机服务端的 node 树杀干净（再加安装器自带的 `kill-stale.ps1` 双保险）。
+- 覆盖安装要么装成，要么回到完整的旧版（`installer/bridge-client.iss`）：
+  - 清场后逐个查随包文件有没有被占用，占着就以退出码 7 退出，什么都没动过；
+  - 装前给随包的每个文件在 `{app}\.previous` 留一个硬链接（Inno 回滚不还原被覆盖和 `[InstallDelete]` 删掉的文件），装成才删；
+    中止、取消、出错由 `DeinitializeSetup` 逐个放回；断电留下的由下次安装先还原，还原不完就不装；
+  - `version.json` 是完成标记：快照做好后先删它，`[Files]` 里最后一个才写它。它在就是完整的一版，所以它必须排在最后；
+  - 安装期间 `kill-stale.ps1 -GuardPid` 收掉用户又点开的旧壳，免得它锁住 exe 逼安装中止。
+  - 回归是 `installer/upgrade.test.mjs`（真编、真装，要 Inno Setup 6），`make-installer.ps1` 出包前自动跑。
 - 更新状态落在 `updates\state.json`，只用于展示；「有没有下载 / 安装在跑」只看主进程内存里的标记（`update-gate.cjs` 的 `updateBusy`）。
   启动时 `reconcileInstall` 按 `leftoverState` 对账：上个进程留下的「进行中」一律回到静止状态，已下载的分块保留，再点即续传。
   状态从点下「下载」起就是 `downloading`（含查版本、校验本地主包；手上已有可装的包时保持 `ready`），设置页据此区分「还没开始」与「失败」。

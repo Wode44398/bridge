@@ -14,6 +14,7 @@
 // 混在一起的话，管理员对话的正文会被写进用户文件夹里的索引文件。
 
 import path from 'node:path';
+import { stripAttachmentMentions } from './user-media.mjs';
 import { promises as fsp } from 'node:fs';
 import { normQuery, findInEntry } from '@bridge/core/runtime/session-search.mjs';
 import { agyDataDirsOf } from './acp/index.mjs';
@@ -60,7 +61,7 @@ export function transcriptPaths(sessionId, dirs = []) {
 export function userRequestText(raw) {
   const s = String(raw || '');
   const m = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/.exec(s);
-  if (m) return m[1];
+  if (m) return stripAttachmentMentions(m[1]);
   return s.replace(/<([A-Z][A-Z0-9_]*)>[\s\S]*?<\/\1>/g, '');
 }
 

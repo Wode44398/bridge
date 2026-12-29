@@ -18,7 +18,7 @@ import * as claudeQuick from '../claude-quick.mjs';
 import { collectDeliverables, deliverAnywhere, deliverNav, deliverRoots, isInside, resolveDeliverPath, streamArtifactFile, streamFolderZip, transcriptCwds } from '../runtime/deliverables.mjs';
 import { isHtmlFile, respondHtmlSite } from '../runtime/html-site.mjs';
 import { sanitizeName } from '../runtime/paths.mjs';
-import { chatRefMarkdown, cleanRefTurns, trimRefTitle, writeChatRef } from '../runtime/chat-ref.mjs';
+import { chatRefMarkdown, cleanRefTurns, refCountLine, trimRefTitle, writeChatRef } from '../runtime/chat-ref.mjs';
 import { getLiveGens, findGenBySession, bridgeSessions, routineSessions, pluginSessions, isBackgroundSession, clearBackgroundSession } from '../runtime/gen.mjs';
 import { backgroundOn } from '../runtime/background-session.mjs';
 import { leaveBackground, splitBackground } from '../runtime/claude-background.mjs';
@@ -897,10 +897,10 @@ export function registerSessionRoutes(router, { authOk, identify }) {
     try {
       const msgs = await readSessionMessages(p.file, { cutAfterUuid: pendingRewindAnchor(id) });
       if (!msgs.length) { res.writeHead(422, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: '此对话暂无内容' })); return; }
-      const given = trimTitle(String(parsed.title || '').replace(/\s+/g, ' ').trim());
-      const title = given || trimTitle(await readSessionTitle(p.file)) || ('会话 ' + id.slice(0, 8));
+      // 先过 trimTitle：首条消息原文里的附件注入段（带绝对路径）和会话信封不能进标题
+      const title = trimRefTitle(trimTitle(parsed.title)) || trimRefTitle(trimTitle(await readSessionTitle(p.file))) || ('会话 ' + id.slice(0, 8));
       const lines = sessionMarkdown(msgs, {
-        id, title, at: new Date(), source: 'claude-bridge 引用对话',
+        id, title, at: new Date(), source: 'claude-bridge 引用对话', meta: [refCountLine(msgs.length)],
         note: '这是用户从另一段对话里拖过来的【引用】，下面是那段对话的完整记录（只含双方正文，工具调用过程已略去）。'
           + '把它当作这次对话的背景材料，结合用户这条消息作答；用户没问到的部分不必复述。',
       });

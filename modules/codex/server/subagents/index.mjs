@@ -1,4 +1,5 @@
 // 子智能体（Codex 自己派生的子线程）：列表、转录、实时流，都是只读。
+// 派到模型中心的（ext-agents/）是另一个进程里的线程，名册照台账给，转录同一套。
 // 子线程不在会话台账里：沿 Codex 记的父线程一路往上，到得了调用者拥有的会话才算他的（descends）。
 
 import { ID_RE } from '@bridge/core/jsonfile.mjs';
@@ -6,6 +7,9 @@ import { sseWrite, startHeartbeat, writeSseHeaders } from '@bridge/core/runtime/
 import { threadOf } from '../threads/ops.mjs';
 import { ownsThread } from '../ownership.mjs';
 import { touch } from '../pool/hosts.mjs';
+import { HUB_ID, hubThreadRoute } from '../hub/provider.mjs';
+import { agentPath, extAgent, extAgentsOf } from '../ext-agents/ledger.mjs';
+import { listAppServers } from '../runtime/instances.mjs';
 import { pastRoutes } from './homes.mjs';
 import { slimTurn } from './slim.mjs';
 
@@ -98,12 +102,26 @@ export async function rowsInPast(server, sessionId) {
   return last && !server.ready && !active(last) ? last : rowsIn(server, sessionId);
 }
 
+/** 派到模型中心的那几个，形状同 agentRow。状态在台账里，不为看名册把那个进程拉起来。 */
+function externalRows(ctx, sessionId) {
+  const list = extAgentsOf(ctx, sessionId);
+  const server = list.length ? listAppServers().find((s) => s.id === HUB_ID) : null, asks = new Set([...(server?.serverRequests?.values() || [])].map((r) => r.threadId));
+  return list.map((a) => {
+    const on = a.status === 'running';
+    return {
+      id: a.id, parentId: sessionId, depth: 1, path: agentPath(a.name), nick: '', role: '', model: a.model, effort: a.effort,
+      status: on && asks.has(a.id) ? 'waiting' : a.status,
+      createdAt: a.at, updatedAt: a.updatedAt, startedAt: on ? a.startedAt : 0, step: on ? server?.agentLive?.step(a.id) || null : null,
+    };
+  });
+}
+
 /** 一个会话派出的全部子智能体（含子智能体再派出的），按建立先后。 */
 export async function listAgents(ctx, { session } = {}) {
   const t = threadOf(ctx, session);
   const [here, ...past] = await Promise.all([rowsIn(t.server, t.sessionId), ...pastRoutes(ctx, t).map((r) => rowsInPast(r.server, t.sessionId).catch(() => []))]);
   const agents = new Map();
-  for (const a of [...here, ...past.flat()]) if (!agents.has(a.id)) agents.set(a.id, a);
+  for (const a of [...here, ...past.flat(), ...externalRows(ctx, t.sessionId)]) if (!agents.has(a.id)) agents.set(a.id, a);
   return { agents: [...agents.values()].sort((a, b) => a.createdAt - b.createdAt) };
 }
 
@@ -124,6 +142,10 @@ async function descends(ctx, server, agent) {
 async function serverOfAgent(ctx, { session, agent }) {
   const t = threadOf(ctx, session);
   const id = String(agent || '');
+  if (extAgent(ctx, id)) {
+    const server = hubThreadRoute(ctx)?.server;
+    if (server) return { id, server };
+  }
   for (const { server } of ID_RE.test(id) ? [t, ...pastRoutes(ctx, t)] : []) {
     touch(server.id);
     if (await descends(ctx, server, id)) return { id, server };

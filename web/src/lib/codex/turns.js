@@ -15,7 +15,7 @@
 //   mid      中途助手消息（异步提问 / 阶段答复 / 后面又继续工作或被插话打断的回复）：{ itemId, text, delivery, questions }
 //   think    思考摘要：{ text, part }（一个 reasoning 条目一行，排在它发生的位置；part = 正在写第几段）
 //   steer    你插的话：{ text }；会话协作转来的消息也是这一种，多带 relay:true（见下面 relayRow）
-//   compact  已压缩上下文
+//   compact  压缩上下文：{ status:'run'|'ok' }，在压时由前沿写，压完才在记录里留一行；没压成的不留（Codex 的历史里也没有）
 //   image    看了 / 生成了一张图：{ path, gen }
 //   review   审查模式进出：{ phase, text }
 //   note     提醒：{ tone:'info'|'warn'|'err', code, data }（换模型、警告、换号、额度、自动审查）
@@ -25,6 +25,7 @@ import { relayView, fromOf } from '../collabRelay.js';
 import { relayItems, reportsForTurns, sentItem } from '../collab/relayCore.js';
 import { voiceMsOfName } from './voice/level.js';
 import { askReplyOf } from './ask-reply.js';
+import { continueOf, FAILED_TAIL } from './continue.js';
 
 let seq = 0;
 const key = () => 'k' + (++seq).toString(36) + Math.random().toString(36).slice(2, 6);
@@ -34,6 +35,8 @@ export function newTurn({ text = '', attachments = [], live = false, id = null }
     key: key(),
     id,
     lastId: id,
+    root: '',                   // 接着跑没跑成的那一轮时：那一轮的编号
+    cont: null,                 // 历史里读到的、接在前一轮后面的那一段：{ why, moved }（continue.js）
     user: { text, attachments },
     rows: [],
     thinking: '',
@@ -274,7 +277,8 @@ export function applyTool(turn, tool) {
     case 'review':
       return upsert(turn, { kind: 'review', id: tool.id, phase: tool.phase || 'enter', text: tool.review || '' });
     case 'compaction':
-      return upsert(turn, { kind: 'compact', id: tool.id });
+      // 历史里只有压完的，不带状态
+      return upsert(turn, { kind: 'compact', id: tool.id, status: tool.status ? cmdStatus(tool.status) : 'ok' });
     default:
       return null;
   }
@@ -394,9 +398,23 @@ export function applyCommentary(turn, itemId, text) {
 }
 
 const movedBy = (e) => ({ because: e.because || '', crossed: e.crossed || '', chose: e.chose || '', back: e.back || '', own: !!e.own, label: e.label || '' });
-/** 历史里的一轮：侧车记着成员这一轮换过号，补回那几行 */
+/**
+ * 历史里的一轮：侧车记着这一轮换过号，补回那几行。跑到一半换的，joinTurns 已经在换的地方留了一行（只是不知道换到了谁），
+ * 照先后填上；其余是开跑前换的，放在最前面。
+ */
 function addSwitches(turn, list) {
-  if (Array.isArray(list)) turn.rows.unshift(...list.map((e, i) => ({ kind: 'note', id: 'n:switch:h' + i, code: 'switch', tone: 'info', data: { from: '', to: e.to || '', reason: 'member', ...movedBy(e) } })));
+  if (!Array.isArray(list)) return;
+  const data = list.map((e) => ({ from: '', to: e.to || '', reason: e.reason || 'member', ...(e.reason ? {} : movedBy(e)) }));
+  const holes = turn.rows.filter((r) => r.code === 'switch' && !r.data.to), late = data.splice(Math.max(0, data.length - holes.length));
+  late.forEach((d, i) => { holes[holes.length - late.length + i].data = d; });
+  turn.rows.unshift(...data.map((d, i) => ({ kind: 'note', id: 'n:switch:h' + i, code: 'switch', tone: 'info', data: d })));
+}
+
+/** 哪个号因为什么没跑成 → 提醒卡认的 limit（同实时 error 事件的）；和账号无关的回 null。stuck = 侧车记的，没有就看 Codex 自己的错误分类。 */
+function limitOf(info, stuck = null) {
+  const why = stuck?.why || (info === 'usageLimitExceeded' ? 'limit' : info === 'unauthorized' ? 'auth' : '');
+  if (!why) return null;
+  return { accountId: stuck?.accountId || '', until: stuck?.until || null, switched: false, past: true, ...(why === 'auth' ? { kind: 'auth' } : {}), ...(stuck?.accountId === 'hub' ? { reason: 'hub' } : {}) };
 }
 
 function note(turn, code, data = {}, tone = 'info') {
@@ -446,8 +464,10 @@ export function applyEvent(turn, ev) {
       if (ev.adopted) turn.adopted = true;
       return out;
     case 'turn':
-      // resumed：答完提问续上的，还是同一轮。id 认第一段（回退、侧车都按它），lastId 是 Codex 此刻在跑的那段（插话、打断按它）
+      // resumed：答完提问、中途换号续上的，还是同一轮。id 认第一段（回退、侧车都按它），lastId 是 Codex 此刻在跑的那段（插话、打断按它）
       if (ev.turnId) { if (!ev.resumed || !turn.id) turn.id = ev.turnId; turn.lastId = ev.turnId; }
+      if (ev.root) turn.root = ev.root;
+      if (ev.resumed) dropCompacting(turn);   // 上一段压到一半断的，不会再有完成通知
       return out;
     case 'text':
       if (turn.answer && ev.itemId && turn.answerId && ev.itemId !== turn.answerId) turn.answer += '\n\n';
@@ -495,7 +515,10 @@ export function applyEvent(turn, ev) {
       turn.diff = parseTurnDiff(ev.diff);
       return out;
     case 'compacted':
-      out.row = upsert(turn, { kind: 'compact', id: 'compact:' + (ev.turnId || turn.rows.length) });
+      // 旧版 Codex 除了条目还会再报一次：认到同一行上，别画出两行
+      out.row = turn.rows.findLast((r) => r.kind === 'compact' && r.status === 'run') || (lastRow(turn)?.kind === 'compact' ? lastRow(turn) : null);
+      if (out.row) out.row.status = 'ok';
+      else out.row = upsert(turn, { kind: 'compact', id: 'compact:' + (ev.turnId || turn.rows.length), status: 'ok' });
       return out;
     case 'model-rerouted':
       out.row = note(turn, 'rerouted', { from: ev.from || '', to: ev.to || '', reason: ev.reason || '' });
@@ -564,7 +587,7 @@ export function applyEvent(turn, ev) {
 function markWaiting(turn, ev) {
   const itemId = ev.codex?.itemId || ev.toolUseId || ev.qid;
   const cmd = ev.preview?.kind === 'command' ? (ev.preview.command || ev.description || '') : '';
-  if (!cmd || !itemId) return;
+  if (!cmd || !itemId || ev.agent) return;   // 子智能体要跑的命令记在它自己的转录里
   const existing = turn.rows.find((r) => r.id === itemId);
   if (existing) { existing.status = 'wait'; existing.qid = ev.qid; return; }
   turn.rows.push({ kind: 'cmd', id: itemId, cmd: displayCommand(cmd), cwd: ev.preview?.cwd || '', status: 'wait', exit: null, ms: null, out: '', qid: ev.qid });
@@ -607,6 +630,11 @@ export function sameAsLastMid(turn, text) {
   return false;
 }
 
+/** 没压成的不留记录。 */
+function dropCompacting(turn) {
+  if (turn.rows.some((r) => r.kind === 'compact' && r.status === 'run')) turn.rows = turn.rows.filter((r) => r.kind !== 'compact' || r.status !== 'run');
+}
+
 /** 收尾：ev.type 为 done | interrupted | error。 */
 export function finishTurn(turn, ev) {
   turn.live = false;
@@ -626,6 +654,7 @@ export function finishTurn(turn, ev) {
     turn.status = 'error';
     turn.error = { message: String(ev.message || ''), limit: ev.limit || null, status: ev.status || '' };
   }
+  if (ev.type !== 'done') dropCompacting(turn);
   for (const r of turn.rows) {
     if (r.status === 'run' || r.status === 'wait') r.status = ev.type === 'done' ? 'ok' : 'stop';
     if (r.states) for (const k of Object.keys(r.states)) if (r.states[k] === 'run') r.states[k] = r.status;
@@ -636,13 +665,14 @@ export function finishTurn(turn, ev) {
 
 /** 统计一组工作记录行：用了多久、几条命令、改了几个文件、增删行数（单段 / 整轮共用）。 */
 export function rowsSummary(rows = [], { diff = null, ms = null } = {}) {
-  let commands = 0, explored = 0, tools = 0, moved = null;
+  let commands = 0, explored = 0, tools = 0, moved = null, compacted = false;
   const agents = new Set();
   const files = new Map();
   for (const r of rows || []) {
     if (r.kind === 'cmd' && r.status !== 'deny') commands++;
     else if (r.kind === 'explore') explored += r.items.length;
     else if (r.kind === 'tool' || r.kind === 'mcp' || r.kind === 'web') tools++;
+    else if (r.kind === 'compact') compacted = true;
     else if (r.kind === 'agent' && r.act === 'started') agents.add(r.threads[0]);
     else if (r.code === 'switch' && r.data?.reason === 'member') moved = r.data;   // 成员换了号：收起来以后也要看得到换到了谁的
     else if (r.kind === 'edit') for (const f of r.files) {
@@ -655,7 +685,7 @@ export function rowsSummary(rows = [], { diff = null, ms = null } = {}) {
   // 整轮 diff 是准的（多次编辑同一文件时逐次相加会重复算）：有就以它为准
   if (diff?.files?.length) list = diff.files;
   const a = list.reduce((s, f) => s + f.a, 0), d = list.reduce((s, f) => s + f.d, 0);
-  return { commands, explored, tools, files: list, a, d, ms, ...(moved ? { moved } : {}), ...(agents.size ? { agents: agents.size } : {}) };
+  return { commands, explored, tools, files: list, a, d, ms, ...(moved ? { moved } : {}), ...(compacted ? { compacted } : {}), ...(agents.size ? { agents: agents.size } : {}) };
 }
 
 /** 收起来那一行要写的：用了多久、几条命令、改了几个文件、增删行数。 */
@@ -768,7 +798,10 @@ export function toolFromItem(item) {
       return { kind: 'file_change', id: item.id, status: item.status, changes: item.changes };
     case 'mcpToolCall':
       return { kind: 'mcp', id: item.id, status: item.status, server: item.server, tool: item.tool, error: item.error };
-    case 'dynamicToolCall':
+    case 'dynamicToolCall': {
+      // 派到模型中心的子智能体在 Codex 的历史里是一次工具调用，服务端标上了是哪一个；没派成的没有，照工具画
+      const { agent } = item;
+      if (agent) return { kind: 'subagent', id: item.id, activity: agent.again ? 'interacted' : 'started', agentThreadId: agent.id, agentPath: agent.path };
       return {
         kind: /^bridge(?:_|$)/.test(item.namespace || '') ? 'bridge_tool' : 'dynamic_tool',
         id: item.id, status: item.status, namespace: item.namespace, tool: item.tool,
@@ -777,6 +810,7 @@ export function toolFromItem(item) {
         text: dynamicToolText(item.contentItems),
         images: dynamicToolImages(item.contentItems),
       };
+    }
     case 'webSearch':
       return { kind: 'web_search', id: item.id, query: item.query || item.action?.query || '' };
     case 'collabAgentToolCall':
@@ -792,7 +826,7 @@ export function toolFromItem(item) {
     case 'exitedReviewMode':
       return { kind: 'review', id: item.id, phase: 'exit', review: item.review };
     case 'contextCompaction':
-      return { kind: 'compaction', id: item.id };
+      return { kind: 'compaction', id: item.id, ...(item.status ? { status: item.status } : {}) };
     default:
       return null;
   }
@@ -832,6 +866,8 @@ export function turnFromHistory(t) {
       }
       const reply = sawUser ? null : askReplyOf(txt);
       if (reply) { turn.reply = reply; turn.userRaw = txt; sawUser = true; continue; }
+      const cont = sawUser ? null : continueOf(txt);
+      if (cont) { turn.cont = cont; turn.userRaw = txt; sawUser = true; continue; }
       if (!sawUser) { turn.user = { text: txt, attachments: [...userImages(item), ...userAudios(item)] }; sawUser = true; }
       else {
         const attachments = userImages(item);
@@ -879,7 +915,7 @@ export function turnFromHistory(t) {
   if (pendingFinals.length) turn.answerId = pendingFinals[pendingFinals.length - 1].id || '';
   const st = t.status;
   turn.status = st === 'interrupted' ? 'stopped' : st === 'failed' ? 'error' : st === 'inProgress' ? 'exec' : 'done';
-  if (st === 'failed' && t.error) turn.error = { message: String(t.error.message || ''), limit: null, status: '' };
+  if (st === 'failed' && t.error) turn.error = { message: String(t.error.message || ''), limit: limitOf(t.error.codexErrorInfo), status: '' };
   if (!sawUser) turn.adopted = true;
   for (const r of turn.rows) if (r.status === 'run' && st !== 'inProgress') r.status = 'ok';
   return turn;
@@ -888,25 +924,43 @@ export function turnFromHistory(t) {
 const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 
 /**
- * 提问的答复在 Codex 那边是另起的一轮，对用户来说和提问的那一轮是同一轮：并回去，画法与实时一致（提问正文换成「已回答」那一行）。
- * 提问的那一轮还在更早的一页里时先原样留着，翻出来之后再并（loadOlder 会对整串再调一次）。
+ * 提问的答复、没跑成接着跑的，在 Codex 那边是另起的一轮，对用户来说和前一轮是同一轮：并回去，画法与实时一致
+ * （提问正文换成「已回答」那一行；接着跑的地方留一行换号或继续）。还在跑的那一段不并：它由实时事件从头重放，前一轮得留着。
+ * 前一轮还在更早的一页里时先原样留着，翻出来之后再并（loadOlder 会对整串再调一次）。
  */
-export function joinAskReplies(turns) {
+export function joinTurns(turns) {
   const out = [];
   for (const turn of turns) {
     const head = out[out.length - 1];
-    if (!turn.reply || !head) { out.push(turn); continue; }
+    if (!head || !(turn.reply || (turn.cont && !turn.live && turn.status !== 'exec'))) { out.push(turn); continue; }
     if (head.answer) archiveAnswer(head);
-    const from = head.rows.findLastIndex((r) => r.code === 'answered') + 1;
-    const asked = head.rows.slice(from).filter((r) => r.kind === 'mid' && r.questions?.length);
-    head.rows = head.rows.filter((r) => !asked.includes(r));
-    head.rows.push({ kind: 'note', id: 'answered:' + (turn.id || head.rows.length), code: 'answered', tone: 'info',
-      data: { question: String(asked[0]?.questions?.[0]?.title || ''), ...turn.reply, secret: false } }, ...turn.rows);
+    if (turn.reply) {
+      const from = head.rows.findLastIndex((r) => r.code === 'answered') + 1;
+      const asked = head.rows.slice(from).filter((r) => r.kind === 'mid' && r.questions?.length);
+      head.rows = head.rows.filter((r) => !asked.includes(r));
+      head.rows.push({ kind: 'note', id: 'answered:' + (turn.id || head.rows.length), code: 'answered', tone: 'info',
+        data: { question: String(asked[0]?.questions?.[0]?.title || ''), ...turn.reply, secret: false } }, ...turn.rows);
+    } else {
+      const { why, moved } = turn.cont;
+      head.rows.push({ kind: 'note', id: 'cont:' + (turn.id || head.rows.length), code: moved ? 'switch' : 'continued', tone: 'info',
+        data: { from: '', to: '', reason: why === 'limit' ? 'rate-limit' : why || 'picked' } }, ...turn.rows);
+    }
+    head.parts = [...(head.parts || [head.id]), turn.id];
     for (const k of ['answer', 'answerId', 'status', 'endedAt', 'error', 'lastId']) head[k] = turn[k];
     if (turn.planText) head.planText = turn.planText;
     if (turn.attachments.length) head.attachments = [...head.attachments, ...turn.attachments];
   }
   return out;
+}
+
+/**
+ * 实时那一轮从头重放时，已经包含了历史里的 past 这一轮：同一轮撞限额后自动换号接着跑的，Codex 历史里是几轮，
+ * 重放是一整轮（前半段、跟着撞掉的排队消息都在里面）。包含的要从前面拿掉，不然出现两遍。
+ * 只认历史那一轮的开头：单独接着跑的一轮，编号是历史里后面那一段的，它没有你的话，拿掉前面那轮原话就不见了。
+ */
+export function replayed(live, past) {
+  if (!live?.id || past === live || past.key === live.key) return false;
+  return past.id === live.id || live.rows.some((r) => r.kind === 'steer' && r.id === 'queued:' + past.id);
 }
 
 /**
@@ -921,7 +975,7 @@ export function mergeHistory(rawTurns, messages) {
     const m = msgs[i];
     if (m.role !== 'user') continue;
     const reply = msgs[i + 1]?.role === 'assistant' ? msgs[i + 1] : null;
-    side.push({ index: side.length, turnId: reply?.record?.turnId, switches: reply?.record?.switches, text: m.text || '', attachments: m.attachments || [], reply: reply?.text || '', produced: reply?.attachments || [] });
+    side.push({ index: side.length, turnId: reply?.record?.turnId, switches: reply?.record?.switches, stuck: reply?.record?.stuck, text: m.text || '', attachments: m.attachments || [], reply: reply?.text || '', produced: reply?.attachments || [] });
   }
   if (!Array.isArray(rawTurns) || !rawTurns.length) {
     return side.map((s) => {
@@ -935,7 +989,7 @@ export function mergeHistory(rawTurns, messages) {
       return turn;
     });
   }
-  const turns = joinAskReplies(rawTurns.map(turnFromHistory));
+  const turns = joinTurns(rawTurns.map(turnFromHistory));
   let j = 0;
   for (const turn of turns) {
     if (turn.adopted) continue;
@@ -943,7 +997,7 @@ export function mergeHistory(rawTurns, messages) {
     let k = j;
     // 转来的轮没有用户气泡（turn.user.text 为空），拿原文对（侧车里记的也是带前缀的原文）
     const said = turn.userRaw || turn.user.text;
-    while (k < side.length && (side[k].turnId && turn.id ? side[k].turnId !== turn.id : norm(side[k].text) !== norm(said))) k++;
+    while (k < side.length && (side[k].turnId && turn.id ? !(turn.parts || [turn.id]).includes(side[k].turnId) : norm(side[k].text) !== norm(said))) k++;
     if (k >= side.length) continue;
     const s = side[k];
     turn.sideIndex = s.index;
@@ -953,7 +1007,12 @@ export function mergeHistory(rawTurns, messages) {
     addSwitches(turn, s.switches);
     // 停在提问上被停掉的轮，侧车里存的就是提问正文加一句「已停止」：提问已经在记录里了，别再画一遍
     const bare = s.reply.replace(/\n\n\*（任务已停止）\*$/, ''); // i18n-ignore：侧车里的原文
-    if (!turn.answer && s.reply && !sameAsLastMid(turn, bare)) turn.answer = s.reply;
+    if (turn.error) {
+      // 失败原因由提醒卡说。侧车里写的是跑成了的答复，那是换号以后接着跑出来的，记在后面那一轮上，不在这里
+      const said = s.reply.replace(FAILED_TAIL, '');
+      if (!turn.answer && said && said !== s.reply && !sameAsLastMid(turn, said)) turn.answer = said;
+      if (s.stuck) turn.error.limit = limitOf('', s.stuck);
+    } else if (!turn.answer && s.reply && !sameAsLastMid(turn, bare)) turn.answer = s.reply;
   }
   return turns;
 }

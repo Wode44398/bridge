@@ -58,6 +58,7 @@ export function summaryLine(status, sum) {
   else if (status === 'error') { parts.push(t('发生错误')); if (dur) parts.push(t('用时 {d}', { d: dur })); }
   else if (dur) parts.push(t('用时 {d}', { d: dur }));
   if (sum.moved) parts.push(movedText(sum.moved));
+  if (sum.compacted) parts.push(t('已压缩上下文'));
   if (sum.commands) parts.push(t('{n} 条命令', { n: sum.commands }));
   if (sum.tools) parts.push(t('{n} 次工具调用', { n: sum.tools }));
   if (sum.agents) parts.push(t('{n} 个子智能体', { n: sum.agents }));
@@ -250,6 +251,8 @@ export function toolView(row) {
       return Object.assign(v, { ico: 'pr', verb: t('已处理拉取请求'), obj: clip(a.title || a.number || tool, 60) });
     case 'sessions':
       return Object.assign(v, { ico: 'msg', verb: t('已联系其他会话'), obj: clip(a.title || a.name || a.session || a.to || tool, 60) });
+    case 'agents':   // 查得到是哪一个的画成子智能体那一行；到这里的没派成，或者记录已随原对话删掉
+      return Object.assign(v, { ico: 'bolt', verb: row.status === 'fail' ? t('子智能体启动失败') : t('已启动子智能体'), obj: clip(a.task_name || a.model, 60) });
     case 'project':
       return Object.assign(v, { ico: 'folder', verb: t('已查看项目'), obj: clip(a.name || a.path || tool, 60) });
     case 'plugins':
@@ -339,15 +342,24 @@ export function reviewOf(review) {
 /* ---------------- 换号 ---------------- */
 
 /**
- * 额度用完时能换到哪个号：没停用、登录好了、不在冷却、不是刚撞线的那个。先按号池里的顺序。
+ * 额度用完、登录失效、原账号不能用了时能换到哪个号：没停用、没冻结、登录好了、不在冷却、不是出问题的那个。
+ * 当前账号优先（用户多半刚手动切过去），再按号池里的顺序。本机登录的那份可能和池里某个号是同一个 ChatGPT 账号，额度是同一份：
+ * 其中一份用尽了，另一份也不给；因为别的原因（登录失效、停用）换的，和原账号相同的那份排最后。quota = 是因为额度用尽。
  * 进沙箱的成员（pool.boxed）名单里有服务器的也有他自己的：先在同一边找，这一边没有了才给另一边，按钮上写明换到谁的。
  */
-export function pickAccount(pool, fromId, now = Date.now()) {
+export function pickAccount(pool, fromId, now = Date.now(), { quota = false } = {}) {
   const list = Array.isArray(pool?.accounts) ? pool.accounts : [], cold = (c) => !!c && (!c.until || toMs(c.until) > now);
-  const fit = list.filter((a) => a && a.id && a.id !== fromId && a.id !== 'hub' && !a.disabled && !a.pending && a.loggedIn !== false && !cold(a.cooling));
-  if (!pool?.boxed) return fit[0] || null;
-  const own = !!list.find((a) => a?.id === fromId)?.own, ok = fit.filter((a) => !a.frozen && !cold(a.limits?.cooling));
-  return ok.find((a) => !!a.own === own) || ok[0] || null;
+  const fit = list.filter((a) => a && a.id && a.id !== fromId && a.id !== 'hub' && !a.disabled && !a.pending && !a.frozen && a.loggedIn !== false && !cold(a.cooling));
+  const from = list.find((a) => a?.id === fromId);
+  if (!pool?.boxed) {
+    const twin = (a) => (from?.sameAsLocal ? a.id === 'local' : fromId === 'local' && !!a.sameAsLocal);
+    const out = (a) => !!a && cold(a.cooling) && a.cooling.reason !== 'auth', local = list.find((a) => a?.id === 'local');
+    const live = fit.filter((a) => !(a.id === 'local' ? list.some((b) => b?.sameAsLocal && out(b)) : a.sameAsLocal && out(local))), rest = live.filter((a) => !twin(a));
+    return rest.find((a) => a.id === pool?.activeId) || rest[0] || (quota ? null : live[0]) || null;
+  }
+  const own = !!from?.own, ok = fit.filter((a) => !cold(a.limits?.cooling));
+  // 从模型中心出来（fromId 是 hub）：不属于哪一边，用他选着的那个，不能替他挑到服务器的账号上
+  return (fromId === 'hub' && ok.find((a) => a.id === pool.activeId)) || ok.find((a) => !!a.own === own) || ok[0] || null;
 }
 
 /** 收起那一行里带的半句：成员这一轮换到了谁的账号上 */
@@ -367,8 +379,12 @@ export function switchText(d, to) {
     const where = d.own ? name : to;
     return reason ? t('{reason}，已切换至「{to}」继续运行', { reason, to: where }) : t('已切换至「{to}」继续运行', { to: where });
   }
+  if (!to) return d?.reason === 'rate-limit' ? t('额度已用尽，已切换账号继续运行') : d?.reason === 'auth' ? t('原账号登录已失效，已切换账号继续运行') : t('已切换账号继续运行');
   if (d?.reason === 'rate-limit' || !d?.reason) return t('额度已用尽，已切换至 {to} 继续运行', { to });
-  return d.reason === 'frozen' ? t('原账号已被冻结，已切换至 {to} 继续运行', { to }) : t('已切换至 {to} 继续运行', { to });
+  if (d.reason === 'frozen') return t('原账号已被冻结，已切换至 {to} 继续运行', { to });
+  if (d.reason === 'removed') return t('原账号已被移除，已切换至 {to} 继续运行', { to });
+  if (d.reason === 'auth') return t('原账号登录已失效，已切换至 {to} 继续运行', { to });
+  return t('已切换至 {to} 继续运行', { to });
 }
 
 const toMs = (v) => {

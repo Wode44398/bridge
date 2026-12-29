@@ -397,13 +397,13 @@ function scanChain(file) {
 
 // 会话 → Markdown（导出 / 引用对话共用）：front matter + 标题 + 一句说明 + 逐条「你 / Claude」正文。
 // 用户消息带过的附件只列名字（路径不出服务器，读的人也用不上）；引用过的对话标成「引用了对话《…》」。
-export function sessionMarkdown(msgs, { id, title, at = new Date(), source = '', note = '' }) {
+export function sessionMarkdown(msgs, { id, title, at = new Date(), source = '', note = '', meta = [] }) {
   const lines = ['---'];
   if (source) lines.push('source: ' + source);
   lines.push('session_id: ' + id);
   lines.push('exported: ' + at.toISOString());
   lines.push('title: ' + String(title).replace(/\n/g, ' '));
-  lines.push('---', '', '# ' + title, '');
+  lines.push(...meta, '---', '', '# ' + title, '');
   if (note) lines.push('> ' + note, '');
   for (const m of msgs) {
     lines.push(m.role === 'user' ? '**你：**' : '**Claude：**', '');

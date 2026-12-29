@@ -3,7 +3,7 @@
 // 设置每人一份：能用 Antigravity 的成员改自己的「新对话默认、对话、工具、会话」；服务器的账号、MCP 服务器、插件、进程都是主机上那个 agy 的事，只给管理员。
 // 成员在「账号」里只看得到自己登录的：键和管理员的账号池相同（ext/agy/pool.svelte.js 分流），所以那两页多数行两边共用
 import { t, tc } from '../../lib/i18n.js';
-import { admin, agentCommon, agentSetup, usable } from './make.js';
+import { admin, agentCommon, agentSetup, shell, usable } from './make.js';
 
 /** @type {import('./types').Cond} */
 const on = { agent: 'agy' };
@@ -27,7 +27,7 @@ const pages = [
     sections: [
       { id: 'setup', owner: 'server', when: [admin], rows: agentSetup('agy', { page: 'agents/agy/account-new' }, [], t('使用 Google 账号登录')) },
       { id: 'common', title: t('常用'), when: [use], rows: [agentCommon('agy', ['agy.defaultMode', 'agy.defaultProjectId', 'agy.theme', 'agy.fontSize'])] },
-      { id: 'all', when: [use], rows: [{ type: 'panel', id: 'agy.pages', panel: 'AgentPages', uses: ['agyPrompt.count'], props: { page: 'agents/agy', values: { 'agents/agy/accounts': 'agyPool.count', 'agents/agy/prompt': 'agyPrompt.count', 'agents/agy/sessions': 'agy.hidden' } } }] },
+      { id: 'all', when: [use], rows: [{ type: 'panel', id: 'agy.pages', panel: 'AgentPages', uses: ['agyPrompt.count', 'agyDispatch.state'], props: { page: 'agents/agy', values: { 'agents/agy/accounts': 'agyPool.count', 'agents/agy/prompt': 'agyPrompt.count', 'agents/agy/dispatch': 'agyDispatch.state', 'agents/agy/sessions': 'agy.hidden' } } }] },
     ] },
 
   sub('accounts', tc('page', '账号'), { owner: 'server', hero: 'accounts', wet: 'agyPool.quotaWide',
@@ -119,6 +119,18 @@ const pages = [
         ] },
       ] },
     ] }),
+
+  sub('dispatch', t('子代理调用策略'), { owner: 'account', width: 'wide', when: [on, use, shell],
+    sections: [{ id: 'main', rows: [
+      { type: 'panel', id: 'agyDispatch.policy', panel: 'Dispatch', props: { agent: 'agy' }, find: [
+        { row: 'agyDispatch.pool', label: t('可用模型') },
+        { row: 'agyDispatch.scope', label: t('生效范围') },
+        { row: 'agyDispatch.strategy', label: t('策略') },
+        { row: 'agyDispatch.tiers', label: t('四档落点') },
+        { row: 'agyDispatch.chart', label: t('性价比图') },
+        { row: 'agyDispatch.note', label: t('口述备注') },
+      ] },
+    ] }] }),
 
   sub('tools', t('工具'), {
     sections: [

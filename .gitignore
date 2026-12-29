@@ -220,6 +220,8 @@ crashdumps/
 /dispatch-chart/
 /dispatch-policy.json
 /dispatch-policy.dimensio.json
+/dispatch-policy.codex.json
+/dispatch-policy.agy.json
 /plugin-sessions.json
 /background-sessions.json
 /plugins.json.bak-*

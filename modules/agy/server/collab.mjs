@@ -40,6 +40,7 @@ import { agyWording } from './mcp/wording.mjs';
 import { sourceOfEnvelope } from '@bridge/core/runtime/session-family/envelopes.mjs';
 import { agyNeedMeta } from './collab-step.mjs';
 import { userOnlyCard } from './mcp/approval.mjs';
+import { agyAutoTier } from './dispatch.mjs';
 import { CAPABILITIES } from '@bridge/core/config/capabilities.mjs';
 
 // 会话元数据（侧车表 sessions-meta.json）。scope = 协作内核一次汇总的记忆化作用域（presence.mjs summaryScope，可无）：
@@ -268,10 +269,11 @@ function agyCollabWrite() {
       return { title: titleOf(ctx, sid) || title, running: !!liveGen(ctx, sid), messages };
     },
     // 可选的模型与思考档（collab.agents 用）：agy 报过的配置项（进程缓存的目录），还没拿到就用静态表。
-    // agy 没有按难度的档位阶梯（没有 autoTier）：auto:<档> 由内核按默认模型 + 按难度取的思考档开（collab/models.mjs）
     models(ctx) {
       return agyModelChoices(ctx);
     },
+    // auto:<档>：子代理调用策略的「发起新会话」范围开着才有落点，没开由内核按默认模型 + 按难度取的思考档开（collab/models.mjs）
+    autoTier: agyAutoTier,
     // 模型 / 档位按 agy 的口径认：认不出的丢掉、在 note 里说一声。
     // 思考档的可选集随模型变，目录里那份只是最近碰过的那个会话的模型的（只认它的话，给 Carbon 的目录认 xhigh 会把「换成 Hydrogen + xhigh」整个拒掉）：
     // 再并上静态表里的全部档位；目标模型到底给不给这一档，由开会话 / configure 时按那个会话自己的配置项把关

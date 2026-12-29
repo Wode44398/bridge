@@ -1,6 +1,6 @@
 // 上下文占用与自动压缩点（开口仪表弹层下半）。
 //   新对话还没发第一条消息时，按眼下的目标、型号与提示词预设取预计占用（POST /api/agy/draft-context）；
-//   压缩点存在 Antigravity 设置里（compactFrac，占官方压缩线的比例，null = 官方那条线，也是最大值），只有主机账号能调。
+//   压缩点存在 Antigravity 设置里（compactFrac，占整条压缩线的比例，null = 不提前，也是最大值；线有多长由服务端 compact.mjs 定），只有主机账号能调。
 import { ui } from '../state.svelte.js';
 import { showToast } from '../toast.svelte.js';
 import { t, tr } from '../i18n.js';

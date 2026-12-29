@@ -47,6 +47,7 @@ import {
 } from './router.mjs';
 import { serveByok, patchModelCatalog, scrubForGoogle, noteCatalogServed } from '../byok/index.mjs';
 import { applyCompactLimits } from '../compact.mjs';
+import { noteSubagentModels } from '../subagent-models.mjs';
 import { controlCacheKind, controlCacheKey, readControlCache, storeControlCache, controlCacheStatus, _resetControlCacheForTest } from './control-cache.mjs';
 
 const DEBUG = process.env.BRIDGE_AGY_UPSTREAM_DEBUG === '1';
@@ -85,6 +86,16 @@ function doFetch(url, init = {}, { fresh = false } = {}) {
 // 54、86 秒。卡死那种（2026-12-14 实测：请求发进一条在代理那头已断、却没回断开的连接）会一声不吭等满 undici 的 300 秒上限，
 // 一轮里撞上几次就是十几分钟；拿到响应头之后的正文流不归它管。
 const msEnv = (name, def) => { const n = Number(process.env[name]); return Number.isFinite(n) && n > 0 ? n : def; };
+// 图片、音视频以 base64 夹在正文里，字节多、token 不多
+const mediaBytes = (parts) => (Array.isArray(parts) ? parts : []).reduce((n, p) => n + (p?.inlineData?.data?.length || 0) + mediaBytes(p?.functionResponse?.parts), 0);
+/**
+ * 这条推理请求等多久算卡死。文字过 150 万字节（约 40 万 token 起）的多等一倍：首个 token 本来就慢，误判成卡死重发一次，
+ * 几十万 token 的额度就白花了。封顶要低于 undici 等响应头的 300 秒，不然它先断开，轮不到换连接重发。
+ */
+export function inferStall(bytes, body) {
+  const media = (body?.request?.contents || []).reduce((n, c) => n + mediaBytes(c?.parts), 0);
+  return bytes - media > 1_500_000 ? Math.max(STALL_MS.infer, Math.min(STALL_MS.infer * 2, 280_000)) : STALL_MS.infer;
+}
 const STALL_MS = {
   infer: msEnv('BRIDGE_AGY_STALL_MS', 120_000),          // streamGenerateContent / generateContent
   quick: msEnv('BRIDGE_AGY_QUICK_STALL_MS', 45_000),     // countTokens 与几样认得的控制面请求：都是小应答
@@ -309,7 +320,11 @@ function rewriteProjectBody(rawBody, bodyObj, targetProject) {
 }
 
 // 交给 agy 的模型目录：加上这个范围的外接模型、按用户定的压缩点改压缩线；都用不上、或应答不是认得的形状就是原文
-const catalogFor = (text, scope) => applyCompactLimits(patchModelCatalog(text, scope) ?? text, scope);
+function catalogFor(text, scope) {
+  const served = applyCompactLimits(patchModelCatalog(text, scope) ?? text, scope);
+  noteSubagentModels(served, scope);
+  return served;
+}
 
 // 地址第一段是哪一把键 → 'host' | 'member'；都不是回 ''
 function scopeOf(rawUrl) {
@@ -534,7 +549,7 @@ async function handleRequest(req, res) {
         body: fwdBody.length ? fwdBody : undefined,
         signal: ac.signal,
         redirect: 'manual',
-      }, isInference ? STALL_MS.infer : STALL_MS.quick, label);
+      }, isInference ? inferStall(fwdBody.length, bodyObj) : STALL_MS.quick, label);
     } catch (e) {
       dispatchEnd(task);
       if (!ac.signal.aborted) failJson(res, 502, upstreamFailMessage(e));

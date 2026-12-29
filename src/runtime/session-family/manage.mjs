@@ -230,7 +230,7 @@ export async function configureSession(ctx, agent, sid, req = {}, opts = {}) {
     if (au.model === undefined) delete patch.model; else patch.model = au.model;
     if (mode !== 'native' && au.effort !== undefined) patch.effort = au.effort;
     if (mode === 'ladder' && au.note) notes.push(String(au.note));
-    if (mode === 'default') notes.push(`${label} 没有配档位阶梯：auto:${tier} 只${patch.effort ? `把推理强度换成 ${patch.effort}` : '动推理强度'}，模型不动。`);
+    if (mode === 'default') notes.push(`${label} 没有生效的档位阶梯：auto:${tier} 只${patch.effort ? `把推理强度换成 ${patch.effort}` : '动推理强度'}，模型不动。`);
   }
   // 别家的模型 / 档位写法按那一家的 normalize 认；认不出照实报错（别悄悄什么都不改）。Claude 的由它的 configure 校验
   if (agent !== 'claude' && typeof d.normalize === 'function' && (patch.model || patch.effort)) {

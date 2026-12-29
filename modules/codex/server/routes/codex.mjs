@@ -13,6 +13,7 @@ import { readLimits } from '../pool/limits.mjs';
 import { codexCtxOf, readJsonBody, replyJson } from './common.mjs';
 import { preloadThread } from '../threads/ops.mjs';
 import { prewarmNewThread } from '../agents/codex/spare.mjs';
+import { stopEntering } from '../agents/codex/switch.mjs';
 import { codexDraftContext, compactView } from '../draft-context.mjs';
 import { projectOf as chatProjectOf } from '../agents/codex/chat-entry.mjs';
 import { ownsThread, threadAccount } from '../ownership.mjs';
@@ -172,6 +173,7 @@ export function registerCodexHistoryRoutes(router, { authOk, identify }) {
     if (!sid) { try { sid = String(JSON.parse(await readBody(req) || '{}').sessionId || ''); } catch {} }
     const gen = genFor(ctx, sid);
     if (gen && !gen.done) { try { gen.abort.abort(); } catch {} }
+    else if (sid && ownsThread(ctx, sid)) stopEntering(sid);
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true }));
   });

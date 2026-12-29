@@ -2,10 +2,10 @@
 // 归进和主对话同一种「一轮」视图模型（lib/codex/turns.js），界面因此能用同一套步骤行与回答。
 // 条目事件带的是此刻的完整内容，重复收到只是原样盖一遍；文字增量只往已经有的条目后面接。
 
-import { newTurn, applyTool, applyCommentary, applyMidMessage, applyReasoning, archiveAnswer, finishTurn, joinAskReplies, toolFromItem, turnFromHistory } from '../turns.js';
+import { newTurn, applyTool, applyCommentary, applyMidMessage, applyReasoning, archiveAnswer, finishTurn, joinTurns, toolFromItem, turnFromHistory } from '../turns.js';
 
 /** 历史接口的一页（最新的在前）→ 按先后排好的轮。 */
-export const pageTurns = (raw) => joinAskReplies([...(raw || [])].reverse().map(turnFromHistory));
+export const pageTurns = (raw) => joinTurns([...(raw || [])].reverse().map(turnFromHistory));
 
 const isMid = (item) => item.phase === 'partial_answer' || item.delivery === 'async' || !!item.questions?.length;
 
@@ -66,11 +66,16 @@ function applyThought(turn, item) {
   row.part = parts.length - 1;
 }
 
-function applyItem(turn, item) {
+function applyItem(turn, item, done) {
   if (item.type === 'agentMessage') applyMessage(turn, item);
   else if (item.type === 'reasoning') applyThought(turn, item);
   else if (item.type === 'plan') turn.planText = item.text || '';
-  else { const tool = toolFromItem(item); if (tool) applyTool(turn, tool); }
+  else {
+    const tool = toolFromItem(item);
+    // 压缩条目自己不带状态，压没压完看这条事件
+    if (tool?.kind === 'compaction') tool.status = done ? 'completed' : 'inProgress';
+    if (tool) applyTool(turn, tool);
+  }
 }
 
 function applyDelta(turn, { itemId, field, part, delta }) {
@@ -95,7 +100,7 @@ export function applyFeed(turns, ev) {
       const own = ev.turnId ? turns.findLast((x) => x.id === ev.turnId) : last;
       const turn = own || (ev.type === 'item' && !ev.done ? openTurn(turns, ev.turnId) : null);
       if (!turn) return;
-      if (ev.type === 'item') applyItem(turn, ev.item || {}); else if (turn.live) applyDelta(turn, ev);
+      if (ev.type === 'item') applyItem(turn, ev.item || {}, ev.done); else if (turn.live) applyDelta(turn, ev);
       // 主对话按帧放字，归档一段回答后从头数；这里到了就画
       turn.shown = -1;
       return;

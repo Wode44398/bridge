@@ -22,11 +22,30 @@ const INPUT_CACHE_MAX = 32;
 // file -> { stamp, inputs }：只存用户说过的话和图片地址，图片还在不在每次现查
 const userInputCache = new Map();
 
+// 附件以 resource 块送进去时，agy 写 transcript 会在用户原文末尾接上「@[路径]@[路径 (editor contents)]」。
+// 只剥附件清单里列过的那些路径：用户自己在句尾写的 @[…] 要留着
+export function stripAttachmentMentions(text) {
+  const s = String(text ?? '');
+  if (!s.trimStart().startsWith('本轮附加文件路径：')) return s;
+  // 清单到第一个空行为止，后面正文里的列表项不算
+  const list = s.trimStart().split(/\r?\n\r?\n/, 1)[0];
+  const paths = [...list.matchAll(/^- (.+?)(?:\s+←.*)?\r?$/gm)].map((m) => m[1].trim());
+  let out = s.trimEnd();
+  for (;;) {
+    const at = out.endsWith(']') ? out.lastIndexOf('@[') : -1;
+    if (at < 0) break;
+    const item = out.slice(at + 2, -1);
+    if (!paths.some((p) => item === p || (item.startsWith(p + ' (') && item.endsWith(')')))) break;
+    out = out.slice(0, at).trimEnd();
+  }
+  return out;
+}
+
 // 剥离 agy 写入 transcript 时的 <USER_REQUEST> 与系统元数据包装，还原为与 session/load 一致的用户原文
 export function extractUserRequestText(raw) {
   const s = String(raw || '');
   const m = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/.exec(s);
-  if (m) return m[1];
+  if (m) return stripAttachmentMentions(m[1]);
   return s.replace(/<([A-Z][A-Z0-9_]*)>[\s\S]*?<\/\1>/g, '');
 }
 

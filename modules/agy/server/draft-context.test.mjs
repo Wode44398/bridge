@@ -16,9 +16,11 @@ test.after(() => rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retr
 const proj = path.join(tmp, 'proj');
 const ctx = { kind: 'admin', key: 'agy-draft', user: null, sandbox: false, cwd: path.join(tmp, 'vault'), dataDir: path.join(tmp, 'data'), agyDir: path.join(tmp, 'data', 'agy'), agyProjects: path.join(tmp, 'data', 'agy-projects.json'), allowAgy: true, agents: ['agy'] };
 
-test('没聊过：按全文与工具估，窗口是这个型号的官方压缩线；空白预设小得多；项目规矩算在里面', async () => {
+test('没聊过：按全文与工具估，窗口是这个型号的压缩线；空白预设小得多；项目规矩算在里面', async () => {
   const a = await agyDraftContext(ctx, { cwd: proj }, { model: 'gemini-4-neon', thoughtLevel: 'high' });
-  assert.deepEqual([a.context.size, a.context.measured, a.compactFrac, a.canTune], [512_000, false, null, true]);
+  assert.deepEqual([a.context.size, a.context.measured, a.compactFrac, a.canTune], [512_000, false, null, true], '没走代理：线没放开');
+  delete process.env.AGY_NO_UPSTREAM;
+  try { assert.equal((await agyDraftContext(ctx, { cwd: proj }, { model: 'gemini-4-neon' })).context.size, 786_432); } finally { process.env.AGY_NO_UPSTREAM = '1'; }
   assert.ok(a.context.used > 10_000 && a.context.used < 80_000, String(a.context.used));
   const blank = await agyDraftContext(ctx, { cwd: proj, promptPreset: 'blank' }, { model: 'gemini-4-neon' });
   assert.ok(blank.context.used < a.context.used);

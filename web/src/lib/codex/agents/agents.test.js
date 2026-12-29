@@ -70,6 +70,7 @@ test('名字、状态、正在做的那一步', () => {
   assert.deepEqual(stepText({ type: 'commandExecution', id: 'c', command: 'npm test' }), ['正在运行', 'npm test']);
   assert.deepEqual(stepText({ type: 'fileChange', id: 'f', changes: [{ path: 'src/a.js', kind: 'update' }] }), ['正在编辑', 'a.js']);
   assert.deepEqual(stepText({ type: 'agentMessage', id: 'm' }), ['正在回答', '']);
+  assert.deepEqual(stepText({ type: 'contextCompaction', id: 'x' }), ['正在压缩上下文', '']);
   assert.deepEqual(stepText(null), ['正在思考', '']);
 });
 
@@ -167,4 +168,10 @@ test('开头没标阶段、写到一半才知道是进度说明的，不留在�
   applyFeed(turns, { type: 'item', turnId: 't', done: true, item: { type: 'agentMessage', id: 'm', text: '先看看', phase: 'commentary' } });
   assert.equal(turns[0].answer, '');
   assert.deepEqual(turns[0].rows.map((r) => [r.kind, r.text]), [['say', '先看看']]);
+});
+
+test('子智能体压缩上下文：完成那条事件到了才算压完', () => {
+  const turns = applySnapshot([], snapshot([{ id: 't', status: 'inProgress', items: [] }], { running: true, turnId: 't' }));
+  const states = [false, true].map((done) => { applyFeed(turns, { type: 'item', turnId: 't', done, item: { type: 'contextCompaction', id: 'c' } }); return turns[0].rows.map((r) => r.status).join(); });
+  assert.deepEqual(states, ['run', 'ok']);
 });

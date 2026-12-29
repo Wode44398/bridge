@@ -47,6 +47,16 @@
    "codex.mySandbox：status",
    "codex.myRuns：status"
   ],
+  "agents/codex/dispatch ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:trusted": [
+   "[main]",
+   "codexDispatch.policy：panel Dispatch",
+   "codexDispatch.policy › codexDispatch.pool",
+   "codexDispatch.policy › codexDispatch.scope",
+   "codexDispatch.policy › codexDispatch.strategy",
+   "codexDispatch.policy › codexDispatch.tiers",
+   "codexDispatch.policy › codexDispatch.chart",
+   "codexDispatch.policy › codexDispatch.note"
+  ],
   "agents/codex/archived ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"]": [
    "[main]",
    "codex.archivedList：list codex.archived"
@@ -148,6 +158,16 @@
    "codexPrompt.presets › codexPrompt.append",
    "codexPrompt.presets › codexPrompt.files",
    "codexPrompt.presets › codexPrompt.assign"
+  ],
+  "agents/codex/dispatch ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:trusted": [
+   "[main]",
+   "codexDispatch.policy：panel Dispatch",
+   "codexDispatch.policy › codexDispatch.pool",
+   "codexDispatch.policy › codexDispatch.scope",
+   "codexDispatch.policy › codexDispatch.strategy",
+   "codexDispatch.policy › codexDispatch.tiers",
+   "codexDispatch.policy › codexDispatch.chart",
+   "codexDispatch.policy › codexDispatch.note"
   ],
   "agents/codex/memory ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:admin": [
    "[main]",
@@ -284,6 +304,16 @@
    "codexPrompt.presets › codexPrompt.files",
    "codexPrompt.presets › codexPrompt.assign"
   ],
+  "agents/codex/dispatch ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:trusted": [
+   "[main]",
+   "codexDispatch.policy：panel Dispatch",
+   "codexDispatch.policy › codexDispatch.pool",
+   "codexDispatch.policy › codexDispatch.scope",
+   "codexDispatch.policy › codexDispatch.strategy",
+   "codexDispatch.policy › codexDispatch.tiers",
+   "codexDispatch.policy › codexDispatch.chart",
+   "codexDispatch.policy › codexDispatch.note"
+  ],
   "agents/codex/memory ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:admin": [
    "[main]",
    "codexMemory.enabled：toggle",
@@ -417,6 +447,16 @@
    "codexPrompt.presets › codexPrompt.append",
    "codexPrompt.presets › codexPrompt.files",
    "codexPrompt.presets › codexPrompt.assign"
+  ],
+  "agents/codex/dispatch ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:trusted": [
+   "[main]",
+   "codexDispatch.policy：panel Dispatch",
+   "codexDispatch.policy › codexDispatch.pool",
+   "codexDispatch.policy › codexDispatch.scope",
+   "codexDispatch.policy › codexDispatch.strategy",
+   "codexDispatch.policy › codexDispatch.tiers",
+   "codexDispatch.policy › codexDispatch.chart",
+   "codexDispatch.policy › codexDispatch.note"
   ],
   "agents/codex/memory ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:admin": [
    "[main]",
@@ -552,6 +592,16 @@
    "codexPrompt.presets › codexPrompt.files",
    "codexPrompt.presets › codexPrompt.assign"
   ],
+  "agents/codex/dispatch ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:trusted": [
+   "[main]",
+   "codexDispatch.policy：panel Dispatch",
+   "codexDispatch.policy › codexDispatch.pool",
+   "codexDispatch.policy › codexDispatch.scope",
+   "codexDispatch.policy › codexDispatch.strategy",
+   "codexDispatch.policy › codexDispatch.tiers",
+   "codexDispatch.policy › codexDispatch.chart",
+   "codexDispatch.policy › codexDispatch.note"
+  ],
   "agents/codex/memory ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:admin": [
    "[main]",
    "codexMemory.enabled：toggle",
@@ -685,6 +735,16 @@
    "codexPrompt.presets › codexPrompt.append",
    "codexPrompt.presets › codexPrompt.files",
    "codexPrompt.presets › codexPrompt.assign"
+  ],
+  "agents/codex/dispatch ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:trusted": [
+   "[main]",
+   "codexDispatch.policy：panel Dispatch",
+   "codexDispatch.policy › codexDispatch.pool",
+   "codexDispatch.policy › codexDispatch.scope",
+   "codexDispatch.policy › codexDispatch.strategy",
+   "codexDispatch.policy › codexDispatch.tiers",
+   "codexDispatch.policy › codexDispatch.chart",
+   "codexDispatch.policy › codexDispatch.note"
   ],
   "agents/codex/memory ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:admin": [
    "[main]",

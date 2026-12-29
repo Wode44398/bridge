@@ -5,7 +5,7 @@
   //           还没发第一条消息时条上是预计占用；条上的竖条是自动压缩点，管理员可以拖（lib/codex/context.svelte.js）；
   //   额度：  这条线程所属号的 5 小时 / 每周窗口（剩多少、何时重置）+ 在用的号 +「换号」（管理员）。
   // 读不到额度就直说，不弹提示条。
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { t, tc, isEn } from '../../lib/i18n.js';
   import { codex, current, loadUsage, isAdmin } from '../../lib/codex/store.svelte.js';
   import { cxPop, closePop, openPop } from '../../lib/codex/ui.svelte.js';
@@ -78,10 +78,17 @@
 
   function compact() {
     if (!thread.id || phase === 'busy') return;
-    // 键宽锁住，换成「正在压缩」时原地转圈，不跳宽度
-    if (btnEl) btnEl.style.width = btnEl.offsetWidth + 'px';
+    const btn = btnEl, from = btn?.offsetWidth;
     haptic('tick');
     startCompact(thread.id);
+    // 「正在压缩」比原来的字长：宽度从旧的过渡到新的，之后锁住，压完换字不再跳
+    if (btn) tick().then(() => {
+      btn.style.width = '';
+      const to = btn.offsetWidth;
+      btn.style.width = from + 'px';
+      void btn.offsetWidth;
+      btn.style.width = to + 'px';
+    });
   }
 
   function switchAcct(e) {

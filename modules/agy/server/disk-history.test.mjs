@@ -159,7 +159,7 @@ test('loadAgySessionDetail：未挂载会话走磁盘快读（0 次 session/load
   assert.equal(detail.model, 'gemini-4-neon');
   assert.equal(detail.thoughtLevel, 'xhigh');
   assert.equal(detail.usage.used, 51200);
-  assert.equal(detail.usage.size, 512000);
+  assert.equal(detail.usage.size, 786432);
   assert.equal(detail.messages.length, 2);
   assert.equal(detail.messages[1].text, '你好，我在。');
   assert.ok(detail.fp && detail.fp.startsWith('agy2:'));

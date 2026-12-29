@@ -124,3 +124,14 @@ test('管理员：成员专用的几格一律没有，页面和以前一样，�
   await A.send('label', '甲', { arg: 'cx-1' });
   assert.equal(S.posts[0][0], '/api/codex/pool/update');
 });
+
+test('管理员：登录失效的账号写明失效、给重新登录，不当成额度用尽等它恢复；名下有多少会话读得到', async () => {
+  const until = Date.now() + 60_000, base = { kind: 'chatgpt', plan: 'pro', limits: win(10) };
+  await as('admin', { shared: [{ ...base, id: 'cx-a', label: '甲', threads: 0 }, { ...base, id: 'cx-b', label: '乙', cooling: { until, reason: 'auth' }, threads: 97 }, { ...base, id: 'cx-c', label: '丙', cooling: { until, reason: 'rate-limit' } }] });
+  const [, b, c] = val('accounts');
+  assert.deepEqual([b.status, b.st, b.todo.act, b.todo.go.arg], ['登录已失效', 'error', '重新登录', 'cx-b']);
+  assert.match(c.status, /恢复$/);
+  assert.equal(val('login', 'cx-b'), '登录已失效'); assert.equal(A.cell('cooling', { arg: 'cx-b' }), null);
+  assert.equal(A.cell('login', { arg: 'cx-c' }), null); assert.match(val('cooling', 'cx-c'), /已达用量上限/);
+  assert.deepEqual(['cx-a', 'cx-b', 'cx-c'].map((id) => val('threads', id)), [0, 97, 0]);
+});

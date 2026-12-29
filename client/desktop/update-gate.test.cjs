@@ -102,6 +102,7 @@ test('安装器退出码说人话；成功（0）与未知码不额外说', () =
   assert.equal(gate.installerExitText(0), '');
   assert.equal(gate.installerExitText(99), '');
   assert.match(gate.installerExitText(7), /占着安装目录/);
+  assert.match(gate.installerExitText(5), /被其他程序占用/);
   assert.match(gate.installerExitText(-2), /没能按时退出/);
 });
 
@@ -308,6 +309,9 @@ test('启动对账：上个进程留下的「下载中」一律作废，主包�
   assert.deepEqual(leftover({ state: 'verifying' }), { action: 'reset', state: 'none' });
   assert.deepEqual(leftover(null), { action: 'reset', state: 'none' });
   for (const state of ['none', 'error', 'failed']) assert.equal(leftover({ state }), null);
+  // 没装成之后用户自己下安装包装上了：不再挂着「安装已中止」；还没装上的照留
+  assert.deepEqual(leftover({ state: 'failed', attempted: '1.0.0' }), { action: 'reset', state: 'none' });
+  assert.equal(leftover({ state: 'failed', attempted: '1.1.0' }), null);
 });
 
 test('启动对账：可以装 / 等空闲 / 交接中，都看安装包还在不在', () => {

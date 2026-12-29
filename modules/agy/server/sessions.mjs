@@ -34,6 +34,7 @@ import { isAgySpareSession, sweepSpareLeftovers } from './spare-ids.mjs';
 import {
   resolveEffectiveContextUsage,
   getAgyContextLimits,
+  linesOpened,
   peekAgyContextLimits,
   warmAgyContextLimits,
 } from './context-limits.mjs';
@@ -868,6 +869,7 @@ export async function loadAgySessionDetail(ctx, sessionId, { cwd = '', fp = '' }
       model: liveCfg.model || meta.config?.model || '',
       thoughtLevel: liveCfg.thoughtLevel || meta.config?.thought_level || '',
       liveLimits,
+      opened: linesOpened(client),
     }) || snap?.usage || history.usage || null;
     return {
       sessionId: id,
@@ -1107,6 +1109,7 @@ export async function loadAgySessionDetail(ctx, sessionId, { cwd = '', fp = '' }
     model: resolvedModel || '',
     thoughtLevel: resolvedThought || '',
     liveLimits,
+    opened: linesOpened(client),
   }) || snapshot?.usage || history.usage || null;
 
   // 仅当真正走了 session/load 全量回放时才对齐监视器基线；走内存 / 磁盘快读或 hasAliveBackground 短路时

@@ -2,7 +2,7 @@
 
 import { tr, t } from '../../i18n.js';
 import { codexApi } from '../api.js';
-import { joinAskReplies, mergeHistory } from '../turns.js';
+import { joinTurns, mergeHistory, replayed } from '../turns.js';
 import { codex, NEW, threadOf, blankThread, sessionMeta } from './state.svelte.js';
 import { restoreSelection, loadUsage } from './catalog.svelte.js';
 import { prewarm } from './warm.js';
@@ -160,7 +160,7 @@ async function loadHistoryBeforeLive(id) {
     const raw = Array.isArray(h?.turns) ? [...h.turns].reverse() : [];
     th.messages = s?.messages || [];
     const merged = mergeHistory(raw, th.messages);
-    const past = merged.filter((entry) => entry.status !== 'exec' && (!liveTurn.id || entry.id !== liveTurn.id));
+    const past = merged.filter((entry) => entry.status !== 'exec' && !replayed(liveTurn, entry));
     if (past.length) th.turns = [...past, ...th.turns.slice(liveIdx)];
     th.cursor = h?.nextCursor || null;
     th.projectId = s?.projectId || th.projectId;
@@ -225,7 +225,7 @@ export async function loadOlder(id) {
   try {
     const h = await codexApi.turns(id, { cursor: th.cursor });
     const older = mergeHistory([...(h?.turns || [])].reverse(), th.messages || []);
-    th.turns = joinAskReplies([...older, ...th.turns]);
+    th.turns = joinTurns([...older, ...th.turns]);
     th.cursor = h?.nextCursor || null;
   } catch {} finally { th.loading = false; }
 }

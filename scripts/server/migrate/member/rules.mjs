@@ -57,7 +57,7 @@ const pointer = (text, m) => text.replace(/^(gitdir: )?(.+?)(\r?\n?)$/s, (all, a
 
 // ── 规则 ──
 const CLAUDE_KEEP = ['file-history', 'todos', 'plans'];
-const B_JSON = /^(claude-(projects|projects-worktrees|quick|permission-modes|session-proposals|settings|chat-prefs|session-library|session-archive|session-family|session-detached|project-mode|msg-origins)|collab-(spaces|calls|groups|limits|agents|seen)|dispatch-policy(\.dimensio)?|agy-projects|codex-projects)\.json$/;
+const B_JSON = /^(claude-(projects|projects-worktrees|quick|permission-modes|session-proposals|settings|chat-prefs|session-library|session-archive|session-family|session-detached|project-mode|msg-origins)|collab-(spaces|calls|groups|limits|agents|seen)|dispatch-policy(\.(dimensio|codex|agy))?|agy-projects|codex-projects)\.json$/;
 const B_DROP = [
   [/^collab-inbox\.json$/, ALIVE], [/^agent-device-links\.json$/, '指向旧服务器上的设备'],
   [/^(usage-ledger\.(sqlite.*|json)|(usage|code)-stats-cache\.json|desktop-(lineage-cache|mirror)\.json|agy-spares\.json)$/, CACHE],

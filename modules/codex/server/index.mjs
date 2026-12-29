@@ -75,6 +75,8 @@ export function live(ctx) { return codexLive(ctx); }
 // 跨 agent 协作的驱动（读侧）：在跑表与工作空间表据此并进 Codex，见核心 src/collab/drivers.mjs。
 // ops = bridge 的 agent 操作（sessions.* / chat.* 带 agent:'codex'）落到这里（第 3 期起从顶层 agentOps 收进来，见 src/modules/registry.mjs）
 export const collab = { codex: { ...codexCollabDriver, ops: codexAgentOps } };
+// 设置 › Codex › 子智能体调用策略的四档预览（核心 src/routes/dispatch.mjs）
+export { dispatchPreview } from './dispatch.mjs';
 // 设置 › 用量（核心 src/runtime/usage-stats/）：各号 CODEX_HOME 里的 rollout
 export const usage = { codex: codexUsageSource };
 // 设置 › Codex › 运行组件（核心 src/runtime/harness-version/）：在用的 Codex 程序版本、官方最新版、手动更新

@@ -23,7 +23,7 @@ import { codexSearchPolicy } from '@bridge/core/runtime/model-hub/search/index.m
  */
 export async function threadSetup(ctx, { cwd, projectId, server, tooling = null, resume = false, viaHub = false, threadId = null, memoryDraft = null, model = null, promptPreset = null, forkOf = null, fresh = !threadId && !forkOf }) {
   const projectless = projectId === PROJECTLESS;
-  const t = await tools.threadTooling(projectless ? { ...ctx, projectless } : ctx, { cwd, server, tooling, resume });
+  const t = await tools.threadTooling(projectless ? { ...ctx, projectless } : ctx, { cwd, server, tooling, resume, viaHub });
   t.memory = await memoryForThread(ctx, server, threadId, viaHub, memoryDraft);
   // 跨账号迁入时，新进程在 resume 后才有这条线程的记录。
   if (threadId && t.memory.managed) t.beforeTurn = () => syncGeneration(server, threadId, t.memory);

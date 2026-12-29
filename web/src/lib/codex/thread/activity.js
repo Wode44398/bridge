@@ -75,6 +75,7 @@ export function activeStep(row) {
     case 'web': return [t('正在搜索网页'), row.query];
     case 'image': return [t('正在查看'), row.path];
     case 'agent': return [agentVerb(row.tool), ''];
+    case 'compact': return [t('正在压缩上下文'), ''];
     default: return [t('正在调用'), row.args?.op || row.args?.topic || [row.ns || row.server, row.tool].filter(Boolean).join('.')];
   }
 }

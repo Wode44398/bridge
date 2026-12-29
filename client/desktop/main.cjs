@@ -3016,7 +3016,8 @@ async function launchOwnRuntime() {
   // 本包自带的服务端组件：agent/server-run.mjs 只做环境导向（数据根、监听地址），再起 src/server.mjs。
   const entry = path.join(INSTALL_ROOT, 'agent', 'server-run.mjs');
   if (!serverLink.hasServerComponent(INSTALL_ROOT) || !fs.existsSync(nodeRt.command) || !fs.existsSync(entry)) {
-    setRuntime('error', t('此电脑未安装服务端组件，请重新安装并勾选「同时在本机安装 Bridge 服务端」'), { error: 'missing runtime or agent/server-run.mjs' });
+    // 走到这里本机服务端是设置过的（没设置过的在 startBridgeNow 就去了向导），说「未安装」会让人以为数据也没了
+    setRuntime('error', t('本机服务端的程序文件不完整，可能是上次更新未完成。请重新安装 Bridge 并勾选「同时在本机安装 Bridge 服务端」，现有数据将保留。'), { error: 'missing runtime or agent/server-run.mjs' });
     return false;
   }
   const env = { ...process.env };
@@ -4975,8 +4976,10 @@ async function launchInstallerNow({ hidden = true } = {}, run, fail) {
   const receipt = path.join(dir, 'receipt.json');
   try { fs.mkdirSync(dir, { recursive: true }); } catch {}
   try { fs.rmSync(receipt, { force: true }); } catch {}
+  // 用户守在窗口前点的更新用 /SILENT，露出安装进度：窗口一关什么都不剩，人会以为没反应再去点图标。没人看着的照旧全静默
+  const silent = hidden ? '/VERYSILENT' : '/SILENT';
   // 壳退出后才装，所以不要 /RESTARTAPPLICATIONS（Restart Manager 没有可重启的；拉起交给小助手，免得拉两个）
-  const installerArgs = `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG="${installLog}"`;
+  const installerArgs = `${silent} /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG="${installLog}"`;
   let viaHelper = false;
   if (process.platform === 'win32') {
     let helper = null;
@@ -5019,7 +5022,7 @@ async function launchInstallerNow({ hidden = true } = {}, run, fail) {
       let child;
       try {
         child = spawn(updateState.file, [
-          '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/RESTARTAPPLICATIONS',
+          silent, '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/RESTARTAPPLICATIONS',
           '/LOG=' + installLog,
         ], {
           detached: true,

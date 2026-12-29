@@ -119,6 +119,12 @@ export function isLimitError(message, info = null) {
   return /(?:you'?ve|you have) hit your usage limit|usage limit (?:reached|exceeded)|usage_limit_reached|rate limit (?:reached|exceeded)|too many requests/i.test(m);
 }
 
+/** 一轮失败的错误是不是账号的登录失效了。续令牌失败时 Codex 不一定带 codexErrorInfo，所以也认它的原话。 */
+export function isAuthError(message, info = null) {
+  if (info === 'unauthorized') return true;
+  return /access token could not be refreshed|refresh token (?:was|has been) (?:revoked|already used|invalidated)|invalidated oauth token/i.test(String(message || '').slice(0, 400));
+}
+
 /** 这一轮撞线了：冷却到已知的最近重置时间（不知道就 15 分钟）。 */
 export function markLimited(id, { until = 0, reason = 'turn-error' } = {}) {
   const known = cache.get(id)?.raw;

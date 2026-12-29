@@ -123,6 +123,16 @@
    "[words]",
    "agy.prompt：text agy.systemPromptAppend"
   ],
+  "agents/agy/dispatch ? agent:agy 且 agents.need.agy 属于 [\"\",\"login\"] 且 who:trusted": [
+   "[main]",
+   "agyDispatch.policy：panel Dispatch",
+   "agyDispatch.policy › agyDispatch.pool",
+   "agyDispatch.policy › agyDispatch.scope",
+   "agyDispatch.policy › agyDispatch.strategy",
+   "agyDispatch.policy › agyDispatch.tiers",
+   "agyDispatch.policy › agyDispatch.chart",
+   "agyDispatch.policy › agyDispatch.note"
+  ],
   "agents/agy/tools ? agent:agy 且 agents.need.agy 属于 [\"\",\"login\"]": [
    "[main]",
    "agy.tool.enabled：toggle",
@@ -218,6 +228,16 @@
    "agyPrompt.presets › agyPrompt.append",
    "agyPrompt.presets › agyPrompt.files",
    "agyPrompt.presets › agyPrompt.assign"
+  ],
+  "agents/agy/dispatch ? agent:agy 且 agents.need.agy 属于 [\"\",\"login\"] 且 who:trusted": [
+   "[main]",
+   "agyDispatch.policy：panel Dispatch",
+   "agyDispatch.policy › agyDispatch.pool",
+   "agyDispatch.policy › agyDispatch.scope",
+   "agyDispatch.policy › agyDispatch.strategy",
+   "agyDispatch.policy › agyDispatch.tiers",
+   "agyDispatch.policy › agyDispatch.chart",
+   "agyDispatch.policy › agyDispatch.note"
   ],
   "agents/agy/tools ? agent:agy 且 agents.need.agy 属于 [\"\",\"login\"]": [
    "[main]",
@@ -351,6 +371,16 @@
    "agyPrompt.presets › agyPrompt.files",
    "agyPrompt.presets › agyPrompt.assign"
   ],
+  "agents/agy/dispatch ? agent:agy 且 agents.need.agy 属于 [\"\",\"login\"] 且 who:trusted": [
+   "[main]",
+   "agyDispatch.policy：panel Dispatch",
+   "agyDispatch.policy › agyDispatch.pool",
+   "agyDispatch.policy › agyDispatch.scope",
+   "agyDispatch.policy › agyDispatch.strategy",
+   "agyDispatch.policy › agyDispatch.tiers",
+   "agyDispatch.policy › agyDispatch.chart",
+   "agyDispatch.policy › agyDispatch.note"
+  ],
   "agents/agy/tools ? agent:agy 且 agents.need.agy 属于 [\"\",\"login\"]": [
    "[main]",
    "agy.tool.enabled：toggle",
@@ -482,6 +512,16 @@
    "agyPrompt.presets › agyPrompt.append",
    "agyPrompt.presets › agyPrompt.files",
    "agyPrompt.presets › agyPrompt.assign"
+  ],
+  "agents/agy/dispatch ? agent:agy 且 agents.need.agy 属于 [\"\",\"login\"] 且 who:trusted": [
+   "[main]",
+   "agyDispatch.policy：panel Dispatch",
+   "agyDispatch.policy › agyDispatch.pool",
+   "agyDispatch.policy › agyDispatch.scope",
+   "agyDispatch.policy › agyDispatch.strategy",
+   "agyDispatch.policy › agyDispatch.tiers",
+   "agyDispatch.policy › agyDispatch.chart",
+   "agyDispatch.policy › agyDispatch.note"
   ],
   "agents/agy/tools ? agent:agy 且 agents.need.agy 属于 [\"\",\"login\"]": [
    "[main]",
@@ -615,6 +655,16 @@
    "agyPrompt.presets › agyPrompt.files",
    "agyPrompt.presets › agyPrompt.assign"
   ],
+  "agents/agy/dispatch ? agent:agy 且 agents.need.agy 属于 [\"\",\"login\"] 且 who:trusted": [
+   "[main]",
+   "agyDispatch.policy：panel Dispatch",
+   "agyDispatch.policy › agyDispatch.pool",
+   "agyDispatch.policy › agyDispatch.scope",
+   "agyDispatch.policy › agyDispatch.strategy",
+   "agyDispatch.policy › agyDispatch.tiers",
+   "agyDispatch.policy › agyDispatch.chart",
+   "agyDispatch.policy › agyDispatch.note"
+  ],
   "agents/agy/tools ? agent:agy 且 agents.need.agy 属于 [\"\",\"login\"]": [
    "[main]",
    "agy.tool.enabled：toggle",
@@ -746,6 +796,16 @@
    "agyPrompt.presets › agyPrompt.append",
    "agyPrompt.presets › agyPrompt.files",
    "agyPrompt.presets › agyPrompt.assign"
+  ],
+  "agents/agy/dispatch ? agent:agy 且 agents.need.agy 属于 [\"\",\"login\"] 且 who:trusted": [
+   "[main]",
+   "agyDispatch.policy：panel Dispatch",
+   "agyDispatch.policy › agyDispatch.pool",
+   "agyDispatch.policy › agyDispatch.scope",
+   "agyDispatch.policy › agyDispatch.strategy",
+   "agyDispatch.policy › agyDispatch.tiers",
+   "agyDispatch.policy › agyDispatch.chart",
+   "agyDispatch.policy › agyDispatch.note"
   ],
   "agents/agy/tools ? agent:agy 且 agents.need.agy 属于 [\"\",\"login\"]": [
    "[main]",

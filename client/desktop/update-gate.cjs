@@ -63,10 +63,11 @@ const UPDATE_EN = {
   '本机服务端已经回来了，手机和网页会自己重连。': 'The local server is back. Phones and browsers reconnect automatically.',
   '{name} 已更新到新版本。': '{name} is up to date.',
   '安装程序退出码 {code}：{why}': 'Installer exit code {code}: {why}',
-  '安装程序没能启动': 'the installer couldn’t start',
+  '安装程序没能启动，或另一个安装程序正在运行': 'the installer couldn’t start, or another installer is already running',
   '安装被取消': 'the installation was canceled',
-  '安装前的准备失败（多半是有程序占着安装目录）': 'preparing to install failed (most likely something is holding files in the install folder)',
+  '安装前的准备失败（多半是有程序占着安装目录，或磁盘空间不足）': 'preparing to install failed (most likely something is holding files in the install folder, or the disk is low on space)',
   '安装中途出错': 'the installation failed partway',
+  '安装中途被取消，或有文件被其他程序占用': 'the installation was canceled partway, or a file was in use by another program',
   '安装程序被结束了': 'the installer was terminated',
   '壳没能按时退出，没有装': 'the app didn’t exit in time, so nothing was installed',
 };
@@ -173,12 +174,15 @@ function remoteDecision({ hosting = false, temporary = false } = {}) {
 function installerExitText(code) {
   const c = Number(code);
   const why = {
-    1: ut('安装程序没能启动'),
+    1: ut('安装程序没能启动，或另一个安装程序正在运行'),
     2: ut('安装被取消'),
-    3: ut('安装前的准备失败（多半是有程序占着安装目录）'),
+    3: ut('安装前的准备失败（多半是有程序占着安装目录，或磁盘空间不足）'),
     4: ut('安装中途出错'),
+    // 静默安装撞上被占用的文件时，「中止 / 重试 / 忽略」自动选中止，也是 5
+    5: ut('安装中途被取消，或有文件被其他程序占用'),
     6: ut('安装程序被结束了'),
-    7: ut('安装前的准备失败（多半是有程序占着安装目录）'),
+    7: ut('安装前的准备失败（多半是有程序占着安装目录，或磁盘空间不足）'),
+    8: ut('安装前的准备失败（多半是有程序占着安装目录，或磁盘空间不足）'),
     [-2]: ut('壳没能按时退出，没有装'),
   }[c];
   return why ? ut('安装程序退出码 {code}：{why}', { code: c, why }) : '';
@@ -329,6 +333,8 @@ const RECEIPT_WAIT_MAX_MS = 10 * 60_000;
 function leftoverState(state, { fileExists = () => false, current = '', compare, receipt = null, now = Date.now() } = {}) {
   const st = state && typeof state === 'object' ? state : {};
   const has = () => Boolean(st.file) && fileExists(st.file);
+  // 上次没装成、之后用户自己下安装包装上了：别还挂着「安装已中止」
+  if (st.state === 'failed' && st.attempted && compare(current, st.attempted) >= 0) return { action: 'reset', state: 'none' };
   if (['none', 'error', 'failed'].includes(st.state)) return null;
   if (st.state === 'ready') return has() ? null : { action: 'reset', state: 'none' };
   if (st.state === 'waiting-idle' || st.state === 'handing-off') return { action: 'reset', state: has() ? 'ready' : 'none' };

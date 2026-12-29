@@ -10,6 +10,8 @@ import { effectiveSettings } from '../settings.mjs';
 import { threadSetup } from '../agents/codex/thread-setup.mjs';
 import { clampTurn } from '../models/catalog.mjs';
 import { hubRoute, resolveHubModel } from '../hub/provider.mjs';
+import { dispatchContext } from '../dispatch.mjs';
+import { hasExtAgents } from '../tools/index.mjs';
 import { CODEX_EFFORT_DEFAULT, CODEX_MODEL_DEFAULT } from '@bridge/core/config/capabilities.mjs';
 import { officialParts } from './capture.mjs';
 import { officialFor } from './official.mjs';
@@ -55,6 +57,10 @@ export async function previewPrompt(ctx, { preset, cwd = null, model: want, retr
   const extra = await extraSegs(preset, { cwd: cwd || undefined, used: lengthOf(body) + renderBlocks(blocks, preset).length });
   const mine = withTokens([...notes, ...extra]);
 
+  // 子智能体调用策略是逐轮的应用上下文：Codex 给它套上来源的标签，排在官方说明之后、项目与环境之前
+  const said = route ? dispatchContext(ctx, { account: route.key, hub: route.viaHub, model, external: hasExtAgents(setup.tooling) }).context : null;
+  const dispatch = Object.entries(said || {}).map(([id, c]) => `<${id}>${c.value}</${id}>`).join('');
+
   // 先后照截到的来；没截到就只有我们自己知道的这两块
   const order = given || [{ id: 'body' }, { id: 'notes' }];
   const segs = order.flatMap((p) => {
@@ -64,8 +70,12 @@ export async function previewPrompt(ctx, { preset, cwd = null, model: want, retr
     return withTokens([{ src: 'official', kind: 'section', id: p.id, text: p.text }]);
   });
   if (!order.some((p) => p.id === 'notes')) segs.push(...mine);
+  if (dispatch && !preset.off.includes('dispatch')) {
+    const at = segs.findIndex((s) => s.id === 'cxProject' || s.id === 'cxEnvironment');
+    segs.splice(at < 0 ? segs.length : at, 0, ...withTokens([{ src: 'bridge', kind: 'section', id: 'dispatch', text: dispatch }]));
+  }
 
-  const textOf = (id) => (OFFICIAL_SWITCH[id]
+  const textOf = (id) => (id === 'dispatch' ? dispatch : OFFICIAL_SWITCH[id]
     ? (given || []).filter((p) => p.id === id).map((p) => p.text).join('\n\n')
     : blocks.flat().filter(([name]) => name === id).map(([, t]) => t).join('\n')).trim();
   return {

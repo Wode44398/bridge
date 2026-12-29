@@ -343,6 +343,7 @@ module.exports = Object.freeze({
   '服务器返回 {status}，可能不是 Bridge 服务器': 'The server returned {status}. It may not be a Bridge server.',
   '此地址不是 Bridge 服务器': 'This address isn’t a Bridge server',
   '无法连接：{reason}': 'Couldn’t connect: {reason}',
+  '本机服务端的程序文件不完整，可能是上次更新未完成。请重新安装 Bridge 并勾选「同时在本机安装 Bridge 服务端」，现有数据将保留。': 'The local server’s program files are incomplete, probably because the last update didn’t finish. Reinstall Bridge and select “Also install the Bridge server on this computer”. Your data is kept.',
   '此电脑未安装服务端组件，请重新安装并勾选「同时在本机安装 Bridge 服务端」': 'The server component isn’t installed on this computer. Reinstall and select “Also install the Bridge server on this computer”.',
   '配置保存失败，请查看 desktop.log': 'Couldn’t save the configuration. Check desktop.log.',
   '立即停止 agent 操作此电脑（{shortcut}）': 'Stop agents using this computer now ({shortcut})',

@@ -30,6 +30,7 @@ import {
 import {
   resolveEffectiveContextUsage,
   getAgyContextLimits,
+  linesOpened,
   peekAgyContextLimits,
   warmAgyContextLimits,
 } from '../context-limits.mjs';
@@ -194,6 +195,7 @@ export class AcpClient {
 
     this.pending = new Map();            // client request id -> { resolve, reject, timer, method }
     this.mountedSessions = new Map();    // sessionId -> live session snapshot in current process
+    this.mountedAppend = new Map();      // sessionId -> 挂载那一刻带上的说明（knownSessions 里的会随每一轮更新，不代表 agy 手里的）
     this.knownSessions = new Map();      // sessionId -> { cwd, mcpServers, systemPromptAppend, additionalDirectories, desiredConfig }
     this.sessionLocks = options.sessionLocks || new Map();       // sessionId -> Promise chain (per-session mutex)
     // 同一个人有几个进程、共用一份会话数据时（../tenants.mjs）：要挂上一个会话之前先调，让它在别的进程里关掉；那几个进程共用上面这张锁表
@@ -1464,7 +1466,7 @@ export class AcpClient {
   _resolveSessionUsage(sessionId, rawUsage, liveLimits = peekAgyContextLimits(this)) {
     if (!rawUsage) return null;
     const { model, thoughtLevel } = this._sessionModelInfo(sessionId);
-    return resolveEffectiveContextUsage(rawUsage, { model, thoughtLevel, liveLimits });
+    return resolveEffectiveContextUsage(rawUsage, { model, thoughtLevel, liveLimits, opened: linesOpened(this) });
   }
 
   _recordSessionResult(sessionId, result = {}, params = {}) {
@@ -1500,6 +1502,7 @@ export class AcpClient {
       lastActiveAt: Date.now(),
     };
     this.mountedSessions.set(id, snapshot);
+    this.mountedAppend.set(id, String(this.knownSessions.get(id)?.systemPromptAppend || ''));
     warmAgyContextLimits(this);
     if (snapshot.rawUsage) {
       snapshot.usage = this._resolveSessionUsage(id, snapshot.rawUsage) || snapshot.usage;
@@ -1803,7 +1806,7 @@ export class AcpClient {
   /** 提示词预设改了：已挂着的会话记下现在带的是哪份说明，下一轮的不一样就重挂（说明只在挂载时收） */
   notePromptChanged() {
     for (const id of this.mountedSessions.keys()) {
-      if (!this.premounted.has(id) && !this.spareSessions.has(id)) this.premounted.set(id, { append: String(this.knownSessions.get(id)?.systemPromptAppend || '') });
+      if (!this.premounted.has(id) && !this.spareSessions.has(id)) this.premounted.set(id, { append: this.mountedAppend.get(id) ?? String(this.knownSessions.get(id)?.systemPromptAppend || '') });
     }
   }
 

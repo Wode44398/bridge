@@ -8,6 +8,7 @@ import https from 'node:https';
 import { DATA_ROOT } from '@bridge/core/runtime/paths.mjs';
 import { overlayHook } from '@bridge/core/runtime/overlay-hooks.mjs';
 import { takeoverService } from '@bridge/core/runtime/model-services.mjs';
+import { imageMetadata } from '@bridge/core/runtime/image-pool.mjs';
 
 export const LOCAL_IMAGE_MODEL = 'qwen-image-2.1-local';
 // 模型目录（约 33 GB 权重 + 独立 venv）：环境变量 BRIDGE_LOCAL_IMAGE_HOME > 私有 overlay 的 localImageHome 钩子
@@ -214,7 +215,7 @@ export async function generateLocalImage({ prompt, image, images, aspectRatio = 
     }
     const references = images ?? (image ? [image] : []);
     if (!Array.isArray(references) || references.length > 10 || references.some(v => !Buffer.isBuffer(v)) || references.reduce((n, v) => n + v.length, 0) > 100_000_000) throw new Error('Invalid reference images or internal reference size budget exceeded');
-    const source = references.length ? await (await import('sharp')).default(references.at(-1)).metadata() : undefined;
+    const source = references.length ? await imageMetadata(references.at(-1)) : undefined;
     const dimensions = imageDimensions(aspectRatio, imageSize, source, { width, height });
     // 被接管时多两个阶段：queued（排队等显卡）、loading（加载模型，pct 0–100）；note 是插件给的一句说明
     timer = setInterval(() => { localImageStatus().then(s => onProgress?.({ step: s.step || 0, steps: s.steps || opts.steps, batchIndex: s.batchIndex || 1, count: opts.count, phase: s.phase,

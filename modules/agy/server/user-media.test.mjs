@@ -244,6 +244,14 @@ test('applyUserMedia：无 transcript 时走 meta.userMedia 兜底并校边界�
 });
 
 test('stepsToAcpUpdates（includeUser:true）：剥离 USER_REQUEST 包装并保留用户图片块', () => {
+  // 送了 resource 块的附件：agy 在原文末尾接的 @[路径] 不算用户说的；用户自己写的留着
+  const q = 'C:\\up\\1-chatref-codex~t--优化[一]….md';
+  const head = `本轮附加文件路径：\n- ${q}  ← 引用的对话，完整记录已作为文件内容附上\n\n`;
+  const wrap = (s) => extractUserRequestText(`<USER_REQUEST>\n${s}\n</USER_REQUEST>`).trim();
+  assert.equal(wrap(`${head}继续@[${q}]@[${q} (editor contents)]`), `${head}继续`);
+  assert.equal(wrap(`${head}看 @[C:\\别的.md]@[${q}]`), `${head}看 @[C:\\别的.md]`);
+  assert.equal(wrap('看 @[a.md]'), '看 @[a.md]');
+  assert.equal(wrap(`${head}- a.md\n看 @[a.md]`), `${head}- a.md\n看 @[a.md]`, '正文里的列表项不算附件清单');
   assert.equal(extractUserRequestText('<USER_REQUEST>\n你好\n</USER_REQUEST>\n<ADDITIONAL_METADATA>x</ADDITIONAL_METADATA>').trim(), '你好');
 
   const steps = [

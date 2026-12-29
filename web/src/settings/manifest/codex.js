@@ -3,7 +3,7 @@
 // 除「在此设备上」都是一台服务器一份，只有管理员能改；成员看到「管理员设定」、共享给他的账号的用量、自己的归档和本机项，
 // 以及他自己登录的账号：键和管理员的账号池相同（ext/codex/pool.svelte.js 分流），所以账号那两页多数行两边共用
 import { t, tc } from '../../lib/i18n.js';
-import { admin, agentCommon, agentSetup, usable } from './make.js';
+import { admin, agentCommon, agentSetup, shell, usable } from './make.js';
 
 /** @type {import('./types').Cond} */
 const on = { agent: 'codex' };
@@ -38,7 +38,7 @@ const pages = [
       { id: 'mine', title: t('会话'), owner: 'account', when: [use, member], rows: [
         { type: 'link', id: 'codex.archivedMine', label: t('已归档的对话'), value: 'codex.archived', go: { page: 'agents/codex/archived' } },
       ] },
-      { id: 'all', when: [use], rows: [{ type: 'panel', id: 'codex.pages', panel: 'AgentPages', uses: ['codexPrompt.count'], props: { page: 'agents/codex', values: { 'agents/codex/accounts': 'codexPool.count', 'agents/codex/prompt': 'codexPrompt.count' } } }] },
+      { id: 'all', when: [use], rows: [{ type: 'panel', id: 'codex.pages', panel: 'AgentPages', uses: ['codexPrompt.count', 'codexDispatch.state'], props: { page: 'agents/codex', values: { 'agents/codex/accounts': 'codexPool.count', 'agents/codex/prompt': 'codexPrompt.count', 'agents/codex/dispatch': 'codexDispatch.state' } } }] },
     ] },
 
   sub('accounts', tc('page', '账号'), { hero: 'accounts', wet: 'codexPool.quotaWide', when: [on, use],
@@ -98,7 +98,8 @@ const pages = [
       ] },
       { id: 'remove', when: [admin], rows: [
         { type: 'action', id: 'codexAccount.delete', label: t('删除账号'), act: 'codexPool.delete', busy: t('正在删除…'), danger: true, when: [{ is: 'codexPool.removable' }],
-          confirm: { title: (cx, at) => t('删除账号「{name}」？', { name: String(cx.read('codexPool.name', at) || '') }), body: t('该账号将退出登录，其在此服务器上的 Codex 目录将被删除。'), yes: t('删除') } },
+          confirm: { title: (cx, at) => t('删除账号「{name}」？', { name: String(cx.read('codexPool.name', at) || '') }), yes: t('删除'),
+            body: (cx, at) => { const n = Number(cx.read('codexPool.threads', at)) || 0; return n ? t('该账号将退出登录，其在此服务器上的 Codex 目录将被删除。名下 {n} 个会话将保留，下次发送消息时自动切换至其他可用账号。', { n }) : t('该账号将退出登录，其在此服务器上的 Codex 目录将被删除。'); } } },
       ] },
       { id: 'drop', when: kept, rows: [
         { type: 'action', id: 'codexOwnAccount.remove', label: t('移除账号'), act: 'codexPool.delete', busy: t('正在移除…'), danger: true,
@@ -157,6 +158,18 @@ const pages = [
         ] },
       ] },
     ] }),
+
+  sub('dispatch', t('子智能体调用策略'), { owner: 'account', width: 'wide', when: [on, use, shell],
+    sections: [{ id: 'main', rows: [
+      { type: 'panel', id: 'codexDispatch.policy', panel: 'Dispatch', props: { agent: 'codex' }, find: [
+        { row: 'codexDispatch.pool', label: t('可用模型') },
+        { row: 'codexDispatch.scope', label: t('生效范围') },
+        { row: 'codexDispatch.strategy', label: t('策略') },
+        { row: 'codexDispatch.tiers', label: t('四档落点') },
+        { row: 'codexDispatch.chart', label: t('性价比图') },
+        { row: 'codexDispatch.note', label: t('口述备注') },
+      ] },
+    ] }] }),
 
   sub('memory', t('记忆'), {
     sections: [

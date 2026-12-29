@@ -9,6 +9,7 @@ import { boxed } from '@bridge/core/runtime/member-box.mjs';
 import { allowCallback, callbackUrl } from '@bridge/core/runtime/member-box/callback.mjs';
 import { pluginOn } from '@bridge/core/plugins/state.mjs';
 import { DEFAULT_BRIDGE_TOOLS, agyPromptParts, joinPromptParts } from '../settings.mjs';
+import { agyDispatchText } from '../dispatch.mjs';
 import { agyExtensionParams } from '@bridge/core/extensions.mjs';
 import { enabledHubGroups, hubToolingSig } from './hub.mjs';
 import { pluginPromptsForAgy, pluginPromptSig } from './groups/plugins.mjs';
@@ -120,7 +121,7 @@ export function buildAgySessionTooling({ ctx, settings = {}, cwd = '', additiona
     // 插件提示与插件工具脱钩：插件没给 agy 工具、或设置里关了插件工具，提示照样带。
     // 跨 agent 协作说明（src/collab/instructions.mjs）：挂了会话协作组、这个目录在协作空间里才有；同插件提示，不进 toolingSig——
     // agy 的说明只在挂载会话时生效，开关协作空间后已挂着的会话要等常驻进程换过一次（落地方案第 9 节第 4 条）
-    extensionInstructions: [['extensions', ext.instructions], ['plugins', ctx ? pluginPromptsForAgy(ctx, { cwd }) : ''], ['collab', agyCollabBrief(ctx, hubGroups, cwd)], ['memory', mem.brief]],
+    extensionInstructions: [['extensions', ext.instructions], ['plugins', ctx ? pluginPromptsForAgy(ctx, { cwd }) : ''], ['collab', agyCollabBrief(ctx, hubGroups, cwd)], ['dispatch', agyDispatchText(ctx)], ['memory', mem.brief]],
     cwd,
     additionalDirectories: mountDirs,
     debug,

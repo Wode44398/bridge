@@ -85,7 +85,7 @@ export function registerCodexPoolRoutes(router, { identify }) {
   router.on('POST', '/api/codex/pool/active', async (req, res) => {
     const ctx = adminCtx(req, res); if (!ctx) return;
     const body = await readJsonBody(req, res); if (!body) return;
-    const ok = accounts.setActive(String(body.id || ''));
+    const ok = accounts.setActive(String(body.id || ''), { byHand: true });
     replyJson(res, ok ? 200 : 404, ok ? { ok } : { error: '账号不存在' });
   });
 

@@ -21,6 +21,7 @@
     fmtSecs, exploreText, approvalTag, outLines, toolView, mediaKindOf, isWidgetRow, agentLine, agentName, reviewOf,
     firstLine, isMultiline, fillParts, sessionTargetOf, switchText,
   } from '../../lib/codex/thread/words.js';
+  import { thinkHead, thinkHasBody } from '../../lib/codex/thread/thought.js';
   import { streamFade } from '../../lib/codex/thread/streamFade.js';
   import { grow, sweep, settleLine } from '../../lib/codex/thread/fx.js';
   import { copyText as copyToClipboard } from '../../lib/clipboard.js';
@@ -47,17 +48,6 @@
   const st = $derived(row.kind === 'explore' && row.status === 'ok' && failureCount([row]) ? 'fail' : row.status || '');
   $effect(() => { if (open) everOpen = true; });
   const baseName = (p) => String(p || '').split(/[\\/]/).filter(Boolean).pop() || String(p || '');
-
-  // 思考摘要的小标题：最后一个「**…**」；没有就取最后一段的第一行
-  function thinkHead(text) {
-    const s = String(text || '');
-    const heads = [...s.matchAll(/\*\*([^*\n]+)\*\*/g)];
-    if (heads.length) return heads[heads.length - 1][1].trim();
-    const paras = s.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
-    return firstLine(paras[paras.length - 1] || '', 100);
-  }
-  // 除了小标题还有没有正文（有才让展开）
-  const thinkBody = (text, head) => String(text || '').replace(/\*\*[^*\n]+\*\*/g, '').replace(head, '').trim().length > 0;
 
   /* ---------------- 子智能体 ---------------- */
 
@@ -107,7 +97,7 @@
         // 正在写的那一行：动词扫光，宾语是最新一段的小标题（Codex 的摘要习惯「**标题**」打头）
         const live = turn.live && turn.rows[turn.rows.length - 1] === r && turn.status !== 'write';
         const head = thinkHead(r.text);
-        return { ico: 'eye', verb: live ? t('正在思考') : t('已完成思考'), obj: head, shimmer: live, more: thinkBody(r.text, head) };
+        return { ico: 'eye', verb: live ? t('正在思考') : t('已完成思考'), obj: head, shimmer: live, more: thinkHasBody(r.text, head) };
       }
       default:
         return null;
@@ -128,6 +118,7 @@
 
   const switchTo = $derived.by(() => {
     if (row.kind !== 'note' || row.code !== 'switch') return '';
+    if (row.data?.to === 'hub') return t('模型中心');
     const acc = (codex.pool?.accounts || []).find((a) => a.id === row.data?.to);
     return acc ? accLabel(acc) : tr(row.data?.label || '') || row.data?.to || '';   // 名单里已经没有它了：用当时记下的名字
   });
@@ -346,6 +337,13 @@
       <div class="row-line">
         <span class="row-ico"><Icon name="swap" /></span>
         <span class="row-txt"><span class="v">{switchText(row.data, switchTo)}</span></span>
+      </div>
+    </div>
+  {:else if row.code === 'continued'}
+    <div class="row" use:enter>
+      <div class="row-line">
+        <span class="row-ico"><Icon name="play" /></span>
+        <span class="row-txt"><span class="v">{t('已从中断处继续')}</span></span>
       </div>
     </div>
   {:else if row.code === 'answered'}

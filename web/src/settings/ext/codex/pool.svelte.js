@@ -7,7 +7,7 @@ import { me } from '../../../lib/state.svelte.js';
 import { layout } from '../../../lib/layout.svelte.js';
 import { t, tr } from '../../../lib/i18n.js';
 import { adoptCodexPool, cx, dropCodex } from '../../../lib/codex/settings.svelte.js';
-import { accLabel, coolingText, hhmm, hostStateText, kindLabel, planLabel, routeStrategies, visibleCodexAccounts, windowName } from '../../../lib/codex/settings-logic.js';
+import { accLabel, coolingText, hhmm, hostStateText, kindLabel, loginLost, planLabel, routeStrategies, visibleCodexAccounts, windowName } from '../../../lib/codex/settings-logic.js';
 import { frozenShort, isFrozenNow, watchFreezeClock } from '../../../lib/poolFreeze.svelte.js';
 import { HOT_AT, drawable, itemOf, share } from '../../state/pool.js';
 import { codexAccounts, timesOf } from '../../state/quota.js';
@@ -58,12 +58,14 @@ function usesOf(a, columns = cols) {
 
 /* —— 一个账号 —— */
 
+const lostText = (a) => (!loginLost(a.cooling) ? '' : a.kind === 'apikey' ? t('API Key 已失效') : t('登录已失效'));
 const hostBad = (a) => a.host?.state === 'error' || a.host?.state === 'backoff';
 /** 用不了、被挡的几种。todo 只放要人处理的，或说得出几点恢复的 */
 function blockOf(a) {
   if (a.disabled) return { st: 'suspended', status: t('已停用') };
   if (a.pending) return { st: 'asleep', status: t('登录中'), tone: 'warn', todo: { short: t('登录中'), tone: 'warn' } };
-  if (a.loggedIn === false) return { st: 'error', status: t('未登录'), tone: 'bad', todo: { short: t('未登录'), tone: 'err', ...(a.kind === 'chatgpt' ? { act: t('重新登录'), go: { sheet: 'codex/Login', title: t('重新登录'), arg: a.id } } : {}) } };
+  const out = a.loggedIn === false ? t('未登录') : lostText(a);
+  if (out) return { st: 'error', status: out, tone: 'bad', todo: { short: out, tone: 'err', ...(a.kind === 'chatgpt' ? { act: t('重新登录'), go: { sheet: 'codex/Login', title: t('重新登录'), arg: a.id } } : {}) } };
   if (hostBad(a)) return { st: 'error', status: t('进程异常'), tone: 'bad', todo: { short: t('进程异常'), tone: 'err' } };
   const until = Number(a.cooling?.until) || 0;
   if (until <= Date.now()) return null;
@@ -155,11 +157,12 @@ const CELLS = {
   source: () => null, ownToShared: () => null, sharedToOwn: () => null, using: () => null, sharedOk: () => ready(true),
   relogin: () => ready(false), rekey: () => ready(false), editable: () => ready(true), dropText: () => ready(''), note: () => ready(''),
   removable: (at) => one(at, (a) => a.kind !== 'local'),
-  login: (at) => { const a = raw(at?.arg); return a && !a.pending && a.loggedIn !== false ? null : { ...one(at, (x) => (x.pending ? t('登录中') : t('未登录'))), tone: 'warn' }; },
+  threads: (at) => one(at, (a) => a.threads || 0),
+  login: (at) => { const a = raw(at?.arg); return a && !a.pending && a.loggedIn !== false && !loginLost(a.cooling) ? null : { ...one(at, (x) => (x.pending ? t('登录中') : x.loggedIn === false ? t('未登录') : lostText(x))), tone: 'warn' }; },
   host: (at) => { const a = raw(at?.arg); return { ...one(at, (x) => hostStateText(x.host) || t('未运行')), ...(a && hostBad(a) ? { tone: 'bad' } : {}) }; },
   // 进程没在运行就读不到用量，头上只有「—」，原因写在这一行
   hostNote: (at) => { const a = raw(at?.arg); return ready(!a ? '' : hostBad(a) && a.host?.lastError ? tr(a.host.lastError) : a.limits?.reason === 'not-running' && a.kind !== 'apikey' && a.loggedIn !== false ? (me.kind === 'admin' && !a.disabled ? t('刷新用量后显示') : t('使用一次后显示用量')) : a.limits?.stale ? t('用量为上次读取的结果') : ''); },
-  cooling: (at) => { const a = raw(at?.arg), s = a ? coolingText(a.cooling) : ''; return a && !s ? null : { ...one(at, () => s), tone: 'warn' }; },
+  cooling: (at) => { const a = raw(at?.arg), s = a && !loginLost(a.cooling) ? coolingText(a.cooling) : ''; return a && !s ? null : { ...one(at, () => s), tone: 'warn' }; },
   idle: (at) => one(at, (a) => !router()?.enabled && a.id !== cx.pool?.activeId && !a.disabled && !a.pending && a.loggedIn !== false && !isFrozenNow(a)),
   freezable: (at) => one(at, (a) => list.length > 1 && !a.disabled),
   order: (at) => { const i = place(at); return ready(i + 1, { text: `${i + 1} / ${list.length}` }); },

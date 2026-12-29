@@ -18,7 +18,7 @@ export const { SECTIONS, SECTION_IDS, sectionOf, filterParts, catalog } = sectio
   ...group('official', Object.keys(OFFICIAL_SWITCH)),
   ...group('base', ['identity', 'custom', 'extensions']),
   ...group('tools', ['media', 'visualize', 'browser', 'terminal', 'workspace', 'bridge', 'device', 'phoneFs', 'phoneControl', 'search']),
-  ...group('collab', ['sessions', 'collab', 'memory', 'project', 'pr', 'plugins']),
+  ...group('collab', ['sessions', 'collab', 'memory', 'project', 'pr', 'plugins', 'dispatch']),
 ]);
 
 /** 说明块 → 一整段文字：块内逐行、块间空一行；preset 给了就按它的开关筛，筛空的块整个不留。 */
