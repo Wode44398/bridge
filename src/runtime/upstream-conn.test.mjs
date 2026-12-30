@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { Agent } from 'undici';
-import { KEEPALIVE, withWarm, retireDispatcher, warmStatus, beatPath, isModelRequest, fetchReconnect, _resetWarm, _tick } from './upstream-conn.mjs';
+import { KEEPALIVE, KEEPALIVE_LONG_IDLE, withWarm, retireDispatcher, warmStatus, beatPath, isModelRequest, fetchReconnect, _resetWarm, _tick } from './upstream-conn.mjs';
 
 const fakeBase = (onRequest) => ({
   compose(fn) { return { dispatch: fn(() => true), close: async () => {} }; },
@@ -171,4 +171,11 @@ test('textWithin：正文卡住时最多等到上限，回空串', async () => {
   const t = Date.now();
   assert.equal(await textWithin(stuck, 80), '');
   assert.ok(Date.now() - t < 2000);
+});
+
+test('KEEPALIVE / KEEPALIVE_LONG_IDLE 禁用 undici 默认 300s headersTimeout 与 bodyTimeout，避免截断超过 300s 的上游请求', () => {
+  assert.equal(KEEPALIVE.headersTimeout, 0);
+  assert.equal(KEEPALIVE.bodyTimeout, 0);
+  assert.equal(KEEPALIVE_LONG_IDLE.headersTimeout, 0);
+  assert.equal(KEEPALIVE_LONG_IDLE.bodyTimeout, 0);
 });
