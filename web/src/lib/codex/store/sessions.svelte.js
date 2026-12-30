@@ -7,6 +7,7 @@ import { codex, NEW, threadOf, blankThread, sessionMeta } from './state.svelte.j
 import { restoreSelection, loadUsage } from './catalog.svelte.js';
 import { prewarm } from './warm.js';
 import { codexPresets } from '../promptPresets.svelte.js';
+import { clearNewborn } from '../../collab/newborn.svelte.js';
 import { attachIfLive } from './run.svelte.js';   // 互相引用：只在调用时取，加载顺序无碍
 import { catchUp, requestSync } from './sync.js';
 import { noticeSessionSeen } from '../../notices.svelte.js';
@@ -110,8 +111,15 @@ export function goHistory(step) {
   else newThread({ fromHistory: true });
 }
 
+/** 会话菜单与组块头行「新建组内会话」要的（lib/collab/groupActs.svelte.js createItem）。 */
+export const codexCreateIn = (prefer = null) => ({
+  folders: codex.projects.map((p) => ({ id: p.id, path: p.path })), prefer,
+  open: (f) => { codex.drawer = false; newThread({ projectId: f.id }); },
+});
+
 export function newThread({ projectId, fromHistory = false } = {}) {
   codexPresets.resetPresetDraft();
+  clearNewborn('codex');
   selectProject(projectId);
   const th = codex.threads[NEW];
   // 新线程那份里如果还挂着一轮没认领到 id 的在跑，别清掉它

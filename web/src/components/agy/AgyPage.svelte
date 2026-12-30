@@ -29,6 +29,7 @@
   import AgyWorkspace from './AgyWorkspace.svelte';
   import AgyPeerDuo from './AgyPeerDuo.svelte';
   import AgyWorkspaceDialog from './AgyWorkspaceDialog.svelte';
+  import AgyFileMenu from './AgyFileMenu.svelte';
   import AgyWorkspaceSnack from './AgyWorkspaceSnack.svelte';
   import { decorFor } from '../../lib/pluginUi.svelte.js';
   import { decorFx, shownDecor } from '../../lib/agy/decor-flight.svelte.js';
@@ -447,6 +448,7 @@
 
   <AgyWorkspaceDialog compact={!wide} />
   <AgyWorkspaceSnack compact={!wide} />
+  <AgyFileMenu />
 
   {#if agy.hiddenOpen}
     <ProjectSheet mode="hidden" onClose={() => { agy.hiddenOpen = false; }} />

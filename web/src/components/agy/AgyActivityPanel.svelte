@@ -5,6 +5,7 @@
   import { agyOlderSteps, agyOutline, ensureAgyOutline } from '../../lib/agy/history.svelte.js';
   import { buildActivityTimeline, formatActivityDuration, joinTimelines } from '../../lib/agy/workspace-logic.js';
   import { t, tc, tr } from '../../lib/i18n.js';
+  import AgySeenThumbs from './AgySeenThumbs.svelte';
 
   const { wide = true } = $props();
 
@@ -12,8 +13,11 @@
 
   // 对话只载入了末尾一段，更早的由服务端给一份概要；两段分开算，流式期间只重算后一段
   $effect(() => { ensureAgyOutline(); });
-  const older = $derived(buildActivityTimeline(agyOlderSteps(), agy.cwd));
-  const timeline = $derived(joinTimelines(older, buildActivityTimeline(agy.messages, agy.cwd)));
+  const older = $derived(buildActivityTimeline(agyOlderSteps(), agy.cwd, agy.sessionId));
+  const timeline = $derived(joinTimelines(older, buildActivityTimeline(agy.messages, agy.cwd, agy.sessionId)));
+
+  // 更早的消息可能还没载入对话：左右翻的范围用时间线自己的
+  const allSeen = $derived(timeline.items.flatMap((x) => x.seen || []));
 
   const filterOptions = $derived([
     { id: 'all', label: t('全部'), count: timeline.counts.total },
@@ -83,6 +87,7 @@
   {:else}
     <div class="act-list">
       {#each visibleItems as item (item.id)}
+        <div class="act-line">
         <button
           type="button"
           class="act-row {item.status}"
@@ -130,6 +135,8 @@
             <div class="act-sum">{tr(item.summary)}</div>
           </div>
         </button>
+        {#if item.seen?.length}<AgySeenThumbs items={item.seen} siblings={allSeen} />{/if}
+        </div>
       {/each}
     </div>
   {/if}
@@ -216,8 +223,11 @@
     flex-direction: column;
     gap: 4px;
   }
+  .act-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .act-line > :global(.seen) { margin-inline-end: 6px; }
   .act-row {
-    width: 100%;
+    flex: 1;
+    min-width: 0;
     display: flex;
     align-items: flex-start;
     gap: 9px;

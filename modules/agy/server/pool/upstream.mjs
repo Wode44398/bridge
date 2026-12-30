@@ -6,6 +6,7 @@
 //     替换 Authorization 头与请求体 project 字段；
 //   · 会话中无缝换号：撞 429 QUOTA_EXHAUSTED / 401 / 403 VALIDATION_REQUIRED 且尚未写出响应头时，
 //     记冷却、换号并原地重发（最多 3 次），agy 侧无感知、对话不中断；
+//   · 瞬时限流与模型过载（额度没用完）先在原号上隔一会儿重发，不换号：换号会丢掉整段提示缓存；
 //   · 旁路解析 SSE 里的 usageMetadata 与 retrieveUserQuotaSummary，反哺计量与额度缓存；
 //   · 外接模型（byok/）：往 fetchAvailableModels 的应答里加上勾给 agy 的模型，落在它们身上的推理请求不去 Google，
 //     在这里翻译后发给对应的模型服务。
@@ -37,6 +38,8 @@ import { noteQuotaFromUpstream } from './quota.mjs';
 import {
   pickForRequest,
   noteLimitHit,
+  noteServedOk,
+  shouldLeaveBusy,
   dispatchBegin,
   dispatchEnd,
   seamlessActive,
@@ -52,6 +55,12 @@ import { controlCacheKind, controlCacheKey, readControlCache, storeControlCache,
 
 const DEBUG = process.env.BRIDGE_AGY_UPSTREAM_DEBUG === '1';
 const MAX_SWITCHES = 3;
+// 瞬时限流、模型过载时在原号上重发前各等多久；都不行就把错误交回 agy，由它自己退避重试
+const BUSY_WAITS_DEFAULT = [600, 1_500, 4_000];
+let busyWaits = BUSY_WAITS_DEFAULT;
+const BUSY_WAIT_MAX_MS = 10_000;
+const BUSY_TOO_LONG_MS = 60_000;   // 上游说要等这么久以上：不必在原号上耗着
+const BACKGROUND_REQ = /^(?:checkpoint|agent_monitoring)$/;
 
 const DROP_REQ = new Set([
   'host', 'connection', 'keep-alive', 'proxy-connection', 'proxy-authorization',
@@ -188,12 +197,13 @@ export function parseGoogleResetMs(text = '', headers = null) {
   if (durMatch) {
     const raw = durMatch[1];
     let ms = 0;
-    for (const part of raw.matchAll(/(\d+(?:\.\d+)?)\s*(h|m|s)/gi)) {
+    for (const part of raw.matchAll(/(\d+(?:\.\d+)?)\s*(h|ms|m|s)/gi)) {
       const n = Number(part[1]);
       const u = part[2].toLowerCase();
       if (u === 'h') ms += n * 3600_000;
       else if (u === 'm') ms += n * 60_000;
       else if (u === 's') ms += n * 1000;
+      else if (u === 'ms') ms += n;
     }
     if (ms > 0) return now + ms;
   }
@@ -210,10 +220,23 @@ export function classifyUpstreamError(status, text = '') {
     if (/\b(?:MODEL_CAPACITY_EXHAUSTED|PREFILL_QUEUE_OVERLOADED)\b/i.test(s) && !/\bQUOTA_EXHAUSTED\b/i.test(s)) {
       return 'capacity';
     }
+    // 同一个号同时在飞的请求太多，约半秒就恢复，和额度用完是两回事
+    if (/\bRATE_LIMIT_EXCEEDED\b/i.test(s) && !/\bQUOTA_EXHAUSTED\b/i.test(s)) return 'throttle';
     return 'rate_limit';
   }
   if (status === 503 && /\b(?:MODEL_CAPACITY_EXHAUSTED|OVERLOADED)\b/i.test(s)) return 'capacity';
   return '';
+}
+
+/** 等 ms；agy 中途断开就提前结束，回 false */
+function waitUnlessGone(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal.aborted) { resolve(false); return; }
+    let timer = null;
+    const gone = () => { clearTimeout(timer); resolve(false); };
+    timer = setTimeout(() => { signal.removeEventListener('abort', gone); resolve(true); }, ms);
+    signal.addEventListener('abort', gone, { once: true });
+  });
 }
 
 function headerPairs(up) {
@@ -505,6 +528,7 @@ async function handleRequest(req, res) {
   }
 
   let refreshedOnce = new Set();
+  let busyTries = 0;
 
   for (let switches = 0; ; ) {
     const picked = await pickForRequest({
@@ -576,7 +600,23 @@ async function handleRequest(req, res) {
       const errKind = classifyUpstreamError(up.status, errText);
       if (errKind && isInference) {
         const resetAt = parseGoogleResetMs(errText, up.headers);
-        const sw = await noteLimitHit(acctId, { kind: errKind, model, resetAt, sid: resolvedSid });
+        const busy = errKind === 'throttle' || errKind === 'capacity';
+        const need = resetAt ? resetAt - Date.now() : 0;
+        // 监控、标题这类后台小请求用的是别的型号，它们过载不能把主对话一起挪走
+        const leave = busy && !BACKGROUND_REQ.test(requestType) && (need > BUSY_TOO_LONG_MS || shouldLeaveBusy(resolvedSid, acctId, model));
+        if (busy && routerEnabled() && !leave) {
+          // 加一点随机量：同时撞上限流的几条别又同时重发
+          const wait = Math.max(busyWaits[busyTries] || 0, need) * (1 + Math.random() * 0.3);
+          if (busyTries < busyWaits.length && wait <= BUSY_WAIT_MAX_MS) {
+            busyTries++;
+            if (!await waitUnlessGone(wait, ac.signal)) return;
+            continue;
+          }
+          writeHead(res, up);
+          res.end(errText);
+          return;
+        }
+        const sw = await noteLimitHit(acctId, { kind: busy ? 'capacity' : errKind, model, resetAt, sid: resolvedSid });
         if (sw && sw.to !== acctId && seamlessActive() && switches < MAX_SWITCHES) {
           if (!sw.already) agyUpstreamEvents.emit('switch', sw);
           switches++;
@@ -588,6 +628,7 @@ async function handleRequest(req, res) {
       return;
     }
 
+    if (isInference && up.ok) noteServedOk(resolvedSid, acctId, model);
     writeHead(res, up);
     if (!up.body) {
       dispatchEnd(task);
@@ -685,6 +726,8 @@ export function _setStallMsForTest({ infer, quick } = {}) {
   STALL_MS.quick = quick || STALL_DEFAULTS.quick;
 }
 
+export function _setBusyWaitsForTest(list) { busyWaits = list || BUSY_WAITS_DEFAULT; }
+
 export function _resetUpstreamForTest() {
   stopAgyUpstream();
   lastServed = '';
@@ -692,6 +735,7 @@ export function _resetUpstreamForTest() {
   seenTurnRequest.clear();
   fetchOverride = null;
   _setStallMsForTest();
+  _setBusyWaitsForTest();
   _resetControlCacheForTest();
 }
 

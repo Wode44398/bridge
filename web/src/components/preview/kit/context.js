@@ -24,7 +24,7 @@
 //   barEnd        Snippet：顶栏主工具左侧的自定义区（段控件、文字按钮）
 //   tools*        主工具 Tool[]（≤3）：{ id, icon, label, kbd?, onClick?, href?, download?, active?, disabled?, hidden? }
 //   menu*         溢出菜单 MenuItem[]（放在通用项之前）：见 ViewerMenu.svelte 的条目格式
-//   common*       通用菜单项：true（缺省）| false | 要去掉的 id 数组（'download'|'share'|'openWith'|'reveal'|'copyPath'|'copyLink'|'info'|'sendAi'|'rename'|'trash'）
+//   common*       通用菜单项：true（缺省）| false | 要去掉的 id 数组（'download'|'share'|'openWith'|'reveal'|'locate'|'copyPath'|'copyLink'|'info'|'sendAi'|'rename'|'trash'）
 //   info*         文件信息面板追加行 [{ label, value }]（图片尺寸、PDF 页数、时长…）
 //   bottom        Snippet：底栏（媒体压在画面上随沉浸显隐；文档是实底一行）。高度自动写进根节点 --vw-bottom
 //   float         Snippet：电脑端居中浮动工具条（.vw-float 容器外框给，里面放 .vw-btn）；触屏不渲染

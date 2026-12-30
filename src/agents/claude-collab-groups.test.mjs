@@ -170,3 +170,40 @@ test('项目对话：空间外白名单没有 mcp__bridge__call、项目说明�
   assert.equal(inside.pre, outside.pre + 1, '协作空间里的项目对话也挂严格钩子（只管 bridge 操作）');
   setSpace(admin, { path: dirs.vault, on: false });
 });
+
+test('用户在组里新建的会话：id 事先定好交给 CLI，首轮的系统提示里就写明它是组员，不说成被派出来的', async () => {
+  const admin = (await import('../runtime/identity.mjs')).contextFor({ kind: 'admin' });
+  _clearSpacesCache();
+  setSpace(admin, { path: dirs.vault, on: true });
+  const seen = {};
+  await harness.run('g4-newborn', async (h) => {
+    const ctx = h.ctx();
+    const planner = 'cccccccc-0000-4000-8000-0000000000a1', kid = 'cccccccc-0000-4000-8000-0000000000a2', sid = 'cccccccc-0000-4000-8000-0000000000a3';
+    const c = C.newCall(ctx, { kind: 'spawn', from: { agent: 'claude', sid: planner }, to: { agent: 'claude', sid: kid }, brief: { title: 't', text: 't' }, ws: ctx.cwd, state: 'running' });
+    F.addLink(ctx, kid, { parent: planner, title: '组员', kind: 'fresh', call: c.id });
+    G.invalidateGroups(ctx);
+    const gid = G.groupOfSession(ctx, 'claude', planner, { sync: true }).id;
+    assert.equal(await G.joinNewborn(ctx, gid, 'claude', sid, { cwd: ctx.cwd }), true);
+    const f = frames(sid, { cwd: ctx.cwd });
+    const cli = h.script(async function* (io) {
+      await io.user();
+      Object.assign(seen, { id: io.options.sessionId, resume: io.options.resume, append: io.options.systemPrompt.append });
+      yield f.init(io);
+      yield* closing(io, f, '好。');
+      await io.user();
+    }, CONTROL);
+    const call = h.chat(chatArgs(ctx, '你好', { newbornId: sid }));
+    await h.at(cli, 'user#2');
+    seen.role = G.groupOfSession(ctx, 'claude', sid, { sync: true })?.role;
+    await h.releaseWarm(ctx.key, sid);
+    await h.done(call);
+    seen.want = sid;
+  });
+  assert.equal(seen.id, seen.want);
+  assert.equal(seen.resume, undefined);
+  assert.equal(seen.role, 'member');
+  assert.match(seen.append, /【工作组】这个会话是会话/);
+  assert.match(seen.append, /【跨 agent 协作·组员】/);
+  assert.doesNotMatch(seen.append, /【你是子会话】/);
+  setSpace(admin, { path: dirs.vault, on: false });
+});

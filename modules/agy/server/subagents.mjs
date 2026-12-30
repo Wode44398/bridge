@@ -20,6 +20,7 @@ import { extractUserRequestText } from './user-media.mjs';
 import { hasActiveSwarm, listSwarmMemberNodes, readSwarmSummary } from './swarm.mjs';
 import { agyProcessEpoch } from './proc-epoch.mjs';
 import { bridgeCallView } from './mcp/call-mcp-tool.mjs';
+import { seenOf } from './seen-media.mjs';
 import { readActivity } from './db-activity.mjs';
 import { askActivity, readsInBox } from './member/db.mjs';
 
@@ -807,6 +808,8 @@ export function stepsToAcpUpdates(steps = [], sessionId = '', {
       const output = clip(step.error || step.content || '', OUTPUT_CAP);
       target.status = st;
       if (output) target.output = output;
+      const seen = seenOf(step, platform);
+      if (seen.length) target.seen = seen;
       pushUpdate({
         sessionUpdate: 'tool_call_update',
         toolCallId: target.toolCallId,
@@ -816,6 +819,7 @@ export function stepsToAcpUpdates(steps = [], sessionId = '', {
         title: target.title,
         rawInput: target.args,
         ...(output ? { rawOutput: { output } } : {}),
+        ...(seen.length ? { seen } : {}),
       });
       events.push({ type: 'tool-update', tool: { ...target } });
     }
@@ -1378,6 +1382,7 @@ export function readSubagentTranscript(dataDir, rootSessionId, targetAgentId, { 
       const stStr = o.status === 'ERROR' ? 'failed' : (o.status === 'RUNNING' ? 'in_progress' : 'completed');
       const outText = clip(o.content || '', OUTPUT_CAP);
       const errText = o.error ? clip(o.error, 2000) : '';
+      const seen = seenOf(o);
       const target = pendingTools.shift();
       let childId = '';
       const targetName = String(target?.name || '').toLowerCase();
@@ -1400,7 +1405,8 @@ export function readSubagentTranscript(dataDir, rootSessionId, targetAgentId, { 
         if (outText) target.output = outText;
         if (errText) target.error = errText;
         if (childId) target.childAgentId = childId;
-      } else if (delta && (outText || errText) && entries.length < MAX_ENTRIES) {
+        if (seen.length) target.seen = seen;
+      } else if (delta && (outText || errText || seen.length) && entries.length < MAX_ENTRIES) {
         entries.push({
           kind: 'tool_result',
           stepIndex,
@@ -1408,6 +1414,7 @@ export function readSubagentTranscript(dataDir, rootSessionId, targetAgentId, { 
           output: outText,
           error: errText,
           childAgentId: childId,
+          ...(seen.length ? { seen } : {}),
           at,
         });
       }

@@ -663,7 +663,7 @@ test('共用组件的纪律（读源码）：图形只有一套路径、核心�
   // 芯片的卡另带固定类名 .co-pop：页面按「卡开着」写规则时认它（不认 role 之类的属性）
   assert.match(read('inpage/CollabPop.svelte'), /class="pop co-page co-pop" class:dark/);
   // 长按 / 右键交给页面的那一下：块里的行与派出卡的行是同一个形状（会话是谁、是不是本页这一家的、眼下的状态与标题；位置在第二个参数里）
-  assert.match(read('inpage/GroupBlock.svelte'), /onmenu\(\{ agent: s\.agent, sessionId: s\.sessionId, mine: true, st: s\.st, title: s\.title \}, i\)/);
+  assert.match(read('inpage/GroupBlock.svelte'), /onmenu\(\{ agent: s\.agent, sessionId: s\.sessionId, mine: true, st: s\.st, title: s\.title, gid: s\.id === G\.planner \? G\.id : '' \}, i\)/);
   assert.match(read('inpage/RelayCard.svelte'), /onmenu\(\{ agent: s\.agent, sessionId: s\.sessionId, mine: s\.agent === agent, st: s\.st, title: s\.title \}, i\)/);
   // 往来卡卡头的来源：名称不参与收缩（地方不够先收标题），自己放不下时才出省略号
   assert.match(read('inpage/RelayCard.svelte'), /\.nm \{ flex: none; max-width: calc\(100% - 21px\);/);

@@ -8,7 +8,7 @@
 //   复制链接        描述符带了可公开的 link（媒体 URL 带 ?token，绝不拿来当链接）
 //   复制图片        图片条目 + 浏览器有 Clipboard API 写图（ClipboardItem）；统一转 PNG 写入，失败给 toast
 //   文件信息        总有
-//   发送给 AI / 重命名 / 删除   调用方经 openPreview(…, { actions }) 注入才有（只有调用方知道怎么投递、怎么刷新列表）
+//   发送给 AI / 重命名 / 删除 / 在文件面板中显示   调用方经 openPreview(…, { actions }) 注入才有（只有调用方知道怎么投递、怎么刷新列表）
 import { preview } from '../../../lib/preview.svelte.js';
 import { saveToDisk, saveLabel } from '../../../lib/save.js';
 import { hasShare, shareFile, hasOpenWith, openWith, hasSaveToGallery, localSaveToGallery, hasSetWallpaper, localSetWallpaper, hasReveal, localReveal, hasLocalStat, localStat, hasLocalExif, localExif } from '../../../lib/localfs.js';
@@ -46,7 +46,8 @@ export async function download(item) {
 // 复制文字（带 http 页面兜底）挪到 lib/clipboard.js 各处共用，这里原名转出去
 export { copyText };
 
-function pathOf(item) { return item?.absPath || item?.saveTarget?.rel || ''; }
+/** 给人看、给人复制的位置：有来处的用来处 */
+export function pathOf(item) { return item?.srcPath || item?.absPath || item?.saveTarget?.rel || ''; }
 
 // —— 复制图片：取原图 → 解码 → 画到 canvas → PNG 写进剪贴板 ——
 // 剪贴板只认 image/png（Chromium 的 ClipboardItem 白名单），jpg / webp / gif 一律转一道；svg 走 <img> 解码。
@@ -114,6 +115,7 @@ export function commonMenu(item, ctx, exclude = []) {
   if (!no.has('reveal') && loc && D()?.workspace?.reveal) {
     g1.push({ id: 'reveal', label: t('在文件夹中显示'), icon: 'folder', onSelect: () => nativeWorkspaceReveal(item.saveTarget.rel, loc) });
   }
+  if (!no.has('locate') && typeof acts.locate === 'function') g1.push({ id: 'locate', label: t('在文件面板中显示'), icon: 'folder', onSelect: () => acts.locate(item) });
   // 手机本地（新 apk）：存到相册（Pictures|Movies/Bridge）、设为壁纸（系统裁剪页）、在系统文件管理里打开所在文件夹
   const lrel = item.saveTarget?.origin === 'local' ? item.saveTarget.rel : '';
   if (lrel) {

@@ -26,6 +26,7 @@ import {
   familyLink,
   familyPromptSection,
   flushFamily,
+  inboundAdopt,
   inboundDeliver,
   inboundInfo,
   inboundState,
@@ -865,4 +866,19 @@ test("组员：系统提示里的协作说明换成 memberBrief（顶层照旧 b
   // 老 bridge 没给 memberBrief：组员照旧拿整段
   setCollabConfig({ v: 2, agents: [{ id: "agy", label: "Antigravity", hint: "" }], spaces: [space] });
   assert.match(familyPromptSection(kid, root), /BRIEF-FULL/);
+});
+
+test("组内新建：bridge 把父子关系记上，提示词说明它在工作组里（不说成被派出来的）；用户聊的一轮只发安静通报；退组只摘这样记上的", async (t: TestContext) => {
+  const a = scripted(t);
+  const s = session(a, workspace());
+  assert.deepEqual(inboundAdopt({ on: true, child: s.id, childAgent: "dimensio", parent: AGY_PARENT, parentAgent: "agy", parentTitle: "规划", name: "abc" }), { ok: true });
+  assert.deepEqual([familyLink(s.id)?.parentAgent, familyLink(s.id)?.joined], ["agy", true]);
+  assert.match(familyPromptSection(s.id), /You are in a work group/);
+  assert.doesNotMatch(familyPromptSection(s.id), /You are a child session/);
+  assert.equal(inboundAdopt({ on: true, child: s.id, childAgent: "dimensio", parent: CODEX_PEER, parentAgent: "codex" }).ok, false);
+  inboundAdopt({ on: false, child: s.id, childAgent: "dimensio" });
+  assert.equal(familyLink(s.id), null);
+  // 父会话是这边的：别家的会话记成它的子会话，汇报收得进来
+  assert.equal(inboundAdopt({ on: true, child: CODEX_PEER, childAgent: "codex", parent: s.id, parentAgent: "dimensio" }).ok, true);
+  assert.equal(familyLink(CODEX_PEER)?.agent, "codex");
 });

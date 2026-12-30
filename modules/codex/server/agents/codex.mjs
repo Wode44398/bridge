@@ -10,6 +10,7 @@ import path from 'node:path';
 import { statSync } from 'node:fs';
 import { mimeType } from '@bridge/core/runtime/http-file.mjs';
 import { boxed } from '@bridge/core/runtime/member-box.mjs';
+import { joinNewborn } from '@bridge/core/collab/groups.mjs';
 import * as codexHist from '../codex-history.mjs';
 import * as pool from '../pool/index.mjs';
 import * as tools from '../tools/index.mjs';
@@ -217,6 +218,7 @@ export async function runCodexChat(req, res, o) {
     // 没有发起连接的轮（会话协作转来的、自动修复叫醒的）没人盯着：审批卡 30 分钟没人答就拒掉并停下
     unattended: !res,
     planMode: o.codexMode === 'plan',
+    newbornGroup: o.newbornGroup || '',   // 用户在哪个工作组里新建的：拿到线程 id 就入组（onThread）
     // 会话协作内核发起的轮才有（用户自己发的轮一律没有：内核靠它判「这一轮是不是用户在聊」）
     ...(o.family && typeof o.family === 'object' ? { family: o.family } : {}),
   });
@@ -250,6 +252,7 @@ export async function runCodexChat(req, res, o) {
       }
       // 归属、sidecar 都落好之后再告诉调用方（协作驱动据此登记父子关系；之后别人给它发消息要能认出是它的）
       if (!sessionNoted && typeof o.onSession === 'function') { sessionNoted = true; try { o.onSession(tid); } catch {} }
+      if (gen.newbornGroup) { const g = gen.newbornGroup; gen.newbornGroup = ''; void joinNewborn(ctx, g, 'codex', tid, { cwd }); }
     },
   });
   const meta = () => ({

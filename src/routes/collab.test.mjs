@@ -99,7 +99,7 @@ test('协作空间：成员只能开自己空间里的（越界 403）；甲开�
 // hello 帧：直接跑 /api/stream 会给管理员挂上 ~/.claude/projects 的目录监听（真实家目录），这里只核对帧里那一行与版本号
 test('hello 帧带 collabV: 5（前端落地方案 S1–S10：collab.runs 带组表与工作空间、活动与待处理结构化、GET /api/collab/spaces …）', async () => {
   const { COLLAB_V } = await import('../collab/presence.mjs');
-  assert.equal(COLLAB_V, 5);
+  assert.equal(COLLAB_V, 6);
   const src = readFileSync(new URL('./overview.mjs', import.meta.url), 'utf8');
   const hello = src.slice(src.indexOf("type: 'hello'"), src.indexOf('rememberCollabCtx(ctx);'));
   assert.match(hello, /collabV: COLLAB_V/, 'hello 帧里带 collabV');

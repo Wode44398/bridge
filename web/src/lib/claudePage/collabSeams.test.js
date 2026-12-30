@@ -43,7 +43,7 @@ test('侧栏：块只来自协作空间的摆法；项目行的标识、外观�
   assert.match(side, /\{@const sp = pc\.spaceOfProject\.get\(p\.id\) \|\| null\}\n\s*\{@const dc = sp \? null : decorFor\('claude', p\.path\)\}/, '协作空间上插件外观整槽让位，别处照旧');
   assert.match(side, /\{#if sp\}<span class="d-space"><SpaceBadge agent="claude" space=\{sp\} counts=\{!!pc\.collapsed\[p\.id\]\}/);
   // 块里本页会话的菜单只给侧栏列表里有的那条，开的还是侧栏现有的会话菜单
-  assert.match(side, /function menuFromBlock\(target, at\) \{\n\s*if \(!target \|\| !target\.mine[\s\S]{0,200}openMenu\(\{ type: 'contextmenu'[\s\S]{0,160}'session', target\.sessionId\);/);
+  assert.match(side, /function menuFromBlock\(target, at\) \{\n\s*if \(!target \|\| !target\.mine[\s\S]{0,420}openMenu\(\{ type: 'contextmenu'[\s\S]{0,160}known \? 'session' : 'group', known \? target\.sessionId : target\.gid\);/);
 });
 
 test('别家子会话的行：鼠标右键与触屏长按都开得出「移出会话树」，点按仍是打开会话', () => {

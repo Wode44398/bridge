@@ -509,7 +509,7 @@ test('端到端对话流：图片块、文件编辑 diff、字符串 ID 权限�
   // limit：只回最后一页；指纹带页大小后缀，和全量的不互认
   const getDetail = async (q) => (await fetch(`${BASE}/api/agy/session/${encodeURIComponent(sessionId)}?${q}`, { headers: ADMIN_HEADERS })).json();
   const settled = await getDetail('');
-  assert.match(settled.fp, /^agy2:[0-9a-f]{16}$/);
+  assert.match(settled.fp, /^agy3:[0-9a-f]{16}$/);
   const page = await getDetail('limit=1');
   assert.equal(page.fp, settled.fp + '.p1');
   assert.deepEqual([page.start, page.total, page.truncated, page.messages.length], [0, 2, false, 2], '起点对齐到用户消息');

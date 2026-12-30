@@ -3,22 +3,25 @@
 //
 //   groupCtl(view, G)                  这个组此刻该出哪个整组操作：{ act: 'pause' | 'resume', busy, run } | null
 //   groupMenuItems(agent, 会话, opts)   一条会话的菜单里工作组的那几项（画法归各页）
+//   groupHeadItems(agent, 组 id, create) 组块头行的菜单（规划者是别家的会话，本页没有它的会话菜单）
 //   actOnGroup(组 id, 'pause' | 'resume') / moveMember(组, 会话 ref, 入组没有)   直接做；失败与没做全的用提示条说明
 // 能不能做、出哪几项的判断是纯函数（pagesCore.js 的 groupAct / sessionGroupOps），文案在 components/collab/sheetsCore.js。
 // 执行前不弹确认框：同一处马上能改回来，和停止单条会话一致。
 import { hub, noteGroup, collabView } from './hub.svelte.js';
-import { groupOpsOf, pageView } from './pages.svelte.js';
+import { groupOpsOf, pageView, spaceOf, homeOfGroup } from './pages.svelte.js';
 import { refreshFamily } from '../collabFamily.svelte.js';
 import { findRow } from './viewCore.js';
-import { groupAct } from './pagesCore.js';
+import { groupAct, canCreateIn, folderInSpace } from './pagesCore.js';
+import { markNewborn } from './newborn.svelte.js';
 import { pauseGroup, resumeGroup, setGroupMember } from './api.js';
 import { groupErrorText, unmovedText, clipTitle } from '../../components/collab/sheetsCore.js';
 import { GROUP_ICONS } from '../../components/collab/groupIcons.js';
 import { showToast } from '../toast.svelte.js';
-import { t } from '../i18n.js';
+import { t, tr } from '../i18n.js';
 
 // 服务端从这一版起才有这几条接口；低于它的一个入口都不出
 const ACTS_V = 5;
+const NEW_V = 6;   // 认 collabGroup（在组里新建会话）
 export const canAct = () => hub.v >= ACTS_V;
 
 // 请求在路上的组：组 id → 'pause' | 'resume' | 'member'（暂停最长等 6 秒，这期间按钮置灰、不接第二下）
@@ -54,6 +57,12 @@ export async function moveMember(gid, ref, on) {
   return ok;
 }
 
+/** 刚建好的会话入组（dimensio 用：它的会话不经 /api/chat，服务端认不出那一刻）。 */
+export async function joinNewSession(agent, gid, sessionId) {
+  try { const r = await setGroupMember(gid, agent + ':' + sessionId, true, true); noteGroup(r && r.group); refreshFamily(); return true; }
+  catch (e) { showToast(t('会话已创建，但未加入工作组：{reason}', { reason: tr(e?.body?.error || e?.message || '') }), 'err'); return false; }
+}
+
 export function groupCtl(view, G) {
   if (!canAct()) return null;
   const busy = G ? groupBusy(G.id) : '';
@@ -63,20 +72,41 @@ export function groupCtl(view, G) {
 }
 
 /**
+ * 「新建组内会话」那一项：在本页开一个空白对话，发出第一条后进这个组。create（页面给，不给就不出这一项）：
+ *   { folders: [{ id?, path? }]（本页的文件夹）, prefer?（这条会话所在的）, loose?（没有对应的文件夹也能直接按路径开，agy）,
+ *     open(文件夹)（切到那个文件夹的空白对话，页面自己的「新对话」）, mark?(组 id)（空白对话的组记在页面自己那里，dimensio、分屏） }
+ */
+function createItem(agent, G, create) {
+  if (!create || hub.v < NEW_V || !canCreateIn(pageView(), G)) return [];
+  const home = homeOfGroup(G);
+  const f = folderInSpace(home, create.folders, { prefer: create.prefer, spaceOf: (x) => spaceOf(agent, x) }) || (create.loose && home?.path ? { path: home.path } : null);
+  if (!f) return [];
+  const run = async () => { await create.open(f, G.id); if (create.mark) create.mark(G.id); else markNewborn(agent, G.id); return true; };
+  return [{ key: 'new', svg: GROUP_ICONS.create, label: t('新建组内会话'), busy: false, run }];
+}
+function actItem(G, act) {
+  return act ? [{ key: 'act', svg: GROUP_ICONS[act], label: act === 'resume' ? t('继续全组') : t('暂停全组'), busy: !!groupBusy(G.id), run: () => actOnGroup(G.id, act) }] : [];
+}
+export function groupHeadItems(agent, gid, create = null) {
+  const G = pageView().groups[gid];
+  return G && canAct() ? [...createItem(agent, G, create), ...actItem(G, groupAct(pageView(), G))] : [];
+}
+
+/**
  * 菜单项：[{ key, svg, label, busy, stay, open, sub, moves, run }]，没有就是空数组。svg 为 '' = 不带图标；
  *   moves = 改的是这条会话在哪个组里，run() 完了页面把自己的会话列表重取一次（列表里带着组的标记与父子关系）。
  *   s     { id, folder: { id?, path? }, parent }：parent = 它有父会话
  *   opts  { picking, onpick }：能加入的不止一个组时先出「加入工作组」一项（stay：点了菜单不关），点它调 onpick()，
- *         页面把 picking 置真再问一次，就在它下面列出各个组（sub）
+ *         页面把 picking 置真再问一次，就在它下面列出各个组（sub）；create 见 createItem
  */
-export function groupMenuItems(agent, s, { picking = false, onpick = null } = {}) {
+export function groupMenuItems(agent, s, { picking = false, onpick = null, create = null } = {}) {
   if (!s || !s.id || !canAct()) return [];
   const ops = groupOpsOf(agent, s.id, s.folder, { parent: !!s.parent });
   const ref = agent + ':' + s.id;
   const out = [];
   if (ops.group) {
     const G = ops.group, busy = groupBusy(G.id);
-    if (ops.act) out.push({ key: 'act', svg: GROUP_ICONS[ops.act], label: ops.act === 'resume' ? t('继续全组') : t('暂停全组'), busy: !!busy, run: () => actOnGroup(G.id, ops.act) });
+    out.push(...createItem(agent, G, create), ...actItem(G, ops.act));
     if (ops.leave) out.push({ key: 'leave', svg: GROUP_ICONS.leave, label: t('退出工作组'), busy: !!busy, moves: true, run: () => moveMember(G.id, ref, false) });
   }
   const join = (G) => ({ busy: !!groupBusy(G.id), moves: true, run: () => moveMember(G.id, ref, true) });

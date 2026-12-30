@@ -3,6 +3,7 @@
 
 import { t } from '../i18n.js';
 import { classifyToolKind, computeDiffLines, diffStatOf, resolveAgyLocalLink, stripWorkspaceCdPrefix, toolDiffLines } from './logic.js';
+import { seenItems } from './seen.js';
 
 function normSlashes(p = '') {
   return String(p || '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
@@ -83,7 +84,7 @@ export function formatActivityDuration(ms) {
 }
 
 // 聚合本会话所有轮次的工具调用与权限审批，供侧边工作区「活动」面板展示与点击跳转
-export function buildActivityTimeline(messages = [], sessionCwd = '') {
+export function buildActivityTimeline(messages = [], sessionCwd = '', sessionId = '') {
   const items = [];
   const counts = { total: 0, running: 0, edit: 0, execute: 0, read: 0, permission: 0 };
   const list = Array.isArray(messages) ? messages : [];
@@ -125,6 +126,7 @@ export function buildActivityTimeline(messages = [], sessionCwd = '') {
         durationMs: typeof tool.durationMs === 'number' ? tool.durationMs : null,
         added,
         removed,
+        seen: seenItems(tool, sessionId),
       });
 
       counts.total++;

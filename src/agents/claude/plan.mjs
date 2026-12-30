@@ -35,7 +35,7 @@ import { peersOn, peerInbound } from '../../runtime/session-peers.mjs';
 import { vizOnFor, VIZ_ALLOWED_TOOLS } from '../../mcp/visualize.mjs';
 import { playbookSummary } from '../../runtime/phone-playbook.mjs';
 import { isControlOnline } from '../../runtime/phone-control.mjs';
-import { devicesEnabled, ownDevices } from '../../runtime/devices.mjs';
+import { devicesEnabled, ownDevices, serverMachineNames } from '../../runtime/devices.mjs';
 import { isDeviceRef } from '../../runtime/device-refs.mjs';
 import { claudeExtensionsFor } from '../../extensions.mjs';
 import { memberClaudePlugins } from '../../member-skills.mjs';
@@ -75,7 +75,7 @@ import { joinParts, partsDigest, partsDiff } from './append-parts.mjs';
 // 返回 null = 这一轮不必往下走（预热不适用，或自定义模型已经不在了、错误帧已回）。
 // originDevice（发自哪台手机）请求里还带着，但这里不再收：手机操控工具每次调用按 run.turnOrigin 现取，
 // 以前把它放进停放签名，同一会话换一台设备发就冷起（12-04）。
-export async function planTurn(req, res, { message, sessionId, model, effort, ultracode, fast, speed, chatPrefs, attachments, research, suggest, source, fromPhone, narrow, plain, fromComputer, origin, autoRetry, limitReplay, limitResume, restartResume = 0, netResume = 0, ctx, prewarm, family, permissionMode, permissionPolicy, shape, promptPreset, pluginOrigin, background, viaAgent, partsOnly = false }) {
+export async function planTurn(req, res, { message, sessionId, model, effort, ultracode, fast, speed, chatPrefs, attachments, research, suggest, source, fromPhone, narrow, plain, fromComputer, origin, autoRetry, limitReplay, limitResume, restartResume = 0, netResume = 0, ctx, prewarm, family, permissionMode, permissionPolicy, shape, promptPreset, pluginOrigin, background, viaAgent, newbornId = null, partsOnly = false }) {
   ctx = ctx || { kind: 'admin', sandbox: false, cwd: VAULT, configDir: null, key: 'admin' };
   // 插件沙箱身份。它的轮走 runtime/headless-turn.mjs，/api/chat 在门口就拒；下面按它收紧的地方照留——
   // 真有一轮带着它进来，拿到的也只会更少
@@ -186,7 +186,9 @@ export async function planTurn(req, res, { message, sessionId, model, effort, ul
   // 新会话由请求带来（chat 路由只收新会话、不收派生的子会话），续聊按 chat-prefs 记的形态。
   const projectShape = sessionsOn && (sessionId ? isProjectSession(ctx, sessionId) : shape === 'project' && !(family && family.origin && family.origin.kind !== 'routine'));
   // 讨论串 = 项目对话的子会话：追加段换成讨论串版（familyLink 在下面 appendText 里也要用）
-  const ownLink = sessionsOn ? familyLink(ctx, sessionId || (family && family.newSessionId) || null) : null;
+  // newbornId：用户在工作组里新建的会话，id 事先定好、开跑前已入组（collab/groups/newborn.mjs）
+  const bornSid = (family && family.newSessionId) || newbornId || null;
+  const ownLink = sessionsOn ? familyLink(ctx, sessionId || bornSid) : null;
   // 父会话是别家 agent（dimensio / Antigravity / Codex …）的子会话不算讨论串：项目对话只能是 Claude 会话
   const inProject = !!ownLink && (!ownLink.parentAgent || ownLink.parentAgent === 'claude') && isProjectSession(ctx, ownLink.parent);
   // bridge 本身的项目手册 + 操作（mcp/bridge-tools.mjs，取代旧全局助手）：登录身份都给，插件沙箱不给。
@@ -200,7 +202,7 @@ export async function planTurn(req, res, { message, sessionId, model, effort, ul
   // 本轮客户端形态（手机 App / 窄屏网页）：开跑时挂到 run.turnClient，接手停放 / 预热 / 挂起的 CLI 与插话时换成那条的
   //（turn-ledger.setTurnOrigin）。手机文件工具与出图平台每次调用现读，它不进签名。
   const turnClient = { phone: fromPhone === true, narrow: narrow === true };
-  const ownSid = sessionId || (family && family.newSessionId) || null;
+  const ownSid = sessionId || bornSid;
   // 权限模式（runtime/permissions.mjs）：每轮显式传。permissionPolicy 'host' = 无人值守（管理台代聊），固定 default + 宿主放行。
   // 模式本身不进停放复用签名（接管停放 / 预热的 CLI 时 setPermissionMode 对齐）；启动期才定的 allowSkip / 策略进签名。
   const permPolicy = permissionPolicy === 'host' ? 'host' : 'interactive';
@@ -284,7 +286,8 @@ export async function planTurn(req, res, { message, sessionId, model, effort, ul
   // 新会话：请求带来的选择（芯片）> 发起的这台桌面客户端；随 chatPrefs 在 init 拿到会话 id 时落盘。
   if (deviceOk && !storedLink && !ownSid && chatPrefs && !chatPrefs.computer && originPc) chatPrefs = { ...chatPrefs, computer: originPc };
   // 老会话第一次从桌面客户端发话（以前没连过）：连上这台，之后从手机接着聊也还是它。
-  if (deviceOk && ownSid && !storedLink && originPc) { try { setDeviceLink(ctx, ownSid, originPc); } catch {} }
+  // 在工作组里新建的会话也有 id，但芯片里选过的（chatPrefs，拿到 init 时落盘）优先。
+  if (deviceOk && ownSid && !storedLink && originPc && !(newbornId && chatPrefs && chatPrefs.computer)) { try { setDeviceLink(ctx, ownSid, originPc); } catch {} }
   const turnLink = storedLink || (chatPrefs && chatPrefs.computer) || originPc || '';
   // 这条消息引用了电脑上的文件夹（device://）：会话设成「不连接」也照样给工具——不给就读不到；工具按标注里的 device 指名，不改会话连接。
   const deviceOn = deviceOk && myDevices.length > 0 && (turnLink !== 'none' || (attachments || []).some(isDeviceRef));
@@ -427,7 +430,7 @@ export async function planTurn(req, res, { message, sessionId, model, effort, ul
       ['workspace', wsToolsOn ? WORKSPACE_NUDGE : ''],
       ['bridge', bridgeOn ? BRIDGE_NUDGE : ''],
       ['search', searchMcpOn ? SEARCH_NUDGE : ''],
-      ['device', deviceOn ? deviceNudge() : ''],
+      ['device', deviceOn ? deviceNudge({ local: serverMachineNames(ctx) }) : ''],
       ['autoMode', autoModeNudge({ ctx, snap, custom })],
       ['deliver', deliverNudge(partsOnly !== 'narrow' && !snap && !!mediaNudge(ctx))],
       ['phoneFs', phoneFsOn ? PHONE_NUDGE : ''],

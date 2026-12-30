@@ -138,7 +138,7 @@ export function buildQueryOptions(run) {
     ...(Object.keys(sdkSettings).length ? { settings: JSON.stringify(sdkSettings) } : {}),
     ...(sessionId ? { resume: sessionId } : {}),
     // 派生的子会话：id 事先定好（父子关系开跑前已登记、工具当场就能把 id 告诉父会话）
-    ...(!sessionId && family && family.newSessionId ? { sessionId: family.newSessionId } : {}),
+    ...(!sessionId && ownSid ? { sessionId: ownSid } : {}),
     // 检查点回滚：① 每次文件编辑前快照（SDK 默认关，必须显式开，否则 rewindFiles
     // 报 not enabled）；② 有待生效的对话回滚锚点时本轮从锚点续起——CLI 在同一
     // jsonl 里按 parentUuid 分叉，之后普通 resume 自动走新分支（claude-rewind.mjs）。

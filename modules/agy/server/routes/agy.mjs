@@ -73,6 +73,7 @@ import { runView, publishAgySessions, publishAgyProjects } from '../presence.mjs
 import { listQueue, removeQueued, queueView } from '../queue.mjs';
 import { sessionBrainDir } from '../background.mjs';
 import { isSessionArtifact } from '../deliverables.mjs';
+import { isSeenMedia } from '../seen-media.mjs';
 import { isSwarmFrameFile } from '../swarm.mjs';
 import { isStandaloneSession } from '../standalone.mjs';
 import { clampLimit, requestFp, wireDetail } from '../session-page.mjs';
@@ -755,11 +756,14 @@ export function registerAgyRoutes(router, { identify }) {
       ) && /\.log$/i.test(file);
 
       // 会话自己的产物目录（agy 自带生图的成品、用户发图时落盘的 .user_uploaded 原图）与 Swarm 成员登记的进度截图：
-      // 只放行成品 / 上传原图 / 白名单帧，agy 的内部记录（.system_generated）一律拒绝
+      // 只放行成品 / 上传原图 / 白名单帧；agy 的内部记录（.system_generated）里只给送给模型看过、听过的媒体，其余一律拒绝
       let inArtifactDir = false;
       if (id) {
         const dataDir = acpFor(ctx, id).dataDir;
-        try { inArtifactDir = isSessionArtifact(file, realpathSync(sessionBrainDir(dataDir, id))); } catch {}
+        try {
+          const brain = realpathSync(sessionBrainDir(dataDir, id));
+          inArtifactDir = isSessionArtifact(file, brain) || isSeenMedia(file, brain);
+        } catch {}
         if (!inArtifactDir) {
           try { inArtifactDir = isSwarmFrameFile(dataDir, id, file); } catch {}
         }

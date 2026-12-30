@@ -35,6 +35,7 @@
   import { fadeOverflow } from '../../lib/fadeOverflow.js';
   import { originText, relayTitle } from '../../lib/collabRelayText.js';
   import { groupMenuItems } from '../../lib/collab/groupActs.svelte.js';
+  import { agyCreateIn } from '../../lib/agy/workspace-actions.js';
   import { agyIsDark } from '../../lib/agy/theme-toggle.js';
 
   const {
@@ -61,7 +62,7 @@
   async function runGroupItem(it) { if ((await it.run()) && it.moves) refreshAgySessions(); }
   $effect(() => { if (!menuOpen) { delConfirm = false; groupPick = false; } });
   const groupItems = $derived(menuOpen
-    ? groupMenuItems('agy', { id: item.sessionId, folder: { id: item.projectId || undefined, path: item.cwd || '' }, parent: !!origin }, { picking: groupPick, onpick: () => { groupPick = !groupPick; } })
+    ? groupMenuItems('agy', { id: item.sessionId, folder: { id: item.projectId || undefined, path: item.cwd || '' }, parent: !!origin }, { picking: groupPick, onpick: () => { groupPick = !groupPick; }, create: agyCreateIn({ id: item.projectId || undefined, path: item.cwd || '' }) })
     : []);
   let editingTitle = $state('');
   let swiped = $state(false);

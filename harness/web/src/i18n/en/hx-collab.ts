@@ -53,6 +53,7 @@ export default {
   "取消协作空间": "Remove collaboration space",
   "加入协作空间": "Join collaboration space",
   "位于协作空间「{name}」内": "Inside the collaboration space “{name}”",
+  "工作组操作": "Work group actions",
   // —— 服务端下发与运行时拼接的文案 ——
   "在此处理": "Do it here",
   "在当前会话中处理": "Handle it in this session",

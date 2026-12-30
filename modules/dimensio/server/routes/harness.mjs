@@ -644,7 +644,7 @@ const FAMILY_CALL_HEADER = 'x-dimensio-family-call';
 // stop / config：协作第 3 期 S5c（停 bridge 那边父会话开的 dimensio 子会话；推协作配置，见 ../collab.mjs）
 // configure：老 harness 上改模型 / 推理强度（../collab-manage.mjs 的退路）；manage：管会话——看设置、改设置、改名 / 归档 / 删除 /
 // 压缩 / 回退 / 替它答卡、读最近几条消息（../collab-manage.mjs）；gone：bridge 这边的一个会话删了（../collab.mjs peerGone）
-const FAMILY_OPS = new Set(['spawn', 'deliver', 'state', 'info', 'routine', 'routine-status', 'stop', 'config', 'configure', 'manage', 'gone']);
+const FAMILY_OPS = new Set(['spawn', 'deliver', 'state', 'info', 'routine', 'routine-status', 'stop', 'config', 'configure', 'manage', 'gone', 'adopt']);
 export async function familyCall(ctx, op, body, timeoutMs = 30_000) {
   if (!FAMILY_OPS.has(op)) throw new Error('unknown family op: ' + op);
   if (!agentEnabled('dimensio') || !ctx || !ctx.allowDimensio) throw new Error(noAccess(ctx, 'dimensio 没开，或这个账号没有 dimensio'));

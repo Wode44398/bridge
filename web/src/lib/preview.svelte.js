@@ -51,10 +51,13 @@ export function codexArtifactUrl(id, filePath, { dl = false, name = '', thumb = 
 }
 // media=true：给 <img> / <video> / <audio> 的 src 用（走 mediaUrl）。手机在家局域网直连时 API 走 LAN，
 // 但媒体元素经 LAN 加载会整批失败（见 server.js「媒体走哪条线」）——附件瓦片出不了图就落回类型卡。
-export function agyArtifactUrl(id, filePath, { dl = false, name = '', media = false } = {}) {
-  return (media ? mediaUrl : apiUrl)('/api/agy/artifact?path=' + encodeURIComponent(filePath)
+// v：内容版本（服务端忽略），同一路径换了内容时让地址跟着变，绕开浏览器里缓存一天的旧缩略图
+export function agyArtifactUrl(id, filePath, { dl = false, name = '', media = false, thumb = '', v = 0 } = {}) {
+  return (media || thumb ? mediaUrl : apiUrl)('/api/agy/artifact?path=' + encodeURIComponent(filePath)
     + (id ? '&id=' + encodeURIComponent(id) : '')
     + (name ? '&name=' + encodeURIComponent(name) : '')
+    + (thumb ? '&thumb=' + encodeURIComponent(thumb) : '')
+    + (v ? '&v=' + encodeURIComponent(v) : '')
     + (dl ? '&dl=1' : '') + tokenSuffix('&'));
 }
 // media=true：给 <img> 用的地址走媒体线（在家 WebView 经 LAN 加载媒体会失败，见 server.js mediaUrl）
@@ -262,10 +265,14 @@ function normalize(raw) {
     out.downloadHref = codexArtifactUrl(raw.id, raw.path, { dl: true, name });
     out.absPath = raw.path || '';   // 桌面壳原生另存为：本机绝对路径直拷（bridge 三形态都跑在本机）
   } else if (raw.origin === 'agy') {
-    out.url = agyArtifactUrl(raw.id, raw.path, { name, media: isMedia });
+    out.url = agyArtifactUrl(raw.id, raw.path, { name, media: isMedia, v: raw.v });
     out.previewUrl = out.url;
+    // 小图缓存一天：带内容版本的才先垫着，交付物会被同名覆盖，垫旧画面会闪一下
+    if (derive && raw.v) out.thumbUrl = agyArtifactUrl(raw.id, raw.path, { name, thumb: 'grid', v: raw.v });   // 与对话里的瓦片同一地址
+    if (kind === 'video' && raw.v) out.poster = agyArtifactUrl(raw.id, raw.path, { name, thumb: 'grid', v: raw.v });
     out.downloadHref = agyArtifactUrl(raw.id, raw.path, { dl: true, name });
     out.absPath = raw.path || '';
+    out.srcPath = raw.srcPath || '';   // agy 看过的那一份的来处：给人看的位置、复制的路径都用它
   } else if (raw.origin === 'claude') {
     out.url = claudeArtifactUrl(raw.id, raw.path, { name, media: isMedia });
     out.previewUrl = out.url;
@@ -345,7 +352,7 @@ export const preview = $state({
   host: 'app',   // 由哪个查看器实例接管：'app'=App 级全屏 | 'dock'=Claude 工作台侧栏内嵌实例
   detail: null,  // 子查看器上抛的细节（PDF 页码/md 编辑态），工作区协同的视图上报消费
   // 调用方注入的文件操作（openPreview 的 opts.actions）：查看器溢出菜单据此出「发送给 AI / 重命名 / 删除」。
-  // 形如 { sendAi?(item), rename?(item, vctx), trash?(item, vctx) }（vctx = 查看器给的 { toast }：失败提示出在查看器里）；没给的项不显示。只有调用方知道怎么刷新自己的列表，
+  // 形如 { sendAi?(item), rename?(item, vctx), trash?(item, vctx), locate?(item) }（vctx = 查看器给的 { toast }：失败提示出在查看器里）；没给的项不显示。只有调用方知道怎么刷新自己的列表，
   // 所以删除 / 重命名后要从画廊里拿掉或换名，由回调自己调 previewRemove / previewPatch。
   actions: null,
   // 这次打开里原生播放器没接（nvOpen 返回 false）：视频页不挂卡片，照旧挂网页播放器（下次 openPreview 复位）

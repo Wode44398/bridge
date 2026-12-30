@@ -25,7 +25,7 @@
 
   const look = $derived(attLook(att));
   const localUrl = $derived(/^(blob:|data:)/i.test(att?.url || '') ? att.url : '');
-  const origUrl = $derived(att?.path ? agyArtifactUrl(sessionId, att.path, { name: att.name, media: true }) : (localUrl ? '' : (att?.url || '')));
+  const origUrl = $derived(att?.path ? agyArtifactUrl(sessionId, att.path, { name: att.name, media: true, v: att.v }) : (localUrl ? '' : (att?.url || '')));
   const thumbUrl = $derived(att?.path ? origUrl + '&thumb=' + (variant === 'draft' ? '1' : 'grid') : '');
 
   // 候选地址：图片 = 本地 → 缩略 → 原图；视频 = 服务端抽帧（没有路径、只有本地 blob 时用 <video> 自己定格第一帧）

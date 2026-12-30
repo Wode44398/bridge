@@ -10,6 +10,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { sessionBrainDir } from './background.mjs';
 import { normalizeAgyPath } from './paths.mjs';
+import { seenOf } from './seen-media.mjs';
 import { parseModelAndEffort } from './subagents.mjs';
 import { extractUserRequestText } from './user-media.mjs';
 import { isWakePrompt } from './wake-prompt.mjs';
@@ -305,6 +306,7 @@ export function readDiskSessionHistory(dataDir, sessionId, { platform = process.
       const rawOutput = {};
       if (output) rawOutput.output = output;
       if (exitCode !== null) rawOutput.exit_code = exitCode;
+      const seen = seenOf(step, platform);
 
       pushUpdate({
         sessionUpdate: 'tool_call_update',
@@ -317,6 +319,7 @@ export function readDiskSessionHistory(dataDir, sessionId, { platform = process.
         ...(target.locations.length ? { locations: target.locations } : {}),
         ...(target.diffs.length ? { content: target.diffs } : {}),
         ...(Object.keys(rawOutput).length ? { rawOutput } : {}),
+        ...(seen.length ? { seen } : {}),
       });
     }
   }
@@ -372,7 +375,8 @@ export function computeAgyDetailFingerprint({
     um: Array.isArray(m.userMedia) ? m.userMedia.length : 0,
     ...(m.ownTurns?.length ? { own: m.ownTurns.at(-1).at } : {}),
   });
-  return 'agy2:' + createHash('sha1').update(payload).digest('hex').slice(0, 16);
+  // 前缀 = 详情的内容版本：字段有增减就加一，否则浏览器会拿缓存里的旧内容当没变
+  return 'agy3:' + createHash('sha1').update(payload).digest('hex').slice(0, 16);
 }
 
 export function _clearDiskHistoryCacheForTest() {

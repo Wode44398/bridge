@@ -101,7 +101,7 @@ export function createSessionActions(pc) {
   }
 
   // 行尾 ⋮ 菜单：会话（收藏/重命名/删除）与项目（重命名/删除）共用一套。
-  // menuFor = { kind: 'session'|'archived'|'project'|'peer', id }（peer：挂在父会话下面的别家子会话，只有「移出会话树」）。
+  // menuFor = { kind: 'session'|'archived'|'project'|'peer'|'group', id }（peer：挂在父会话下面的别家子会话，只有「移出会话树」）。
   let menuFor = $state(null);
   let menuPos = $state({ top: null, bottom: null, right: 0, max: 292 });
   let delConfirm = $state(false);
@@ -112,11 +112,12 @@ export function createSessionActions(pc) {
     let rows = 4, extra = 0;
     if (kind === 'archived') rows = 2;
     else if (kind === 'peer') rows = 1;
+    else if (kind === 'group') rows = 2;
     else if (kind === 'project') {
       const p = pc.projects.find((x) => x.id === id);
       extra = p?.path ? workspaceMenuItems('claude', { path: p.path }).length : 0;
       rows = 3 + (projectSwitch(p) ? 1 : 0);
-    } else extra = (pc.findSession(id)?.background ? 1 : 0) + pluginUi.sessionActions.length + (canAct() && (inGroup('claude', id) || pc.spaceOfProject.get(pc.findSession(id)?.projectId)) ? 2 : 0);   // 协作空间里的多一两项工作组操作
+    } else extra = (pc.findSession(id)?.background ? 1 : 0) + pluginUi.sessionActions.length + (canAct() && (inGroup('claude', id) || pc.spaceOfProject.get(pc.findSession(id)?.projectId)) ? 3 : 0);   // 协作空间里的多一两项工作组操作
     return Math.min(292, (rows + extra) * (pointer.fine ? 32 : 40) + 10 + (extra ? 18 : 0));
   }
   function openMenu(e, kind, id) {

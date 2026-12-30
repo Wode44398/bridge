@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 启动底色（暖墨，月桥图标瓦片的底色）：系统启动窗、WebView 底色、网页首帧（index.html 的 #boot-cover）
+         三处同一个值，冷启动从点图标到入场演出一路不换底。不跟随明暗主题（两种主题的入场都从暖墨起），故不设 values-night。 -->
+    <color name="bridge_boot">#FF0F0E0C</color>
+</resources>

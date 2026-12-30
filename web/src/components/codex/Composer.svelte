@@ -34,6 +34,7 @@
   import SlashMenu from './SlashMenu.svelte';
   import PlusMenu from './PlusMenu.svelte';
   import Pet from './Pet.svelte';
+  import { newbornOf } from '../../lib/collab/newborn.svelte.js';
   import CollabPop from '../collab/inpage/CollabPop.svelte';
   import { spaceOf } from '../../lib/collab/pages.svelte.js';
   import { ui } from '../../lib/state.svelte.js';
@@ -813,7 +814,7 @@
     </div>
 
     {#if collabOpen && collabSpace && mode === 'input'}
-      <CollabPop anchor={collabChip} agent="codex" sessionId={codex.sessionId} space={collabSpace} dark={ui.theme !== 'light'}
+      <CollabPop anchor={collabChip} agent="codex" sessionId={codex.sessionId} newborn={newbornOf('codex')} space={collabSpace} dark={ui.theme !== 'light'}
         onopen={openOwn} onclose={() => closePop('collab')} />
     {/if}
   </div>

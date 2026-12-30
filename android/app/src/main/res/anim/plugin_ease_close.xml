@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 插件页退出的曲线：motion.js 的 EASE.decel = cubic-bezier(.05,.7,.1,1)。
+     退出也用减速而不用加速：插件页和底下的主界面一起动，加速曲线收尾会「咔」地停住，按下返回后起步也显得慢。 -->
+<pathInterpolator xmlns:android="http://schemas.android.com/apk/res/android"
+    android:controlX1="0.05" android:controlY1="0.7"
+    android:controlX2="0.1" android:controlY2="1" />

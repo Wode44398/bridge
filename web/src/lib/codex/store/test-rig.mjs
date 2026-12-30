@@ -38,6 +38,8 @@ put('codex/motion.js', 'export const reduced = () => false;');
 put('codex/prefs.svelte.js', 'export const codexPrefs = { splitUltra: false };');
 put('codex/promptPresets.svelte.js', 'export const codexPresets = { adoptPresetDraft() {}, resetPresetDraft() {}, notePresetSent() {}, draftPreset: () => null, presetSettled: () => null };');
 put('codex/context.svelte.js', 'export const draftContext = () => null;');
+mkdirSync(join(root, 'collab'), { recursive: true });
+put('collab/newborn.svelte.js', 'export const groups = {}; export const newbornOf = (a) => groups[a] || ""; export const clearNewborn = (a) => { groups[a] = ""; };');
 put('codex/store/sync.js', readFileSync(new URL('sync.js', import.meta.url), 'utf8'));
 put('codex/store/warm.js', 'export const prewarm = () => {}, prewarmUsed = prewarm;');
 put('codex/api.js', 'export const codexApi = { turns: async () => ({}), usage: async () => ({}) };');

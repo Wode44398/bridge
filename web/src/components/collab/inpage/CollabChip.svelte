@@ -14,10 +14,12 @@
   // agent：本页是哪一家；sessionId：输入框所在的这条会话（新对话还没有 id 就传 ''）；space：这条会话所在的协作空间（spaceOf 的结果）。
   // open：卡开着没有；ontoggle(要变成的状态)：点了芯片。el（可绑定）：芯片的按钮元素，交给 CollabPop 当锚点。
   // icon：可选的片段，画协作的小图形（只画、不带读屏文字）。
-  let { agent = '', sessionId = '', space = null, open = false, dark = false, ontoggle = null, el = $bindable(null), source = pageSource, icon = null } = $props();
+  // newborn：空白对话发出后要进的组（组 id），只在还没有会话 id 时看：芯片写明是哪个组。
+  let { agent = '', sessionId = '', newborn = '', space = null, open = false, dark = false, ontoggle = null, el = $bindable(null), source = pageSource, icon = null } = $props();
 
   onMount(() => source.use?.());
-  const st = $derived(space && source.on ? source.chipOf(agent, sessionId) : null);
+  const st = $derived(space && source.on ? source.chipOf(agent, sessionId, newborn) : null);
+  const fresh = $derived(!sessionId && !!st);
   // 组所在的工作空间不是这个协作空间时的名字（否则空）
   const far = $derived.by(() => {
     if (!st || typeof source.homeOfGroup !== 'function') return '';
@@ -26,7 +28,7 @@
     if (!home || !space) return '';
     return (home.key && space.key && home.key === space.key) || (home.path && space.path && home.path === space.path) ? '' : home.name;
   });
-  const label = $derived(!st ? '' : st.total && st.paused
+  const label = $derived(!st ? '' : fresh ? t('新会话将加入工作组：{goal}', { goal: st.goal || t('工作组') }) : st.total && st.paused
     ? t('工作组：{goal}，已暂停，已回报 {done} 项，共 {total} 项', { goal: st.goal, done: st.done, total: st.total })
     : st.total
     ? t('工作组：{goal}，已回报 {done} 项，共 {total} 项', { goal: st.goal, done: st.done, total: st.total })
@@ -34,10 +36,10 @@
 </script>
 
 {#if st}
-  <button type="button" class="chip co-page" class:dark class:on={open} bind:this={el} aria-haspopup="dialog" aria-expanded={open} aria-label={label}
+  <button type="button" class="chip co-page" class:dark class:on={open} bind:this={el} aria-haspopup="dialog" aria-expanded={open} aria-label={label} title={fresh ? label : undefined}
     onclick={() => ontoggle?.(!open)}>
     {#if st.total}
-      {#if st.paused}<Glyph k="pause" size={14} />{:else}<Mark ringOnly segs={st.segs} size={14} />{/if}{#if far}<span class="far">{far}</span>{/if}<span class="num">{st.done}/{st.total}</span>
+      {#if st.paused}<Glyph k="pause" size={14} />{:else}<Mark ringOnly segs={st.segs} size={14} />{/if}{#if fresh}<span class="far">{st.goal || t('工作组')}</span>{:else if far}<span class="far">{far}</span>{/if}<span class="num">{st.done}/{st.total}</span>
     {:else}
       {#if icon}{@render icon()}{:else}<Glyph k="team" size={14} />{/if}<span>{tc('芯片', '协作')}</span>
     {/if}

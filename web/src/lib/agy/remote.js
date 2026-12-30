@@ -7,16 +7,19 @@ import { t, tr } from '../i18n.js';
 import { agyArtifactUrl } from '../preview.svelte.js';
 import { mergeReturned } from './persist.js';
 import { agy } from './store.svelte.js';
+import { noteRuns } from './live-turn.js';
 
 // —— 在跑 / 在等你 ——
 // 在跑的会话与各自在等什么（快照：/api/agy/active 的 activeSessions、总线 hello 的 ext）
 export function applyLiveSnapshot(runs) {
+  noteRuns(runs);
   const ids = [];
   const pend = {};
   for (const r of Array.isArray(runs) ? runs : []) {
     if (!r || !r.sessionId) continue;
     ids.push(r.sessionId);
-    if (r.pending) pend[r.sessionId] = r.pending;
+    const waiting = r.local ? agy.pendingSessions[r.sessionId] : r.pending;
+    if (waiting) pend[r.sessionId] = waiting;
   }
   // 自己刚发出去、服务端还没来得及登记的那一轮别被快照抹掉
   if (agy.busy && agy.sessionId && !ids.includes(agy.sessionId)) ids.push(agy.sessionId);

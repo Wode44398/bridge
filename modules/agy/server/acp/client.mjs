@@ -354,6 +354,12 @@ export class AcpClient {
     };
   }
 
+  // 把转录里补来的「看过、听过的媒体」（../seen-media.mjs）记到内存历史里那次工具调用上：挂着的会话重开走内存，不读转录
+  noteSeenMedia(sessionId, toolCallId, seen) {
+    const hit = this.historyUpdates.get(String(sessionId || ''))?.findLast((u) => u?.params?.update?.toolCallId === toolCallId);
+    if (hit) hit.params.update.seen = seen;
+  }
+
   noteHistoryDiskStamp(sessionId, diskStamp = '') {
     const id = String(sessionId || '');
     if (!id) return;

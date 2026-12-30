@@ -19,10 +19,14 @@
     peaksFromPcm,
     saveVoicePeaks,
   } from '../../lib/agy/voice-peaks.js';
+  import { whenVisible } from '../../lib/mediaProbe.js';
   import { showToast } from '../../lib/toast.svelte.js';
   import { t } from '../../lib/i18n.js';
 
-  const { att, sessionId = '', fresh = false } = $props();
+  // flat：agy 听过的音频文件（不是用户的语音）。声纹只画真的——露出来就从文件里算，太大的不拉、画平线；
+  // 也不碰语音那份按文件名记的缓存，各会话的文件名会重（step_3_media_0.wav）
+  const { att, sessionId = '', fresh = false, flat = false } = $props();
+  const PEAK_BYTES = flat ? 4 * 1024 * 1024 : 12 * 1024 * 1024;
 
   const localUrl = $derived(/^(?:blob:|data:)/i.test(att?.url || '') ? att.url : '');
   const srcUrl = $derived(
@@ -36,13 +40,14 @@
   const totalSec = $derived(
     metaDuration > 0
       ? metaDuration
-      : (Number(att?.duration) > 0 ? Number(att.duration) : (parsedName?.duration || 1))
+      : (Number(att?.duration) > 0 ? Number(att.duration) : (parsedName?.duration || (flat ? 0 : 1)))
   );
 
   let decodedPeaks = $state(null);
   const bars = $derived.by(() => {
     if (Array.isArray(att?.peaks) && att.peaks.length >= 8) return att.peaks;
     if (Array.isArray(decodedPeaks) && decodedPeaks.length >= 8) return decodedPeaks;
+    if (flat) return Array(VOICE_BAR_COUNT).fill(0.12);
     const cached = loadVoicePeaks(att?.path || '') || loadVoicePeaks(att?.name || '');
     if (cached && cached.length >= 8) return cached;
     return fallbackPeaksFor(att?.path || att?.name || 'voice', VOICE_BAR_COUNT);
@@ -57,7 +62,7 @@
   let decodedAttempted = false;
 
   const shownTime = $derived(
-    playing || progress > 0.005
+    !totalSec ? '--:--' : playing || progress > 0.005
       ? formatVoiceDuration(Math.max(0, totalSec * (1 - progress)))
       : formatVoiceDuration(totalSec)
   );
@@ -89,7 +94,7 @@
   async function maybeExtractRealPeaks() {
     if (decodedAttempted || !srcUrl) return;
     if (Array.isArray(att?.peaks) && att.peaks.length >= 8) return;
-    if (loadVoicePeaks(att?.path || '') || loadVoicePeaks(att?.name || '')) return;
+    if (!flat && (loadVoicePeaks(att?.path || '') || loadVoicePeaks(att?.name || ''))) return;
     decodedAttempted = true;
     const AudioCtx = globalThis.AudioContext || globalThis.webkitAudioContext;
     if (!AudioCtx) return;
@@ -97,14 +102,16 @@
     try {
       const resp = await fetch(srcUrl, { credentials: 'same-origin' });
       if (!resp.ok) return;
+      if (Number(resp.headers.get('content-length')) > PEAK_BYTES) { resp.body?.cancel().catch(() => {}); return; }
       const buf = await resp.arrayBuffer();
-      if (!buf.byteLength || buf.byteLength > 12 * 1024 * 1024) return;
+      if (!buf.byteLength || buf.byteLength > PEAK_BYTES) return;
       actx = new AudioCtx();
       const decoded = await actx.decodeAudioData(buf.slice(0));
       const ch = decoded.getChannelData(0);
       const next = peaksFromPcm(ch, VOICE_BAR_COUNT);
       if (next.length >= 8) {
         decodedPeaks = next;
+        if (flat) return;
         if (att?.path) saveVoicePeaks(att.path, next);
         if (att?.name) saveVoicePeaks(att.name, next);
       }
@@ -175,6 +182,11 @@
     }
   }
 
+  // 直接挂在元素上：Svelte 把 pointerdown 委托到根上处理，那时外层的长按手势已经收到了，拦不住
+  function ownPress(node) {
+    node.addEventListener('pointerdown', onWavePointerDown);
+    return { destroy() { node.removeEventListener('pointerdown', onWavePointerDown); } };
+  }
   function onWavePointerDown(ev) {
     if (ev.button && ev.button !== 0) return;
     ev.stopPropagation();
@@ -198,6 +210,9 @@
     el.addEventListener('pointercancel', onUp);
   }
 
+  let rootEl = $state(null);
+  $effect(() => { if (flat && rootEl) return whenVisible(rootEl, maybeExtractRealPeaks); });
+
   onDestroy(() => {
     alive = false;
     stopPlayback(false);
@@ -211,7 +226,7 @@
   });
 </script>
 
-<div class="agy-voice-bubble" class:sent={fresh} class:playing>
+<div class="agy-voice-bubble" class:sent={fresh} class:playing class:flat bind:this={rootEl}>
   <button
     type="button"
     class="vb-play"
@@ -240,7 +255,7 @@
     aria-valuemin="0"
     aria-valuemax="100"
     aria-valuenow={Math.round(progress * 100)}
-    onpointerdown={onWavePointerDown}
+    use:ownPress
     onkeydown={(e) => {
       if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); togglePlay(); }
     }}
@@ -270,6 +285,13 @@
     max-width: min(85%, 320px);
     user-select: none;
     -webkit-tap-highlight-color: transparent;
+  }
+  .agy-voice-bubble.flat {
+    flex: 0 1 320px;
+    max-width: 100%;
+    border-radius: 12px;
+    background: var(--ag-surface-3);
+    color: var(--ag-on);
   }
   .agy-voice-bubble.sent {
     transform-origin: 100% 100%;

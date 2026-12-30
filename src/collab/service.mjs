@@ -329,7 +329,7 @@ export async function collabGroupResume(ctx, body = {}, by = 'user', env = null)
 export async function collabGroupMember(ctx, body = {}, by = 'user') {
   const id = groupIdOf(ctx, body, by);
   if (typeof body.on !== 'boolean') throw fail(400, 'on 要是 true / false');
-  try { return body.on ? await joinGroup(ctx, id, body.session, { by, name: String(body.name || '') }) : leaveGroup(ctx, id, String(body.session || ''), { by }); } finally { noteGroupsChanged(ctx); }
+  try { return body.on ? await joinGroup(ctx, id, body.session, { by, name: String(body.name || ''), ...(by === 'user' && body.fresh === true ? { fresh: {} } : {}) }) : leaveGroup(ctx, id, String(body.session || ''), { by }); } finally { noteGroupsChanged(ctx); }
 }
 
 /** 接任：{ group, to: '<agent>:<sid>' } → { ok, group, moved, notified }。env 同 collabGroupNew（告诉接任者的那条消息以用户身份发）。 */

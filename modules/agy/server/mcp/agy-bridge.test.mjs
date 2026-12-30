@@ -1212,6 +1212,11 @@ test('11-20 接入复查：改口补漏、不可用原因、系统提示按类�
   assert.ok(!p2.includes('生成媒体'));
   const p3 = s.buildEffectiveAgySystemPrompt({}, { hasBridgeTools: true, localCategories: [], hubGroups: ['bridge', 'workspace'] });
   assert.ok(!p3.includes('生成媒体') && p3.includes('tool_docs') && /Claude 分页的会话/.test(p3));
+  // 用户的电脑就是 bridge 这台时直接写明用自带工具；不是同一台照旧「一律走 device_*」
+  const pcOpts = { hasBridgeTools: true, localCategories: [], hubGroups: ['device'] };
+  const here = s.buildEffectiveAgySystemPrompt({}, { ...pcOpts, localPcs: ['MOONLIGHT'] });
+  assert.ok(here.includes('「MOONLIGHT」就是这台机器') && here.includes('不要走 device_files') && !here.includes('操作用户本人的电脑一律走'));
+  assert.ok(s.buildEffectiveAgySystemPrompt({}, pcOpts).includes('操作用户本人的电脑一律走 device_*'));
 
   // bridge 的 call：经 agy 中枢调来的带 agy 身份；12-13（932）起同机 agent 实例和 Claude 一样能改这组设置，不再被拒
   const { makeBridgeMcp } = await import('@bridge/core/mcp/bridge-tools.mjs');

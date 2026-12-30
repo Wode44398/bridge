@@ -30,6 +30,7 @@
   import PermMenu from './PermMenu.svelte';
   import ProjectMenu from './ProjectMenu.svelte';
   import ProjectRowMenu from './ProjectRowMenu.svelte';
+  import GroupMenu from './GroupMenu.svelte';
   import AccountMenu from './AccountMenu.svelte';
   import Journal from './pages/Journal.svelte';
   import { inboxRows, loadSeen, seen, nameOf } from '../../lib/codex/journal.svelte.js';
@@ -250,6 +251,7 @@
     <PermMenu />
     <ProjectMenu onAdd={addProject} />
     <ProjectRowMenu />
+    <GroupMenu />
     <AccountMenu />
   </div>
   {#if !wide}

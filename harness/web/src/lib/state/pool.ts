@@ -42,7 +42,10 @@ function trimChats() {
 
 export function newChat() {
   const cur = app.chat;
-  if (!cur.running && !cur.id && !cur.timeline.length) return; // 已是空白新对话
+  if (!cur.running && !cur.id && !cur.timeline.length) {
+    cur.group = ""; // 已是空白新对话：只把「要进哪个工作组」清掉
+    return;
+  }
   // 空白但发送失败留下残迹（无 id）→ 直接丢弃；有 id / 在跑 → 留在活跃池
   if (!cur.running && !cur.id) {
     const i = app.chats.indexOf(cur);

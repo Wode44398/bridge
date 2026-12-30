@@ -32,6 +32,8 @@ import { tick } from 'svelte';
 import { busOn } from '../bus.js';
 import { hub, collabOn, collabDenied, collabWords, collabFrozen, onCollabDerive, onGroupNoted, LK_GROUPS_ALL } from './hub.svelte.js';
 import { me } from '../state.svelte.js';
+import { showToast } from '../toast.svelte.js';
+import { t, tr } from '../i18n.js';
 import { recall, remember } from '../lastKnown.js';
 import { getGroups, isGone } from './api.js';
 import { deriveView, diffFx, EMPTY_VIEW } from './viewCore.js';
@@ -286,6 +288,7 @@ function onBus(ev) {
       clearTimeout(fetchTimer); fetchTimer = 0;
       break;
     case 'collab.space': refetch(); break;
+    case 'collab.joinFailed': showToast(t('会话已创建，但未加入工作组：{reason}', { reason: tr(ev.reason || '') }), 'err'); break;
     case 'family':
     case 'collab.call': if (allRev === null) refetch(); break;
     default: break;
@@ -466,7 +469,7 @@ export function awayMember(G, sid) { return memberAway(cur().view, G, sid, wsNow
 export function sharedWith(space, agent) { return sharedAgents(space, hub.agents, agent); }
 /** 协作空间此刻的计数 { run, need }（文件夹行收起时用；套着的协作空间不重复数）。 */
 export function statsOf(space) { return statsOfSpace(cur().view, space, wsNow()); }
-export function chipOf(agent, sessionId) { return chipState(cur().view, { agent, sessionId }); }
+export function chipOf(agent, sessionId, gid = '') { return chipState(cur().view, { agent, sessionId, gid }); }
 
 // —— 折叠 ——
 /**

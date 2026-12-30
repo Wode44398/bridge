@@ -101,3 +101,21 @@ test('会话菜单：只有一个组时直接写它的名字；不止一个先�
   h.emit({ type: 'collab.space' }); t.mock.timers.tick(1100); await h.settle(); t.mock.timers.tick(700); await h.settle();
   assert.deepEqual(items(h, { id: sid('x1') }).map((x) => x.label), ['加入「修登录页」']);
 });
+
+test('新建组内会话：服务端够新、有落在空间里的文件夹才出；优先用点菜单那条会话的文件夹；点了先开空白对话再标上组', async (t) => {
+  const h = await boot(t, { v: 6 });
+  const { newbornOf, clearNewborn } = h.newborn;
+  const opened = [];
+  const create = (o = {}) => ({ folders: [{ path: 'C:/elsewhere' }, { path: BB.path }], open: (f) => { opened.push(f.path); clearNewborn('codex'); }, ...o });
+  const it = (c) => items(h, { id: sid('m1') }, { create: c });
+  assert.deepEqual(it(create()).map((x) => x.label), ['新建组内会话', '暂停全组']);
+  assert.deepEqual(h.acts.groupHeadItems('codex', 'grp_a', create()).map((x) => x.key), ['new', 'act']);
+  assert.deepEqual(it(create({ folders: [{ path: 'C:/elsewhere' }] })).map((x) => x.key), ['act'], '没有落在空间里的文件夹');
+  assert.deepEqual(it(create({ folders: [], loose: true })).map((x) => x.key), ['new', 'act']);
+  await it(create())[0].run();
+  assert.deepEqual([opened, newbornOf('codex')], [[BB.path], 'grp_a']);
+  assert.equal(h.pages.chipOf('codex', '', 'grp_a').gid, 'grp_a');
+  assert.equal(h.pages.chipOf('codex', '', ''), null);
+  const old = await boot(t, { v: 5, timers: false });
+  assert.deepEqual(items(old, { id: sid('m1') }, { create: create() }).map((x) => x.key), ['act']);
+});

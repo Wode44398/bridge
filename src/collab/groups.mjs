@@ -8,6 +8,7 @@
 //   project.mjs    Claude 项目对话的适配
 //   pending.mjs    「＋新目标」还没拿到规划者会话 id 的占位（只在内存，可被晚到的会话认领）
 //   push.mjs       总线 collab.groups
+//   newborn.mjs    用户在组里直接新建的会话：id 一定下来就入组
 // 「谁擅长什么」不在这里：collab/strengths.mjs。
 //
 // 内核钩子（session-family 的 setGroupHooks，G2 加；还没有这个导出时登记是空操作，可经 registerGroupHooks 再登一次）：
@@ -44,6 +45,7 @@ export { claimable as pendingClaimable, _setPendingTimes, _resetPending } from '
 export { groupsPayload, markGroupsDirty, noteGroupsChanged, GROUPS_WATCHED, _resetGroupsPush, _flushGroups } from './groups/push.mjs';
 
 export { pauseGroup, resumeGroup, joinGroup, leaveGroup } from './groups/control.mjs';
+export { wantedGroup, joinNewborn, dropUnborn, refuseNewborn, stillIn, newbornLine } from './groups/newborn.mjs';
 
 export const groupHooks = Object.freeze({
   paused: pausedRole,

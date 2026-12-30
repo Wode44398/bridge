@@ -37,6 +37,7 @@
 //                                                  形状与出错约定见 design/全agent协作-第3期落地方案.md 1.1
 //   deliver(ctx, sid, text, opts) → Promise<DeliverResult>    同上 1.2
 //   relayText?(text) → string                      转给这一家的文本加转来前缀与措辞改写
+//   adopt?(ctx, { on, child, childAgent, parent, parentAgent, parentTitle, name }) → Promise<{ ok, reason? }>   仅 ownInbox：一条父子关系在它那边也记上 / 摘掉
 //   note?(ctx, sid, item) → Promise<{ ok, reason?, retry? }>    仅 ownInbox：汇报 / 回执交给它自己的收件箱
 //   childState?(ctx, parentSid, childSid, working)  仅 ownInbox：它的某个外部子会话开工 / 收工了
 //   noteState?(ctx, sid, working)                  对方那边报来它的某个会话开工 / 收工

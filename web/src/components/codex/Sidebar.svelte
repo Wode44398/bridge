@@ -16,10 +16,11 @@
   import { t } from '../../lib/i18n.js';
   import { ui } from '../../lib/state.svelte.js';
   import { layout } from '../../lib/layout.svelte.js';
-  import { codex, leadOf, newThread, openThread, refreshSessions, renameProject, reorderProjects, errText } from '../../lib/codex/store.svelte.js';
+  import { codex, leadOf, newThread, openThread, refreshSessions, renameProject, reorderProjects, errText, codexCreateIn } from '../../lib/codex/store.svelte.js';
   import { cxPop, closePop, openPop } from '../../lib/codex/ui.svelte.js';
   import { groupSessions, sideFolders, arrangeSide, sidePage, nextSideLimit, chatsPage, nextChatsLimit, matches, parseFolded, toggleFolded } from '../../lib/codex/chrome/logic.js';
   import { usePages, planPage, arrangeRows, seedSource, groupOf } from '../../lib/collab/pages.svelte.js';
+  import { groupHeadItems } from '../../lib/collab/groupActs.svelte.js';
   import SideGroups from '../collab/inpage/SideGroups.svelte';
   import SpaceBadge from '../collab/inpage/SpaceBadge.svelte';
   import { fadeOverflow } from '../../lib/fadeOverflow.js';   // 项目名 + 分支放不下：右缘渐隐，不出省略号
@@ -364,7 +365,13 @@
     quoteRef(ref);
   }
   function dndOwn(target) {
-    if (target && !target.mine) return foreignRowDnd(target, { mouse: mouseDnd });
+    if (target && !target.mine) {
+      if (!target.gid) return foreignRowDnd(target, { mouse: mouseDnd });
+      // 规划者是别家会话的组：头行出组菜单，锚在这一行上
+      const menu = (el) => { if (el && groupHeadItems('codex', target.gid, codexCreateIn()).length) openPop('group', el, { gid: target.gid }); };
+      const d = foreignRowDnd(target, { mouse: mouseDnd, onMenu: (f) => menu(f.el) });
+      return d && { ...d, oncontextmenu: (e) => { if (e.pointerType ? e.pointerType !== 'mouse' : !mouseDnd) return; e.preventDefault(); menu(e.currentTarget); } };
+    }
     const id = target?.sessionId;
     if (!id) return null;
     const row = codex.sessions.find((s) => s.id === id) || null;

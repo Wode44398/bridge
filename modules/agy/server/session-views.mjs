@@ -89,7 +89,7 @@ function briefArgs(args, depth = 0) {
   return out;
 }
 
-const OUTLINE_FIELDS = ['toolCallId', 'name', 'kind', 'status', 'title', 'locations', 'exitCode', 'startedAt', 'completedAt', 'durationMs', 'approvalState'];
+const OUTLINE_FIELDS = ['toolCallId', 'name', 'kind', 'status', 'title', 'locations', 'exitCode', 'startedAt', 'completedAt', 'durationMs', 'approvalState', 'seen'];
 
 function outlineTool(tool) {
   const out = {};

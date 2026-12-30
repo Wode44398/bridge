@@ -12,6 +12,7 @@ import { paysSelfAt } from '../../member/place.mjs';
 import { voiceFieldsOf } from './voice.mjs';
 import { quoteFieldsOf } from './chat-quote.mjs';
 import { vizPlatform } from '@bridge/core/mcp/visualize.mjs';
+import { wantedGroup } from '@bridge/core/collab/groups.mjs';
 
 const replyJson = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
 const idish = (v) => (typeof v === 'string' && /^[\w.:\-]{1,80}$/.test(v) ? v : undefined);
@@ -94,6 +95,7 @@ export function codexChatEntry(req, res, { parsed, message, sessionId, ctx, atta
   }
   return runCodexChat(req, res, {
     message, sessionId, billed,
+    newbornGroup: wantedGroup(parsed, sessionId),   // 用户在工作组里新建的线程
     codexModel: modelOf(parsed.codexModel, ctx),
     codexEffort: idish(parsed.codexEffort),
     codexUltra: typeof parsed.codexUltra === 'boolean' ? parsed.codexUltra : undefined,

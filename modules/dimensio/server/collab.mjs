@@ -436,6 +436,15 @@ export const dimensioCollabDriver = {
     if (!available(ctx)) return;
     await call(ctx, 'state', { sid: childSid, working: !!isWorking }, 8000);
   },
+  // 用户在工作组里新建的会话入组 / 退组（内核 collab/groups/control.mjs）：父子关系在它那边也要有一份——
+  // 子会话是它的，汇报靠它发过来；父会话是它的，它的收件箱只收认得的子会话
+  async adopt(ctx, { on, child, childAgent, parent, parentAgent, parentTitle, name } = {}) {
+    if (!available(ctx)) return { ok: false, reason: 'dimensio 没开' };
+    try {
+      const r = await call(ctx, 'adopt', { on: on === true, child, childAgent, parent, parentAgent, parentTitle, name }, 8000);
+      return r?.ok ? { ok: true } : { ok: false, reason: r?.httpStatus === 404 ? 'dimensio 版本过旧，重启后再试' : (r && r.error) || 'dimensio 没收下' };
+    } catch (e) { return { ok: false, reason: e?.status === 404 ? 'dimensio 版本过旧，重启后再试' : 'dimensio 那边没答：' + ((e && e.message) || e) }; }
+  },
   // 别家的一个会话删了：它那边的父子表里可能挂着这个会话，让它跟着清。实例没在跑就不送——不值得为清一条链接拉起一个进程；
   // 老 harness 没有这个接口、连不上，都当没说
   async peerGone(ctx, sid, agent) {

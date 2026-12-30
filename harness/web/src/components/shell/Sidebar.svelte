@@ -53,7 +53,9 @@
   import type { SessionRows } from "./sidebar/rows.ts";
   import { canArchive, canRename } from "../../lib/sessmgmt.svelte.ts";
   // 分页里的工作组：嵌在 bridge 里时由宿主交进来（lib/collab-host.svelte.ts）；独立运行时 collabHost.h 为空，下面几处都照原样
-  import { collabDark, collabHost } from "../../lib/collab-host.svelte.ts";
+  import { collabDark, collabHost, type GroupCreate } from "../../lib/collab-host.svelte.ts";
+  import GroupItems from "./sidebar/GroupItems.svelte";
+  import Popover from "../ui/Popover.svelte";
   import { fadeOverflow } from "../../lib/fade-overflow.ts"; // 项目名放不下：右缘渐隐，不出省略号
 
   let {
@@ -559,18 +561,66 @@
   // 块里那一行按住不再出菜单（普通行的菜单也不靠长按：手机左滑、电脑右键），右键照旧
   // 块里别家的行（mine 为假）不是 dimensio 的会话：拖法交给宿主（只当拖源，拖进哪一家的输入栏都是引用那段对话），
   // 宿主没给就不能拖——绝不能把别家的 id 当成 dimensio 的会话拎起来
-  function dndFromBlock(target: { agent?: string; sessionId?: string; title?: string; mine?: boolean }) {
+  function dndFromBlock(target: { agent?: string; sessionId?: string; title?: string; mine?: boolean; gid?: string }) {
     const id = target?.sessionId;
     if (!id) return null;
     if (target.mine === false || (target.agent && target.agent !== "dimensio")) {
-      return collabHost.h?.foreignRowDnd?.({ agent: String(target.agent ?? ""), sessionId: id, title: target.title ?? "" }) ?? null;
+      const ref = { agent: String(target.agent ?? ""), sessionId: id, title: target.title ?? "" };
+      const gid = target.gid;
+      if (!gid) return collabHost.h?.foreignRowDnd?.(ref) ?? null;
+      // 规划者是别家会话的组：头行右键 / 手指长按原地松手出组菜单
+      const open = (el?: HTMLElement | null) => {
+        if (el && collabHost.h?.headItems?.(gid, createIn(null)).length) headMenu = { gid, anchor: el };
+      };
+      const d = collabHost.h?.foreignRowDnd?.(ref, (f) => open(f.el)) as object | null | undefined;
+      return d
+        ? {
+            ...d,
+            oncontextmenu: (e: MouseEvent) => {
+              if (!mouseCtx(e)) return;
+              e.preventDefault();
+              open(e.currentTarget as HTMLElement);
+            },
+          }
+        : null;
     }
     const s = app.sessions.find((x) => x.id === id) ?? { id, title: target.title ?? "" };
     return { acts: [[dragSource, sessionDrag(s)]], lifted: dnd.on && dnd.sourceKey === `s:${id}` };
   }
-  function menuFromBlock(target: { sessionId?: string }, info: { el?: HTMLElement | null }) {
+  // 工作组的菜单项：在组里新建会话、暂停 / 继续全组（宿主判断出哪几项）
+  let headMenu = $state<{ gid: string; anchor: HTMLElement } | null>(null);
+  function createIn(prefer: { id?: string; path?: string } | null): GroupCreate {
+    let ready = false;
+    return {
+      folders: projects.map((p) => ({ id: p.id, path: p.path })),
+      prefer,
+      open: async (f) => {
+        const p = projects.find((x) => x.id === f.id);
+        ready = false;
+        if (p) await newChatInProject(p);
+        ready = Boolean(p && samePath(app.config?.workspace ?? "", p.path)); // 没切成（已提示原因）：别把眼前别的项目的空白对话标上组
+        leave();
+      },
+      mark: (gid) => {
+        if (ready && !app.chat.id && !app.chat.running && !app.chat.timeline.length) app.chat.group = gid;
+      },
+    };
+  }
+  const sessGroupItems = $derived.by(() => {
+    const s = sessMenu?.s;
+    if (!s) return [];
+    const folder = s.workspace ? { path: s.workspace } : null;
+    const own = folder ? projects.find((p) => pathKey(p.path) === pathKey(folder.path)) : null;
+    return collabHost.h?.groupItems?.(s.id, folder, createIn(own ? { id: own.id, path: own.path } : null)) ?? [];
+  });
+  const headItems = $derived(headMenu ? (collabHost.h?.headItems?.(headMenu.gid, createIn(null)) ?? []) : []);
+  function menuFromBlock(target: { sessionId?: string; gid?: string }, info: { el?: HTMLElement | null }) {
     const s = app.sessions.find((x) => x.id === target?.sessionId);
-    if (!s || !sessMenuOk || !info?.el) return;
+    if (!info?.el) return;
+    if (!s || !sessMenuOk) {
+      if (target.gid && collabHost.h?.headItems?.(target.gid, createIn(null)).length) headMenu = { gid: target.gid, anchor: info.el };
+      return;
+    }
     showSessMenu(s, info.el);
   }
 
@@ -823,7 +873,13 @@
 {/if}
 
 {#if sessMenu}
-  <SessionMenu session={sessMenu.s} anchor={sessMenu.anchor} onclose={() => (sessMenu = null)} />
+  <SessionMenu session={sessMenu.s} anchor={sessMenu.anchor} groupItems={sessGroupItems} onclose={() => (sessMenu = null)} />
+{/if}
+
+{#if headMenu && headItems.length}
+  <Popover anchor={headMenu.anchor} onclose={() => (headMenu = null)} prefer="down" align="start" minWidth={220} role="menu" label={t("工作组操作")}>
+    <GroupItems items={headItems} onclose={() => (headMenu = null)} />
+  </Popover>
 {/if}
 
 {#if quickMenu}

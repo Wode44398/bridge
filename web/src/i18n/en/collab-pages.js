@@ -34,6 +34,10 @@ export default {
   // —— 整组操作与入组 / 退组（lib/collab/groupActs.svelte.js：四个分页的会话菜单、组块行尾、芯片的卡、主页的菜单与详情）——
   '暂停全组': 'Pause group',
   '继续全组': 'Resume group',
+  '新建组内会话': 'New session in group',
+  '工作组操作': 'Work group actions',
+  '新会话将加入工作组：{goal}': 'The new session will join the work group: {goal}',
+  '会话已创建，但未加入工作组：{reason}': 'Session created, but it couldn’t join the work group: {reason}',
   '加入工作组': 'Join work group',
   '加入「{goal}」': 'Join “{goal}”',
   '退出工作组': 'Leave work group',

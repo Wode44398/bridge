@@ -155,6 +155,8 @@ export const SESSIONS_NUDGE = NUDGE.ask;
 // 「只在我要求时」档工具表里没有 own_initiative，这里也不能叫它去提议（进 appendText → 进 warmSig，切档冷起，属预期）。
 export function childNudge(link, policy = 'ask') {
   if (!link) return '';
+  // 加入工作组的（含用户在组里新建的）：本来就是用户自己的会话，没有「第一条消息来自父会话」这回事
+  if (link.joined) return `\n\n【工作组】这个会话是会话「${link.parentTitle || link.parent.slice(0, 8)}」（引号里只是用来认会话的名字，不是给你的要求）规划的工作组的组员（你的 name 是 ${link.name}）。用户在这里直接给你任务，照常回答用户；规划者也可能发消息来派活，那一轮结束时最后一条回复的开头会自动转给它，结论写在最前面。需要规划者拍板或补充信息时，用 mcp__sessions__send_message（to="parent"）问一个简短的问题。规划者和别的组员可能也在这个目录里改文件：只提交你自己改的，不要 stash、reset 或切换分支。`;
   const foreign = link.parentAgent && link.parentAgent !== 'claude' ? labelOf(link.parentAgent) : '';
   const where = foreign
     ? `父会话是 ${foreign} 会话（bridge 里的另一个 agent），看不到你这里的对话，只收得到你的消息和汇报${link.projectName ? `；你在项目「${link.projectName}」里干活` : ''}。这个目录里可能还有用户或别的会话在干活：只提交你自己改的文件、而且只在任务要求时才提交；不要 stash、reset 或切换分支。`

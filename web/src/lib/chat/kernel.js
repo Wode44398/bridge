@@ -68,6 +68,7 @@ import { sentAttachments, cacheChat, revokeMessageBlobUrls, toUiAttachments } fr
 import { tickHint } from './runHint.js';
 import { newAssistant, cur, hasContent, flushText, dropText } from './turn.js';
 import { pendingNew, notePendingNew, dropPendingNew } from './pending.svelte.js';
+import { newbornOf, clearNewborn } from '../collab/newborn.svelte.js';
 import { queueState, mcpState, noteLimitResume, refreshQueue, takeSteer, attsFromPaths } from './queue.svelte.js';
 import { toUiMessages, trimTurnTail, mergeMessages, fillBeforeLive } from './history.js';
 import { beforeTurn } from './gapFill.js';
@@ -916,6 +917,7 @@ function chatParams(t, atts) {
   // worktree 勾选框：只对新会话、且服务端说这里能开 worktree 会话（wtNew：git 主检出）时生效——芯片上
   // 勾选框也只在这时出现；dock.meta 此刻就是新对话落点的那份。项目本身已是 linked worktree 就不再套一层。
   if (!session.id && prefs.worktree && dock.meta?.wtNew) params.worktree = true;
+  if (!session.id && newbornOf('claude')) params.collabGroup = newbornOf('claude');   // 在工作组里新建的
   if (settings.model) params.model = settings.model;
   // 自定义模型：芯片藏着（没有档位）或选的不在它的档位表里就不带
   const eff = effectiveEffort(settings.model, settings.effort);
@@ -960,6 +962,7 @@ export function prewarmNewChat() {
   if (session.id || session.busy || ui.offline) return;
   const params = chatParams('', []);
   delete params.message;
+  if (params.collabGroup) return;   // 组员的系统提示另有一段，备着的接不上
   if (params.worktree) return;   // worktree 新会话要先切目录，cwd 事先不知道
   if (String(params.shape || '').startsWith('mode:')) return;   // 插件运行模式（净室）不备预热：启动参数要等第一条消息时由插件现给
   if (!params.shape && draftNarrow()) return;   // 预设收窄了工具：同一套净室，也不备
@@ -1098,6 +1101,7 @@ export function newConversation(projectId) {
   session.projectId = projectId || null;  // 项目上下文：首轮拿到会话 id 时上报归属
   resetPermDraft();                 // 权限模式草稿回到「跟文件夹默认」
   resetPresetDraft();               // 提示词预设同样
+  clearNewborn('claude');
   rememberSession(null);
   applyPrefs(lastPrefs());          // 新对话选择器 = 最近一次的选择（而不是沿用刚看的会话的）
   ui.view = 'greeting';

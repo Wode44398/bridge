@@ -10,6 +10,8 @@ export default {
   '未选择目录': 'No folder selected',
   '尚未绑定工作目录，请先在左上角选择或新建项目': 'No working folder selected — pick or add a project first',
   '在文件面板中定位：{path}': 'Reveal in Files: {path}',
+  '在文件面板中显示': 'Reveal in Files',
+  '无法定位此文件': 'Couldn’t locate this file',
   '本会话修改的文件': 'Files modified in this session',
   '当前目录不是 Git 仓库，已汇总本会话中的文件变更。': 'This folder isn’t a Git repository. Showing files changed in this session.',
   '本会话暂无文件修改记录': 'No files modified in this session yet',

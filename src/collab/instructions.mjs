@@ -17,6 +17,7 @@ import { hintOf } from './strengths.mjs';
 import { needHow, needLine } from './need.mjs';
 import { CALL_TOOL } from './groups/board.mjs';
 import { groupOfSession, groupRaw } from './groups/derive.mjs';
+import { newbornLine } from './groups/newborn.mjs';
 
 export const TOOLS = Object.freeze({
   claude: Object.freeze({
@@ -168,7 +169,7 @@ function originLine(gen) {
 // 这个会话在工作组里的角色（一句，≤ 80 字）：规划者带看板 rev；不在组里 ''。sid 取 gen 上的会话 id
 function roleLine(ctx, agent, gen) {
   const sid = gen && (gen.sessionId || gen.threadId);
-  if (!sid) return '';
+  if (!sid) return newbornLine(gen && gen.newbornGroup);   // 用户在组里新建的会话，首轮还没有 id
   try {
     const me = groupOfSession(ctx, agent || 'claude', sid);
     if (!me) return '';

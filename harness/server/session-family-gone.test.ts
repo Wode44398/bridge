@@ -24,6 +24,7 @@ import {
   familyLink,
   familyView,
   flushFamily,
+  inboundAdopt,
   inboundDeliver,
   inboundSpawn,
   inboundState,
@@ -226,4 +227,15 @@ test("/api/family/gone：删掉的是 bridge 那边的父会话时，这边的�
   a.next(say("AGAIN"));
   assert.equal((await inboundDeliver({ from: CLAUDE_PARENT, to: kid.id, kind: "message", text: "再做一件" })).ok, true);
   await waitFor(() => calls.some((c) => c.op === "send" && c.body.to === CLAUDE_PARENT && /AGAIN/.test(String(c.body.text))), "汇报照样发往 bridge");
+});
+
+test("工作组里规划者和新建的会话都是 dimensio 的：删哪一个都告诉 bridge（它的组里也记着）", async () => {
+  const planner = "d1d1d1d1-0000-4000-8000-0000000000a1";
+  const kid = "d1d1d1d1-0000-4000-8000-0000000000a2";
+  assert.equal(inboundAdopt({ on: true, child: kid, childAgent: "dimensio", parent: planner, parentAgent: "dimensio" }).ok, true);
+  const { announceFamilyGone } = await import("./session-family.ts");
+  announceFamilyGone(kid);
+  announceFamilyGone(planner);
+  for (let i = 0; i < 100 && gones().length < 2; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(gones(), [{ id: kid }, { id: planner }]);
 });

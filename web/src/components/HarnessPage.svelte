@@ -53,6 +53,7 @@
   import CollabPop from './collab/inpage/CollabPop.svelte';
   import HostRelayCards from './collab/inpage/HostRelayCards.svelte';
   import { usePages, spaceOf as collabSpaceOf, planPage, arrangeRows, groupOf as collabGroupOf, seedSource, inGroup } from '../lib/collab/pages.svelte.js';
+  import { groupMenuItems, groupHeadItems, joinNewSession } from '../lib/collab/groupActs.svelte.js';
   import { useCalls, callsOf } from '../lib/collab/calls.svelte.js';
   import { relayItems, outItem, reportsForTurns, sentItem } from '../lib/collab/relayCore.js';
   import { spaceSwitch, runSpaceSwitch } from '../lib/collab/spaceSwitch.svelte.js';
@@ -115,12 +116,16 @@
     use: usePages, spaceOf: collabSpaceOf, planPage, arrangeRows, groupOf: collabGroupOf,
     seedSource, inGroup,   // 会话列表自带的组信息（反代给 dimensio 的会话列表挂了 collab）与「在不在组里」：协作空间里第一帧就是块、不退回成树
     relayItems, outItem, reportsForTurns, sentItem, useCalls, callsOf,
+    // 组里新建会话：菜单项的判断在这边，空白对话的组记在 dimensio 自己的 Chat 上；会话 id 到了交回来入组
+    groupItems: (sessionId, folder, create) => groupMenuItems('dimensio', { id: sessionId, folder }, { create }).filter((it) => it.key === 'new' || it.key === 'act'),
+    headItems: (gid, create) => groupHeadItems('dimensio', gid, create),
+    joinNew: (gid, sessionId) => joinNewSession('dimensio', gid, sessionId),
     spaceSwitch, runSpaceSwitch,   // 项目菜单里的「设为 / 取消协作空间」
     // 侧栏块里别家的行：只当拖源（拖进任何一家的输入栏 = 引用那段对话）。鼠标走 HTML5（别的窗口也接得到）、手指走全局拖放。
     // 手指那套要拖源上常驻一个阻塞型 touchmove（全局拖放的滚动守卫）——dimensio 侧栏的滚动容器只挂了它自己那套拖拽的守卫，
     // 管不到全局拖放，长按拎起之后列表会跟着手指滚：守卫直接挂在这一行上
-    foreignRowDnd: (target) => {
-      const d = foreignRowDnd(target, { mouse: pointer.fine });
+    foreignRowDnd: (target, onMenu = null) => {
+      const d = foreignRowDnd(target, { mouse: pointer.fine, onMenu });
       return d;   // 滚动守卫 foreignRowDnd 自己带了
     },
   });

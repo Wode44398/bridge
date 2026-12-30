@@ -77,6 +77,10 @@ export const HUB_PROMPT_HINTS = Object.freeze({
   remote: '- 【远程连接器】ext_* 来自用户接的远程连接器；报「要求登录 / 已过期」时请用户去 设置 › 技能与连接器 › 连接器 重新授权。',
 });
 
+// 用户的电脑里有一台就是 bridge 所在的机器时（localPcs = 它的名字）换成这句：直接写明文件与命令用自带工具，
+// 否则模型会照「一律走 device_*」把本机文件经设备通道绕一圈，用户屏幕上还会弹操作提示。
+const deviceHintLocal = (names) => `- 【用户的电脑】你自带的读写与命令跑在 bridge 服务器上，用户的电脑${names.map((n) => `「${n}」`).join('、')}就是这台机器：它上面的文件、命令和本机端口直接用你自带的工具，不要走 device_files / device_shell，也不用在两边之间拷文件；device_ports 只在要给用户一个手机或别处能打开的地址时用；看屏幕、点程序、用他已登录的浏览器才用 device_*。用户的其他电脑不是这台机器，操作它们一律走 device_*。这是用户的真实电脑：只做被要求的事，发送、删除、下单、改安全设置前先确认。`;
+
 const VALID_MODES = new Set(['default', 'accept-edits', 'auto', 'plan', 'bypass']);
 const VALID_THEMES = new Set(['azure', 'daylight', 'system']);
 const VALID_FONT_SIZES = new Set(['sm', 'md', 'lg']);
@@ -165,6 +169,8 @@ export function agyPromptParts(settings = {}, {
   hasBridgeTools = false,
   localCategories = null,
   hubGroups = [],
+  // 与 bridge 同一台机器的电脑名（core runtime/devices.mjs serverMachineNames）
+  localPcs = [],
   extensionInstructions = '',
   cwd = '',
   additionalDirectories = [],
@@ -185,7 +191,7 @@ export function agyPromptParts(settings = {}, {
     put('media', bridgeLocalToolsHint(Array.isArray(localCategories) ? localCategories : undefined));
   }
   if (hasBridgeTools) {
-    for (const key of hubGroups) put(key, HUB_PROMPT_HINTS[key]);
+    for (const key of hubGroups) put(key, key === 'device' && localPcs.length ? deviceHintLocal(localPcs) : HUB_PROMPT_HINTS[key]);
     // 体量大的 bridge 工具给的是精简版定义，完整说明现取
     if (hubGroups.length) {
       put('toolDocs', '- 【工具说明】标有「精简版说明」的 bridge 工具，首次调用或参数拿不准时先调 tool_docs(name:"工具名")。');

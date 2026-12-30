@@ -96,9 +96,17 @@ const TIER_LABEL = { control: '可观察并操作', observe: '只允许观察', 
 // 以 devices 工具现查为准。
 // 只讲「什么时候想起这组工具」和安全边界；各工具的用法、坐标与结果核对规则写在各自的工具说明里
 //（设备工具是延迟加载的，用到才进上下文），这里不再抄一遍（11-26 系统提示精简）。
-export function deviceNudge() {
-  return '\n\n【用户的电脑】你跑在 bridge 服务器上：Read/Write/Edit/Bash 作用在服务器，**不是**用户的电脑（除非 `devices` 把那台标成「与 bridge 同一台机器」）。' +
-    '用户电脑上的事——看屏幕、点程序、读写他的文件、跑命令、用他已登录的浏览器、把他本机端口接过来——一律用 `mcp__device__*`，默认目标是会话连接的那台（输入框下方的设备芯片）。' +
+// local = 与 bridge 同一台机器的电脑名（runtime/devices.mjs serverMachineNames）：有就直接写明结论，不留给模型去查去猜，
+// 否则它会把本机文件经设备通道绕一圈（用户屏幕上还会弹「正在使用这台电脑」）。这是机器本身的事实，与会话连着哪台无关。
+export function deviceNudge({ local = [] } = {}) {
+  const names = local.map((n) => `「${n}」`).join('、');
+  const head = local.length
+    ? `你跑在 bridge 服务器上，用户的电脑${names}就是这台机器：它上面的文件、命令和本机端口直接用 Read/Write/Edit/Bash，不要走 \`mcp__device__*\` 的 files / shell，也不用在两边之间拷文件；ports 只在要给用户一个手机或别处能打开的地址时用；看屏幕、点程序、用他已登录的浏览器才用 \`mcp__device__*\`。` +
+      '用户的其他电脑不是这台机器，上面的事（包括读写文件、跑命令、接端口）一律用 `mcp__device__*`，'
+    : '你跑在 bridge 服务器上：Read/Write/Edit/Bash 作用在服务器，**不是**用户的电脑（除非 `devices` 把那台标成「与 bridge 同一台机器」）。' +
+      '用户电脑上的事——看屏幕、点程序、读写他的文件、跑命令、用他已登录的浏览器、把他本机端口接过来——一律用 `mcp__device__*`，';
+  return '\n\n【用户的电脑】' + head +
+    '默认目标是会话连接的那台（输入框下方的设备芯片）。' +
     '用户说「我屏幕上 / 这台电脑 / 我这边」时先调 `devices` 看这条消息发自哪台客户端，再定操作哪台，拿不准就问。' +
     '这是用户本人的真实电脑：只做被要求的事；发消息、删除、下单、改安全设置、关闭含未保存内容的窗口前先用 AskUserQuestion 确认；遇到 UAC 提示、要输系统密码的界面、受保护内容或截图黑屏不要绕过，如实交还用户。屏幕锁着时真鼠标键盘送不进去，能走后台的（按窗口截图、uia_action、delivery:"background"）照常做，做不了的如实说。';
 }

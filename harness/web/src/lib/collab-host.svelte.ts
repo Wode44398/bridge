@@ -70,10 +70,31 @@ export interface CollabHost {
    * 只当拖源，拖进任何一家的输入栏 = 引用那段对话。target = 块交来的 { agent, sessionId, title }，回值原样交还给块（形状见
    * GroupBlock.svelte 的 dnd 注释）；回 null = 这一行不能拖。可缺（旧宿主）——缺了别家的行不能拖。
    */
-  foreignRowDnd?(target: { agent: string; sessionId: string; title?: string }): unknown;
+  foreignRowDnd?(target: { agent: string; sessionId: string; title?: string }, onMenu?: ((f: { el?: HTMLElement | null }) => void) | null): unknown;
+  /**
+   * 工作组的菜单项（新建组内会话、暂停 / 继续全组）：groupItems 是一条会话的，headItems 是组块头行的（规划者是别家的会话）。
+   * create.open 切到那个文件夹的空白对话，create.mark 记下它要进的组；会话 id 到了用 joinNew 入组。可缺（旧宿主）。
+   */
+  groupItems?(sessionId: string, folder: { id?: string; path?: string } | null, create: GroupCreate): GroupItem[];
+  headItems?(gid: string, create: GroupCreate): GroupItem[];
+  joinNew?(gid: string, sessionId: string): Promise<boolean>;
   /** 盯一条会话的调用台账（回注销函数）/ 读它 */
   useCalls(agent: string, sessionId: string): () => void;
   callsOf(agent: string, sessionId: string): unknown[];
+}
+
+export interface GroupItem {
+  key: string;
+  svg: string;
+  label: string;
+  busy: boolean;
+  run: () => unknown;
+}
+export interface GroupCreate {
+  folders: { id?: string; path?: string }[];
+  prefer?: { id?: string; path?: string } | null;
+  open: (f: { id?: string; path?: string }) => unknown;
+  mark: (gid: string) => void;
 }
 
 /** 协作空间开关的状态：off = 还不是协作空间；on = 是、这一家参与；out = 是、但参与名单里没有这一家。own 为假 = 协作空间是它的上级目录。 */

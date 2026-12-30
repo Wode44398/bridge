@@ -179,3 +179,18 @@ test('接手备用线程后没开跑就失败：占位也放掉', async (t) => {
   await chat(() => { throw new Error('boom'); });
   assert.equal(server.holds.has(THREAD), false);
 });
+
+test('在工作组里新建的线程：入口带来的组号一路传到「拿到线程 id 就入组」；续聊带着也不认', async (t) => {
+  const { ctx, server } = setup(t);
+  ctx.codexProjects = path.join(ctx.cwd, 'projects.json');
+  t.mock.method(os, 'homedir', () => ctx.cwd);
+  const { busTap } = await import('@bridge/core/runtime/bus.mjs');
+  const asked = [];
+  busTap((key, o) => { if (key === ctx.key && o.type === 'collab.joinFailed') asked.push([o.agent, o.group, o.sessionId]); });
+  server.runTurn = async (o) => { const id = o.threadId || THREAD; o.onSession(id); return { text: '好', threadId: id, status: 'completed' }; };
+  const send = (sessionId) => codexChatEntry({}, fakeRes(), { parsed: { codexProjectId: 'projectless', collabGroup: 'grp_1234abcd' }, message: '你好', sessionId, ctx, attachments: () => [] });
+  await send(null);
+  await send(THREAD);
+  // 这里没有这个组，走到入组那一步就会报没入成——正好证明接线是通的
+  assert.deepEqual(asked, [['codex', 'grp_1234abcd', THREAD]]);
+});

@@ -130,6 +130,15 @@ export function ownDevices(ctx) {
 }
 
 /**
+ * 这个身份的电脑里，哪几台就是 bridge 所在的这台机器（名字，去重）：给 agent 的提示词直接写明「文件与命令用自带工具」。
+ * 只对主机管理员算：沙箱身份自带的读写出不了自己的空间，要碰电脑上的文件仍得走设备通道。
+ */
+export function serverMachineNames(ctx) {
+  if (!ctx || ctx.kind !== 'admin' || ctx.sandbox) return [];
+  return [...new Set(ownDevices(ctx).filter((d) => d.sameMachine).map((d) => d.name))].sort();
+}
+
+/**
  * 解析工具要操作的设备。want = 工具参数里的 id 或名字；linked = 会话连接的设备 id。
  * 返回 { device } 或 { error }（error 是给 agent 看的可读说明）。
  */

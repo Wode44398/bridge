@@ -3,7 +3,9 @@
 // Claude 的入参夹紧（模型白名单、附件路径守卫）在这里做；其余 agent（vertex / antigravity / codex）
 // 属于功能扩展，准入在这里判，入参夹紧在扩展自己的 chat 钩子里（见 modules/registry.mjs）。
 
+import { randomUUID } from 'node:crypto';
 import { readBody } from '../runtime/body.mjs';
+import { wantedGroup, joinNewborn, dropUnborn, refuseNewborn } from '../collab/groups.mjs';
 import { filterAttachmentPaths } from '../runtime/attachment-guard.mjs';
 import { deviceById } from '../runtime/device-registry.mjs';
 import { handleAnswer } from '../runtime/questions.mjs';
@@ -544,7 +546,14 @@ export function registerChatRoutes(router, { authOk, identify }) {
     // 只对新会话生效：续聊沿用开会话时打的标。
     const pluginOrigin = pluginOriginFor(req, parsed, { sessionId });
     const viaAgent = viaAgentFor(req, parsed);
-    return runClaudeChat(req, res, {
+    // 用户在工作组里新建的会话：id 先定好、先入组再开跑，首轮的系统提示里就有它在组里的身份
+    const asked = family ? '' : wantedGroup(parsed, sessionId);
+    const bornIn = shape === 'project' ? '' : asked;
+    if (asked && !bornIn) refuseNewborn(ctx, asked, 'claude', '项目对话自成一组，不能加入其他工作组');
+    const newbornId = bornIn ? randomUUID() : null;
+    const joined = bornIn ? await joinNewborn(claudeCtx, bornIn, 'claude', newbornId, { cwd: claudeCtx.cwd }) : false;
+    const turn = runClaudeChat(req, res, {
+      ...(joined ? { newbornId } : {}),
       message: fromNote ? fromNote + '\n\n' + message : message, sessionId, model, effort, ultracode, fast, speed, chatPrefs, attachments, research, suggest, source, fromPhone, narrow, originDevice, fromComputer, autoRetry,
       origin: chatOrigin(ctx, { headers: req.headers, body: parsed, url: req.url, family }),
       limitReplay, limitResume: parsed.limitResume === true || restartResume > 0 || netResume > 0, restartResume, netResume,
@@ -555,6 +564,8 @@ export function registerChatRoutes(router, { authOk, identify }) {
       ...(backgroundFor(req, parsed, { sessionId, ctx }) ? { background: true } : {}),
       ...(viaAgent ? { viaAgent } : {}),
     });
+    // 没开成（登录失效、达到上限、启动失败）：别在组里留一个空名字
+    return joined ? turn.finally(() => dropUnborn(ctx, bornIn, 'claude', newbornId)) : turn;
   }
 
   router.on('POST', '/api/answer', (req, res) => handleAnswer(req, res, { identify }));

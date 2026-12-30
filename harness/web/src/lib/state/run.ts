@@ -13,6 +13,7 @@ import { replyToCard } from "./cards.ts";
 import { startNativeWatch } from "./global-events.ts";
 import { canRefSessions, refreshSessions } from "./lists.ts";
 import { projectModeAvailable } from "./extras.ts";
+import { collabHost } from "../collab-host.svelte.ts";
 import { forceResync, scheduleResync } from "./resync.ts";
 
 // ── 发送 / 停止 / 新会话 ─────────────────────────────────────────────────────
@@ -156,13 +157,17 @@ export async function send(raw: string, cardTarget?: string | null) {
             // 同一条其实早已落地（上次只是回包没到）：接上那一轮，不重起
             delivered = true;
             chat.id = ev.body.sessionId;
+            settleGroup(chat);
             return;
           }
           rejected = String(ev.message ?? `HTTP ${ev.status}`);
           return;
         }
         handleEvent(chat, ev);
-        if (ev.e === "session") showNewSessionRow(chat);
+        if (ev.e === "session") {
+          showNewSessionRow(chat);
+          settleGroup(chat);
+        }
       },
       chat.abortCtl.signal,
       () => {
@@ -199,6 +204,14 @@ export async function send(raw: string, cardTarget?: string | null) {
     return;
   }
   scheduleResync(chat, gen, 0);
+}
+
+// 在 bridge 的工作组里新建的会话：id 一到就入组（失败由宿主说明，会话照常留着）
+function settleGroup(chat: Chat) {
+  if (!chat.id || !chat.group) return;
+  const gid = chat.group;
+  chat.group = "";
+  void collabHost.h?.joinNew?.(gid, chat.id);
 }
 
 // 新会话一拿到 id 就先在侧栏占一行（维护者 10-11：发了「你好」半天列表里没这个对话——以前只在这一轮收尾时刷新列表）。
@@ -246,6 +259,7 @@ async function confirmDelivery(
   if (gen !== chat.liveGen) return;
   if (hit?.known && hit.sessionId) {
     chat.id = hit.sessionId;
+    settleGroup(chat);
     if (chat === app.chat) rememberSession(hit.sessionId);
     scheduleResync(chat, gen, 0);
     return;
@@ -307,6 +321,7 @@ async function adoptOrphanRun(chat: Chat, gen: number, failMsg: string) {
   if (gen !== chat.liveGen) return;
   if (found) {
     chat.id = found.id;
+    settleGroup(chat);
     if (chat === app.chat) rememberSession(found.id);
     scheduleResync(chat, gen, 0); // 走统一对账：重建 base + 附着直播
     return;

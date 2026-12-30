@@ -72,6 +72,7 @@
   import { agyDeviceView, agyDeviceText } from '../../lib/agy/device-view.js';
   import { spaceOf } from '../../lib/collab/pages.svelte.js';
   import { agyIsDark } from '../../lib/agy/theme-toggle.js';
+  import { newbornOf } from '../../lib/collab/newborn.svelte.js';
   import CollabChip from '../collab/inpage/CollabChip.svelte';
   import CollabPop from '../collab/inpage/CollabPop.svelte';
 
@@ -894,7 +895,7 @@
               </span>
               {#if collabSpace}
                 <!-- 协作：模型组之后、电脑之前；它不缩（flex: none），窄了让路的仍是模型名 -->
-                <CollabChip agent="agy" sessionId={agy.sessionId || ''} space={collabSpace} open={collabOpen} dark={agyIsDark()} bind:el={collabChipEl} ontoggle={toggleCollab} />
+                <CollabChip agent="agy" sessionId={agy.sessionId || ''} newborn={newbornOf('agy')} space={collabSpace} open={collabOpen} dark={agyIsDark()} bind:el={collabChipEl} ontoggle={toggleCollab} />
               {/if}
               {#if showDevice}
                 <!-- 电脑：这个会话连着哪台（它要看屏幕、动你的电脑时用哪台）；贴着芯片弹小菜单，同模型 / 档位 -->
@@ -959,7 +960,7 @@
     <!-- 放在输入框外：.agy-cbox 是尺寸容器（container），里面的 fixed 弹层会被它截成相对定位 -->
     <!-- 协作芯片的卡：同理挂在输入框外（.agy-composer-inner 相对定位、不裁切），自己量芯片的位置从它上面长出来 -->
     {#if collabOpen && collabSpace}
-      <CollabPop anchor={collabChipEl} agent="agy" sessionId={agy.sessionId || ''} space={collabSpace} dark={agyIsDark()} onopen={(id) => openAgySession(id)} onclose={() => { collabOpen = false; }} />
+      <CollabPop anchor={collabChipEl} agent="agy" sessionId={agy.sessionId || ''} newborn={newbornOf('agy')} space={collabSpace} dark={agyIsDark()} onopen={(id) => openAgySession(id)} onclose={() => { collabOpen = false; }} />
     {/if}
     {#if attachMenuOpen}
       <AgyAttachMenu

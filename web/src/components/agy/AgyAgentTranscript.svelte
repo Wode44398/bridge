@@ -19,7 +19,10 @@
     subagentStatusLabel,
     mergeSubagentEntries,
   } from '../../lib/agy/subagents.svelte.js';
+  import { mediaSaysAll, seenItems, seenOfTools } from '../../lib/agy/seen.js';
   import { t, tc, tr } from '../../lib/i18n.js';
+  import AgySeenThumbs from './AgySeenThumbs.svelte';
+  import AgySeenBody from './AgySeenBody.svelte';
 
   const { agentId = '' } = $props();
 
@@ -109,6 +112,8 @@
   const allEntries = $derived(fx?.state === 'ok' ? fx.entries : []);
   const hiddenCount = $derived(Math.max(0, allEntries.length - entryLimit));
   const entries = $derived(hiddenCount > 0 ? allEntries.slice(hiddenCount) : allEntries);
+  // 子代理看过、听过的存在它自己的会话目录里，按它的 id 取
+  const allSeen = $derived(seenOfTools(allEntries.flatMap((e) => (e.kind === 'tools' ? e.tools : [])), agentId));
   const prompt = $derived(fx?.prompt || storeNode?.promptPreview || '');
   const modelInfo = $derived(agentModelInfo({
     model: agent?.model || fx?.model || '',
@@ -358,8 +363,10 @@
           {@const tkey = `${ei}:${ti}`}
           {@const meta = classifyToolKind({ name: tl.name, kind: tl.kind, args: tl.args }, { sessionCwd: agy.cwd })}
           {@const isOpen = Boolean(openTools[tkey])}
-          {@const argsStr = argsPreview(tl.args)}
-          {@const hasDetail = Boolean(argsStr || tl.output || tl.error)}
+          {@const seen = seenItems(tl, agentId)}
+          {@const plain = mediaSaysAll(tl, seen)}
+          {@const argsStr = plain ? '' : argsPreview(tl.args)}
+          {@const hasDetail = Boolean(argsStr || tl.output || tl.error || seen.length)}
           {@const isRun = tl.status === 'in_progress'}
           {@const isErr = tl.status === 'failed' || tl.status === 'error'}
           <div class="tr-tool" class:open={isOpen} class:err={isErr}>
@@ -388,6 +395,7 @@
                   <span class="msr tr-tool-chev" class:up={isOpen}>expand_more</span>
                 {/if}
               </button>
+              <AgySeenThumbs items={seen} siblings={allSeen} />
               {#if tl.childAgentId}
                 <button
                   type="button"
@@ -401,6 +409,7 @@
             </div>
             {#if isOpen && hasDetail}
               <div class="tr-tool-body sel-text">
+                <AgySeenBody items={seen} siblings={allSeen} />
                 {#if argsStr}
                   <div class="tr-kv">
                     <span class="tr-kv-lbl">{tc('工具调用', '参数')}</span>
@@ -413,7 +422,7 @@
                     <pre class="tr-pre err">{tl.error}</pre>
                   </div>
                 {/if}
-                {#if tl.output}
+                {#if tl.output && !plain}
                   <div class="tr-kv">
                     <span class="tr-kv-lbl">{t('输出')}</span>
                     <pre class="tr-pre">{tl.output}</pre>
@@ -746,6 +755,7 @@
     text-align: left;
     color: var(--ag-on);
   }
+  .tr-tool-row > :global(.seen) { margin-inline-end: 7px; }
   .tr-tool-head:not(:disabled):hover { background: var(--ag-hover); }
   .tr-tool-head:disabled { cursor: default; }
   .tr-tool-ic {

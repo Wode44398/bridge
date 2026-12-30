@@ -13,6 +13,7 @@ import {
 import { loadAgySettings } from './settings.mjs';
 import { authorizeProjectPath } from './projects.mjs';
 import { buildAgySessionTooling } from './mcp/config.mjs';
+import { stillIn } from '@bridge/core/collab/groups.mjs';
 import { resolveAgyPrompt } from './prompt/turn.mjs';
 import { answerBridgeQuestion } from './mcp/ask.mjs';
 import { officialScratchDir } from './standalone.mjs';
@@ -76,7 +77,7 @@ export async function applyAgyConfig(ctx, sessionId, set = {}, { cwd = '' } = {}
   const resolvedMountCwd = verifiedCwd || sessionCwd;
   const extraDirs = Array.isArray(meta?.additionalDirectories) ? meta.additionalDirectories : [];
   const prompt = await resolveAgyPrompt(ctx, { record: meta?.promptPreset, cwd: resolvedMountCwd, additionalDirectories: extraDirs });
-  const tooling = buildAgySessionTooling({ ctx, settings, cwd: resolvedMountCwd, additionalDirectories: extraDirs, prompt });
+  const tooling = buildAgySessionTooling({ ctx, settings, cwd: resolvedMountCwd, additionalDirectories: extraDirs, prompt, group: stillIn(ctx, meta?.bornGroup, 'agy', sessionId) });
   const sessionMeta = {
     cwd: resolvedMountCwd,
     forceCwd: !!verifiedCwd,

@@ -46,6 +46,7 @@
   import { createQuickChats } from '../lib/claudePage/quickChats.svelte.js';
   import { createSessionTree } from '../lib/claudePage/sessionTree.svelte.js';
   import { createSessionActions } from '../lib/claudePage/sessionActions.svelte.js';
+  import { markNewborn } from '../lib/collab/newborn.svelte.js';
   import { createSideDnd } from '../lib/claudePage/sideDnd.svelte.js';
   import { createSplitPanes } from '../lib/claudePage/splitPanes.svelte.js';
   import { createSideApps } from '../lib/claudePage/sideApps.svelte.js';
@@ -81,6 +82,7 @@
     get meAvatar() { return meAvatar; },
     pickSession,
     newInProject,
+    newInWorkGroup,
     openRoutines,
     openNew,
     newChat,
@@ -630,6 +632,14 @@
     closeDrawer();
     if (pc.splitOn && pc.paneFocus) { pc.postPane({ t: 'new', projectId: p.id }); return; }
     newConversation(p.id);
+  }
+  // 在工作组里新建（组菜单）：开那个项目的空白对话；分屏时开在有焦点的那一格，组号随消息带过去
+  function newInWorkGroup(projectId, gid) {
+    closeDrawer();
+    pc.sideApp = null;
+    if (pc.splitOn && pc.paneFocus) { pc.paneProjId = projectId; pc.postPane({ t: 'new', projectId, group: gid }); return; }
+    newConversation(projectId);
+    markNewborn('claude', gid);
   }
   function openRoutines() { closeDrawer(); pc.sideApp = null; ui.routinesOpen = true; }
   expose(pc, createSideApps(pc));

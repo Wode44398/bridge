@@ -15,6 +15,7 @@
   import { shownContext } from '../../lib/codex/context.svelte.js';
   import { openCodexDock } from '../../lib/dock.svelte.js';
   import { ui } from '../../lib/state.svelte.js';
+  import { newbornOf } from '../../lib/collab/newborn.svelte.js';
   import CollabChip from '../collab/inpage/CollabChip.svelte';
 
   // space：这条线程所在项目的协作空间（不是协作空间为 null，芯片不出现）；collabChip（可绑定）：协作芯片的元素，交给卡当锚点
@@ -78,7 +79,7 @@
       <Icon name="laptop" /><span class="t">{t('本地')}{#if host}<span class="dim">{' · ' + host}</span>{/if}</span>
     </span>
     {#if space}
-      <CollabChip agent="codex" sessionId={codex.sessionId} {space} open={cxPop.id === 'collab'} dark={ui.theme !== 'light'} bind:el={collabChip} ontoggle={onCollab} />
+      <CollabChip agent="codex" sessionId={codex.sessionId} newborn={newbornOf('codex')} {space} open={cxPop.id === 'collab'} dark={ui.theme !== 'light'} bind:el={collabChip} ontoggle={onCollab} />
     {/if}
     {#if branch}
       <span class="tchip ro" id="tcBranch" title={t('分支')}><Icon name="branch" /><span class="t roll" use:rolled={branch}></span></span>

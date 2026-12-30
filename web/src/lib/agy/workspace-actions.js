@@ -200,6 +200,12 @@ export async function renameAgyProject({ id = '', path = '', name = '' } = {}) {
  * 文件夹菜单「设为 / 取消 / 加入协作空间」：判断与请求四个分页共用（lib/collab/spaceSwitch.svelte.js，取消之前的确认框也在那里）。
  * 成了文件夹行尾的「和谁共用」随协作总览出现 / 消失，这里不另报；被服务端拒绝用提示条说一句原因。
  */
+/** 会话菜单与组块头行「新建组内会话」要的（lib/collab/groupActs.svelte.js createItem）。没登记成项目的文件夹按路径开。 */
+export const agyCreateIn = (prefer = null) => ({
+  folders: agy.projects.map((p) => ({ id: p.id, path: p.path })), prefer, loose: true,
+  open: (f) => { newAgyChat({ projectId: f.id || '', cwd: f.path || '' }); agy.drawerOpen = false; },
+});
+
 export async function toggleAgyCollabSpace({ id = '', path = '', name = '' } = {}) {
   if (!path) return false;
   const r = await runSpaceSwitch('agy', { ...(id ? { id } : {}), path, name });

@@ -33,6 +33,7 @@
   import CollabChip from './collab/inpage/CollabChip.svelte';
   import CollabPop from './collab/inpage/CollabPop.svelte';
   import { spaceOf } from '../lib/collab/pages.svelte.js';
+  import { newbornOf } from '../lib/collab/newborn.svelte.js';
   import { openSession } from '../lib/chat.svelte.js';
 
   // name = 当前项目名（真实项目里就等于文件夹名；快照对话的桶目录名是 UUID，只有项目名可读）
@@ -73,7 +74,7 @@
       <span class="lbl">{folder}</span>
       <SharedFolderTag {ws} />
     </button>
-    {#if space}<CollabChip agent="claude" sessionId={session.id || ''} {space} open={popOpen} {dark} bind:el={chipEl} ontoggle={(v) => (popOpen = v)} icon={collabIcon} />{/if}
+    {#if space}<CollabChip agent="claude" sessionId={session.id || ''} newborn={newbornOf('claude')} {space} open={popOpen} {dark} bind:el={chipEl} ontoggle={(v) => (popOpen = v)} icon={collabIcon} />{/if}
 
     {#if branch}
       <div class="split">
@@ -113,7 +114,7 @@
     {/if}
     {#if !armable}<PrChip />{/if}
     {#if popOpen && space}
-      <CollabPop anchor={chipEl} agent="claude" sessionId={session.id || ''} {space} {dark} onopen={openOwn} onclose={() => (popOpen = false)} />
+      <CollabPop anchor={chipEl} agent="claude" sessionId={session.id || ''} newborn={newbornOf('claude')} {space} {dark} onopen={openOwn} onclose={() => (popOpen = false)} />
     {/if}
   </div>
 {/if}

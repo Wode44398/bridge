@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 插件页退出 / 给选择器让位：向右整页滑走。
+     zAdjustment=top：关闭类转场里退出方本来就在上面；但「选文件」时是主界面被 REORDER_TO_FRONT 提上来，
+     系统默认把提上来的那个画在上面，插件页就会被盖住、看不到它往右让开。这里强制它在上层。 -->
+<translate xmlns:android="http://schemas.android.com/apk/res/android"
+    android:fromXDelta="0" android:toXDelta="100%p"
+    android:duration="380"
+    android:zAdjustment="top"
+    android:interpolator="@anim/plugin_ease_close" />

@@ -101,7 +101,7 @@ export const onSessionSeen = (fn) => { fns.add(fn); return () => fns.delete(fn);
 export const seen = (sid, agent = '') => { for (const fn of [...fns]) fn(sid, agent); };`,
 };
 const REAL = ['api.js', 'viewCore.js', 'stepCore.js', 'envelope.js', 'agents.js', 'debug.js', 'pagesCore.js'];
-const PAGE_STORES = ['pages.svelte.js', 'calls.svelte.js', 'groupActs.svelte.js'];
+const PAGE_STORES = ['pages.svelte.js', 'calls.svelte.js', 'groupActs.svelte.js', 'newborn.svelte.js'];
 const PARTS = ['sheetsCore.js', 'groupIcons.js'];   // groupActs 用到的组件侧纯函数（components/collab）
 
 // hub 只在浏览器里起（initCollab 认 window）；node 里垫最少的那几样
@@ -145,7 +145,7 @@ export const me = $state(${JSON.stringify({ kind: 'admin', user: '', ...me })});
   const fx = [];
   m.onCollabFx((e) => fx.push(e));
   // 页内的两个 store 引的是同一份 hub、同一条总线、同一个接口桩
-  const [pg, cl, acts] = pages ? await Promise.all(PAGE_STORES.map((f) => at('collab/' + f))) : [null, null, null];
+  const [pg, cl, acts, newborn] = pages ? await Promise.all(PAGE_STORES.map((f) => at('collab/' + f))) : [null, null, null, null];
   const pageFx = [];
   if (pg) pg.onPageFx((e) => pageFx.push(e));
   if (init) m.initCollab();
@@ -156,7 +156,7 @@ export const me = $state(${JSON.stringify({ kind: 'admin', user: '', ...me })});
   const runes = async (name, src) => { writeFileSync(join(dir, 'lib', name), await compileRunes(src, name)); return at(name); };
   return {
     m, hub: m.hub, view: () => m.collabView(), emit: bus.emit, api, state, notices, lastKnown: lk.mem, fx, settle, dir, runes,
-    pages: pg, calls: cl, acts, toasts: pages ? (await at('toast.svelte.js')).shown : [], pageFx,
+    pages: pg, calls: cl, acts, newborn, toasts: pages ? (await at('toast.svelte.js')).shown : [], pageFx,
     dispose() { try { rmSync(dir, { recursive: true, force: true }); } catch {} },
   };
 }

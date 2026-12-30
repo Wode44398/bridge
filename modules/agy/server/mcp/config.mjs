@@ -12,9 +12,11 @@ import { DEFAULT_BRIDGE_TOOLS, agyPromptParts, joinPromptParts } from '../settin
 import { agyDispatchText } from '../dispatch.mjs';
 import { agyExtensionParams } from '@bridge/core/extensions.mjs';
 import { enabledHubGroups, hubToolingSig } from './hub.mjs';
+import { serverMachineNames } from '@bridge/core/runtime/devices.mjs';
 import { pluginPromptsForAgy, pluginPromptSig } from './groups/plugins.mjs';
 import { agyDebugOn } from '../debug-mode.mjs';
 import { collabBrief } from '@bridge/core/collab/instructions.mjs';
+import { newbornLine } from '@bridge/core/collab/groups.mjs';
 import { agyMemoryMount } from '../collab-memory.mjs';
 import { directNpxServer } from './npx-direct.mjs';
 import { AGY_BRIDGE_SERVER } from './call-mcp-tool.mjs';
@@ -23,9 +25,13 @@ import { AGY_BRIDGE_SERVER } from './call-mcp-tool.mjs';
 allowCallback('agy', /^\/(?:agent\/v1|api\/agy\/internal)\//);
 
 // 协作说明：不在协作空间（或没挂会话协作组）回 ''；出错也回 ''（说明拼不出来不能挡住一轮）
-function agyCollabBrief(ctx, hubGroups, cwd) {
+// group = 用户在哪个工作组里新建的这个会话（核心 collab/groups/newborn.mjs）
+function agyCollabBrief(ctx, hubGroups, cwd, group = '') {
   if (!ctx || !Array.isArray(hubGroups) || !hubGroups.includes('sessions')) return '';
-  try { return collabBrief(ctx, { agent: 'agy', cwd }) || ''; } catch { return ''; }
+  try {
+    const brief = collabBrief(ctx, { agent: 'agy', cwd }) || '';
+    return brief && group ? `${brief}\n${newbornLine(group)}` : brief;
+  } catch { return ''; }
 }
 
 export const AGY_BRIDGE_MCP_SERVER_PATH = fileURLToPath(new URL('./agy-bridge-server.mjs', import.meta.url));
@@ -87,7 +93,7 @@ export function buildAgyBridgeMcpServers({
 // 其余情况就是传进来的那个数组本身）。三处挂载都用它，会话元数据里记的仍是原来那份。
 // prompt = 这条会话用的提示词预设（prompt/turn.mjs resolveAgyPrompt 的结果）；null = 不归预设管，各段照原样相接。
 // 预设不进 toolingSig：它变了只要重挂会话，不用换进程。
-export function buildAgySessionTooling({ ctx, settings = {}, cwd = '', additionalDirectories = [], prompt = null } = {}) {
+export function buildAgySessionTooling({ ctx, settings = {}, cwd = '', additionalDirectories = [], prompt = null, group = '' } = {}) {
   // 共用记忆（协作第 5 期，collab-memory.mjs）：规矩 + 索引快照、记忆目录建好、工作目录外的记忆目录并进附加目录。
   // 不要求挂了会话协作组；不进 toolingSig（同协作说明：每改一次记忆就重启常驻进程不划算）。空间外 brief 为 ''、目录原样
   let mem = { brief: '', dirs: additionalDirectories };
@@ -118,10 +124,11 @@ export function buildAgySessionTooling({ ctx, settings = {}, cwd = '', additiona
     hasBridgeTools: bridge.length > 0,
     localCategories: bridge.length ? effectiveBridgeToolCategories(settings, { ctx }).filter((c) => c !== 'hub') : [],
     hubGroups,
+    localPcs: hubGroups.includes('device') ? serverMachineNames(ctx) : [],
     // 插件提示与插件工具脱钩：插件没给 agy 工具、或设置里关了插件工具，提示照样带。
     // 跨 agent 协作说明（src/collab/instructions.mjs）：挂了会话协作组、这个目录在协作空间里才有；同插件提示，不进 toolingSig——
     // agy 的说明只在挂载会话时生效，开关协作空间后已挂着的会话要等常驻进程换过一次（落地方案第 9 节第 4 条）
-    extensionInstructions: [['extensions', ext.instructions], ['plugins', ctx ? pluginPromptsForAgy(ctx, { cwd }) : ''], ['collab', agyCollabBrief(ctx, hubGroups, cwd)], ['dispatch', agyDispatchText(ctx)], ['memory', mem.brief]],
+    extensionInstructions: [['extensions', ext.instructions], ['plugins', ctx ? pluginPromptsForAgy(ctx, { cwd }) : ''], ['collab', agyCollabBrief(ctx, hubGroups, cwd, group)], ['dispatch', agyDispatchText(ctx)], ['memory', mem.brief]],
     cwd,
     additionalDirectories: mountDirs,
     debug,

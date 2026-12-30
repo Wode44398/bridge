@@ -37,8 +37,13 @@ import { cacheAgySession, getCachedAgySessionMeta } from '../cache.js';
 import { applyLiveSnapshot, setSessionPending, returnQueuedToDraft, loadAgyDeviceLink } from './remote.js';
 import { isVoiceAtt, saveVoicePeaks } from './voice-peaks.js';
 import { stripRelay } from '../collab/envelope.js';
+import { newbornOf, clearNewborn } from '../collab/newborn.svelte.js';
 import { relayTitle } from '../collabRelayText.js';
 import { makeRelaySourceBook } from './relay.js';
+import {
+  noteRun, runOf, runRev, startedSince, reconcileRuns, placeholderTurn, hasTurn, dropPlaceholder, isStreaming, liveTail, brokenTurn,
+  unanswered, retryDelay, withinReason,
+} from './live-turn.js';
 
 // 总线 agy.run 在转来的消息开的轮上带的来源（挂直播时给开头那条用户消息，见 relay.js）
 const relaySources = makeRelaySourceBook();
@@ -164,6 +169,8 @@ let turnNotifying = false;
 // 视图代号：每次切会话 / 新建 / 发送都 +1。异步回来的加载结果与流事件对不上当前代号就丢掉，
 // 免得慢回来的旧会话把内容或 sessionId 写进刚切到的会话（以前「继续」被发进别的会话就是这么来的）。
 let viewSeq = 0;
+// 只在人换了地方（换会话、新建对话）时 +1：自动重开同一个会话也会动 viewSeq，发到一半的话、上传到一半的语音不该因此作废
+let placeSeq = 0;
 
 function beginAgyTurnNotify() {
   if (turnNotifying) return;
@@ -384,6 +391,7 @@ async function prefetchAgySessions(list) {
 
 export async function refreshAgySessions({ refresh = false } = {}) {
   agy.loadingList = true;
+  const at = runRev();
   try {
     const [res, act] = await Promise.all([
       agyApi.listSessions({ refresh }),
@@ -399,7 +407,7 @@ export async function refreshAgySessions({ refresh = false } = {}) {
       agy.recentDirs = res.recentDirs;
     }
     agy.hiddenCount = Number(res?.hiddenCount) || 0;
-    if (act && Array.isArray(act.activeSessions)) applyLiveSnapshot(act.activeSessions);
+    if (act && Array.isArray(act.activeSessions)) { applyLiveSnapshot(reconcileRuns(act.activeSessions, at)); followRunning(); }
     if (act && Array.isArray(act.bgSessions)) agy.bgSessionIds = act.bgSessions;
     saveSessionsCache(fresh);
     lastSessionsSyncedAt = Date.now();
@@ -466,7 +474,9 @@ function bindBus() {
       // 断线重连：这段时间里列表可能变过，正开着的会话也可能在别处聊过
       if (agy.booted) {
         scheduleListSync(600, false);
-        if (agy.sessionId && !agy.busy) scheduleReconcile(agy.sessionId, 900);
+        // 正等着答复的那次打开多半卡在断掉的连接上，重来一次
+        if (agy.sessionId && !liveHandle && pageVisible() && (agy.busy || opening())) openAgySession(agy.sessionId, { auto: true });
+        else if (!followRunning() && agy.sessionId && !agy.busy) scheduleReconcile(agy.sessionId, 900);
       }
       return;
     }
@@ -505,9 +515,11 @@ function bindBus() {
 // 静默把服务端最新的消息对账进当前对话：不闪骨架屏、不动草稿、不重挂舞台。
 // 用在：后台自动唤醒收尾、别的设备在这个会话里聊过（收尾事件、断线重连、切回前台 / 回到这一页时补查）。
 let reconciling = false;
-let openingSession = 0;
+// 正在打开的那一次的 viewSeq。只认当前这一次：切走之后旧的那次可能还占着连接，不能挡住现在这个会话
+let openingSeq = -1;
+const opening = () => openingSeq === viewSeq;
 async function reconcileAgySessionSilent(sid, { alone = false } = {}) {
-  if (!sid || sid !== agy.sessionId || agy.busy || agy.loadingSession || reconciling || openingSession > 0) return;
+  if (!sid || sid !== agy.sessionId || agy.busy || agy.loadingSession || reconciling || opening()) return;
   reconciling = true;
   const seq = viewSeq;
   try {
@@ -541,18 +553,21 @@ function scheduleReconcile(sid, delay = 600) {
 // 从后台 / 手机锁屏回到页面时补查一次：期间后台子代理可能已自动唤醒或弹出了提问卡
 export async function checkAgyForegroundSync() {
   const sid = agy.sessionId;
-  if (!sid || agy.busy || agy.loadingSession) return;
+  if (!sid || agy.loadingSession || opening()) return;
+  // 显示在跑却没接着直播：离开时停下的重试，接着来
+  if (agy.busy && !liveHandle) { openAgySession(sid, { auto: true }); return; }
+  if (agy.busy) return;
   refreshAgySubagents(sid, { silent: true });
   refreshAgySwarm(sid, { silent: true });
   const seq = viewSeq;
   try {
     const act = await agyApi.active(sid);
-    if (seq !== viewSeq || agy.sessionId !== sid || agy.busy || agy.loadingSession) return;
+    if (seq !== viewSeq || agy.sessionId !== sid || agy.busy || agy.loadingSession || opening()) return;
     if (act?.active && act.sessionId === sid) {
       if (act.backgroundWake) {
         attachLiveTurn(sid, seq, { onMissing: () => reconcileAgySessionSilent(sid) });
       } else {
-        openAgySession(sid);
+        openAgySession(sid, { auto: true });
       }
     } else {
       // 不在跑：离开的这段时间别的设备可能已经在这个会话里聊过好几轮（当时这一页不在前台，没挂直播）
@@ -561,11 +576,22 @@ export async function checkAgyForegroundSync() {
   } catch {}
 }
 
+const pageVisible = () => ui.screen === 'agy' && (typeof document === 'undefined' || !document.hidden);
+
+// 在跑清单里有正看着的这个会话，对话区却没接上直播（开跑那一下的广播漏了）：接上去。回是否去接了
+function followRunning() {
+  const sid = agy.sessionId;
+  if (!sid || agy.busy || liveHandle || agy.loadingSession || opening() || !pageVisible() || !agy.activeSessionIds.includes(sid)) return false;
+  openAgySession(sid, { auto: true });
+  return true;
+}
+
 // 某个会话开跑 / 收尾 / 在等人（哪台设备发起的都会来，包括自己）
 function onRemoteRun(ev) {
   const sid = ev.sessionId;
   if (!sid) return;
   relaySources.note(ev);
+  noteRun(sid, ev.live ? ev : null);
   markSessionLive(sid, !!ev.live);
   setSessionPending(sid, ev.live ? ev.pending : '');
   if (ev.live) {
@@ -577,14 +603,14 @@ function onRemoteRun(ev) {
       scheduleListSync();
     }
     // 正看着的这个会话在别处开跑、或后台子代理回报触发了自动唤醒/权限审批：挂上去看直播
-    if (sid === agy.sessionId && !agy.busy && !agy.loadingSession && !liveHandle && ev.turn && (ev.turn !== lastRemoteTurn || ev.pending)
-      && ui.screen === 'agy' && (typeof document === 'undefined' || !document.hidden)) {
+    if (sid === agy.sessionId && !agy.busy && !agy.loadingSession && !opening() && !liveHandle && ev.turn && (ev.turn !== lastRemoteTurn || ev.pending)
+      && pageVisible()) {
       lastRemoteTurn = ev.turn;
       if (ev.backgroundWake) {
         // 后台自动唤醒直接接续到现有消息末尾，避免整页重刷闪骨架屏
         attachLiveTurn(sid, viewSeq, { onMissing: () => reconcileAgySessionSilent(sid) });
       } else {
-        openAgySession(sid);
+        openAgySession(sid, { auto: true });
       }
     }
   } else {
@@ -693,15 +719,17 @@ function viewAtts(raw) {
 }
 
 // relaySource：这一轮是会话协作转来的消息开的、总线给过结构化来源时带上，界面认来源不必等历史（Message.svelte）
-function ensureStreamingTurn(userTextIfMissing = '', userAtts = null, relaySource = null) {
+// turnId：这一轮的开跑时刻，与占位的那一轮同一套 id
+function ensureStreamingTurn(userTextIfMissing = '', userAtts = null, relaySource = null, turnId = 0) {
   let turn = getLastAssistantTurn();
   if (!turn || turn.status !== 'streaming') {
+    const own = turnId && !hasTurn(agy.messages, turnId);
     const prev = agy.messages[agy.messages.length - 1];
     const atts = viewAtts(userAtts);
     if ((userTextIfMissing || atts.length) && !(prev && prev.role === 'user' && (prev.text === userTextIfMissing || prev.id?.startsWith?.('u-')))) {
-      agy.messages.push({ id: 'u-attach-' + Date.now(), role: 'user', text: userTextIfMissing, atts, ...(relaySource ? { relaySource } : {}) });
+      agy.messages.push({ id: own ? 'u-run-' + turnId : 'u-attach-' + Date.now(), role: 'user', text: userTextIfMissing, atts, ...(relaySource ? { relaySource } : {}) });
     }
-    agy.messages.push(createEmptyAssistantTurn({ sessionId: agy.sessionId || '' }));
+    agy.messages.push(createEmptyAssistantTurn({ sessionId: agy.sessionId || '', ...(own ? { id: 'ai-run-' + turnId } : {}) }));
     turn = agy.messages[agy.messages.length - 1];
   }
   return turn;
@@ -722,7 +750,8 @@ function handleStreamEvent(ev) {
     syncDockContext();
     if (Array.isArray(ev.queue)) agy.queue = ev.queue;
     if (ev.turn) lastRemoteTurn = ev.turn;
-    const turn = ensureStreamingTurn(ev.userText || '', ev.userAtts, relaySources.get(ev.sessionId || agy.sessionId, ev.turn, ev.userText || ''));
+    agy.messages = dropPlaceholder(agy.messages);
+    const turn = ensureStreamingTurn(ev.userText || '', ev.userAtts, relaySources.get(ev.sessionId || agy.sessionId, ev.turn, ev.userText || ''), ev.turn);
     applyAgyStreamEvent(turn, ev);
     return;
   }
@@ -905,6 +934,7 @@ function handleStreamEvent(ev) {
       refreshAgyQuota({ force: true });
       return;
     }
+    if (agy.sessionId) noteRun(agy.sessionId, null);
     markSessionLive(agy.sessionId, false);
     finishAgyTurnNotify(ev.type === 'error' ? (ev.message || turn.error) : turn.md, {
       error: ev.type === 'error',
@@ -915,7 +945,7 @@ function handleStreamEvent(ev) {
     // 那时这边还显示在跑，开跑的广播被当成自己这一轮略过了）→ 重新载入并挂上直播，别让新一轮在看不见的地方跑完
     const sid = agy.sessionId, seq = viewSeq;
     refreshAgySessions({ refresh: true }).then(() => {
-      if (sid && seq === viewSeq && agy.sessionId === sid && !agy.busy && !agy.loadingSession && agy.activeSessionIds.includes(sid)) openAgySession(sid);
+      if (sid && seq === viewSeq && agy.sessionId === sid && !agy.busy && !agy.loadingSession && !opening() && agy.activeSessionIds.includes(sid)) openAgySession(sid, { auto: true });
     });
     if (sid) {
       refreshAgySubagents(sid, { silent: true });
@@ -946,7 +976,7 @@ async function attachLiveTurn(id, seq, { onMissing = null } = {}) {
       agy.busy = false;
       liveHandle = null;
       finishAgyTurnNotify('', { silent: false });
-      if (sid) await openAgySession(sid);
+      if (sid) await openAgySession(sid, { auto: true });
     }),
     onClose: forView(seq, () => { agy.reconnecting = false; }),
   }, { scope: 'agy', session: id });
@@ -967,7 +997,7 @@ function followQueuedTurn(next) {
   agy.messages.push(createEmptyAssistantTurn({ sessionId: sid }));
   agy.reconnecting = false;
   markSessionLive(sid, true);
-  attachLiveTurn(sid, seq, { onMissing: () => openAgySession(sid) });
+  attachLiveTurn(sid, seq, { onMissing: () => openAgySession(sid, { auto: true }) });
 }
 
 // 只在发起它的那个视图还在时才执行回调（切走之后迟到的流事件 / 加载结果一律丢弃）
@@ -979,6 +1009,7 @@ function forView(seq, fn) {
 // 设置里指定了默认项目就落在那个项目，没指定就是对话（同官方客户端）。
 export function newAgyChat({ projectId, cwd, standalone, entry } = {}) {
   viewSeq++;
+  placeSeq++;
   agy.loadingSession = false;
   if (liveHandle) { liveHandle.stop(); liveHandle = null; }
   finishAgyTurnNotify('', { silent: true });
@@ -995,6 +1026,7 @@ export function newAgyChat({ projectId, cwd, standalone, entry } = {}) {
   agy.deviceLink = '';
   agy.deviceDraft = 'auto';
   agyPresets.resetPresetDraft();
+  clearNewborn('agy');
   writeStored(LAST_SID_KEY, '');
 
   const cfg = agyPrefs.settings;
@@ -1054,9 +1086,30 @@ export function newAgyChatHere() {
   }
 }
 
-export async function openAgySession(sessionId, { _retry = 0 } = {}) {
+// 知道这个会话在跑、服务端还没答复：先把这一轮摆上，按在跑显示。只铺缓存的话，看着就是上一轮已经跑完、刚发的话没了
+function showKnownRun(sid, run = runOf(sid)) {
+  if (!isStreaming(agy.messages)) {
+    const broken = brokenTurn(agy.messages, run.userText);
+    if (broken) { broken.status = 'streaming'; broken.error = ''; }
+    else if (hasTurn(agy.messages, run.startedAt)) return;   // 这一轮已经在屏幕上跑完了：手里的在跑记录是旧的
+    else agy.messages.push(...placeholderTurn(sid, run, relaySources.get(sid, run.startedAt, run.userText)));
+  }
+  agy.busy = true;
+}
+
+// 挂上了直播、历史却没取到的会话：再点它一次要重新载入
+let historyMissing = '';
+
+// auto：不是人点的（重试、断线重连、别处开跑）——不动侧栏抽屉。tries：第几次再问；probe：两个答复对不上，马上再问一次
+export async function openAgySession(sessionId, { auto = false, tries = 0, probe = false } = {}) {
   const id = String(sessionId || '').trim();
   if (!id) return;
+  if (!auto) agy.drawerOpen = false;
+  // 点开了这个会话：它的横幅 / 通知栏那条收掉
+  if (!auto || pageVisible()) noticeSessionSeen(id, 'agy');
+  // 点的就是正直播着的这个：直播好好的，不拆了重来
+  if (id === agy.sessionId && liveHandle && agy.busy && historyMissing !== id) return;
+  historyMissing = '';
   const seq = ++viewSeq;
   const stale = () => seq !== viewSeq;
   if (liveHandle) { liveHandle.stop(); liveHandle = null; }
@@ -1064,16 +1117,19 @@ export async function openAgySession(sessionId, { _retry = 0 } = {}) {
   stashDraft(agy.sessionId);
   const row = findSessionRow(agy, id);
   const rowTitle = row?.customTitle || row?.title || '';
-  agy.drawerOpen = false;
-  agy.loadingSession = true;
+  const known = () => agy.activeSessionIds.includes(id);
+  // 重新打开的就是屏幕上这个：内容留着等服务端答复，不拿缓存（往往停在上一轮）去换
+  const kept = agy.sessionId === id && agy.messages.length > 0;
+  agy.loadingSession = !kept;
   agy.busy = false;
-  agy.reconnecting = false;
   if (agy.sessionId !== id) {
+    placeSeq++;
     // 换会话时立刻清掉旧对话：不能出现「sessionId 已是新会话、屏幕上还是旧会话」的窗口——
     // 那时点「重新生成」或发消息，会把旧会话里的话发进新会话
     agy.messages = [];
     resetAgyHistory();
     agy.title = rowTitle;
+    agy.cwd = row?.cwd || '';
     agy.contextUsage = null;
     agy.queue = [];
     agy.deviceLink = '';
@@ -1082,28 +1138,46 @@ export async function openAgySession(sessionId, { _retry = 0 } = {}) {
     resetAgySwarm(id);
   }
   agy.sessionId = id;
+  if (kept && !probe && known()) showKnownRun(id);
+  agy.reconnecting = kept && tries > 0 && isStreaming(agy.messages);
   agy.standalone = !!row?.standalone;
   writeStored(LAST_SID_KEY, id);
   restoreDraft(id);
   loadAgyDeviceLink(id);
   refreshAgySubagents(id, { silent: true });
   refreshAgySwarm(id, { silent: true });
-  // 点开了这个会话：它的横幅 / 通知栏那条收掉
-  noticeSessionSeen(id, 'agy');
 
+  // 稍后再问。页面不可见时不问，回到前台由 checkAgyForegroundSync 接着
+  const askLater = (pending) => {
+    const wait = retryDelay(tries, pending);
+    if (wait) setTimeout(() => { if (!stale() && pageVisible()) openAgySession(id, { auto: true, tries: tries + 1 }); }, wait);
+    return wait > 0;
+  };
   const attachLive = async (userText = '') => {
     if (!agy.title) agy.title = rowTitle || (userText ? placeholderTitle(userText, 48) : '');
-    // 探测时还在跑、挂上去时已经结束：按普通会话重新载入一次完整历史
-    await attachLiveTurn(id, seq, { onMissing: async () => { if (_retry < 1) await openAgySession(id, { _retry: _retry + 1 }); } });
+    // 没挂上：可能刚好跑完，也可能是没问到。第一次马上重新载入，还不行就隔一会儿再问
+    await attachLiveTurn(id, seq, { onMissing: async () => {
+      if (!tries) await openAgySession(id, { auto: true, tries: 1 });
+      else {
+        agy.busy = known();
+        if (!agy.busy) agy.messages = dropPlaceholder(agy.messages);
+        askLater(true);
+      }
+    } });
+  };
+  const endKnownRun = () => {
+    agy.busy = false;
+    noteRun(id, null);
+    markSessionLive(id, false);
   };
 
-  let paintedFromCache = false;
-  let cachedFp = '';
+  let painted = kept;
+  let cachedFp = kept ? currentViewFp(id) : '';
 
-  openingSession += 1;
+  openingSeq = seq;
   try {
     // 1) 先极速读取本地 IndexedDB 缓存（~1–3ms）：命中即秒出历史，不闪骨架屏
-    const cached = await getCachedAgySessionMeta(id);
+    const cached = kept ? null : await getCachedAgySessionMeta(id);
     if (stale()) return;
     if (cached?.v && Array.isArray(cached.v.messages) && cached.v.messages.length > 0) {
       const snap = cached.v;
@@ -1119,16 +1193,19 @@ export async function openAgySession(sessionId, { _retry = 0 } = {}) {
       landAgyHistory(id, snap, { replace: true });
       cachedFp = cached.fp || '';
       noteViewFp(id, cachedFp);
-      paintedFromCache = true;
-      agy.loadingSession = false;
+      painted = true;
       syncDockContext();
     }
+    // 没有缓存也一样：在跑的会话不进缓存，刚发第一条就切走再回来的正是这种
+    if (!kept && known()) { showKnownRun(id); painted = true; }
+    if (painted) agy.loadingSession = false;
 
     // 2) 并行拉取在跑状态与服务端详情（带上 cachedFp，未变时服务端只回几十字节 unchanged）
-    const hintCwd = row?.cwd || (paintedFromCache ? agy.cwd : '') || '';
+    const hintCwd = row?.cwd || agy.cwd || '';
+    const at = runRev();
     const [act, detailRes] = await Promise.all([
-      agyApi.active(id).catch(() => null),
-      agyApi.getSession(id, hintCwd, cachedFp).then(
+      withinReason(agyApi.active(id)).catch(() => null),
+      withinReason(agyApi.getSession(id, hintCwd, cachedFp)).then(
         (data) => ({ ok: true, data }),
         (err) => ({ ok: false, err }),
       ),
@@ -1136,25 +1213,46 @@ export async function openAgySession(sessionId, { _retry = 0 } = {}) {
     if (stale()) return;
 
     const liveNow = !!(act?.active && act.sessionId === id);
-    agy.queue = liveNow && Array.isArray(act.queue) ? act.queue : [];
+    if (act) agy.queue = liveNow && Array.isArray(act.queue) ? act.queue : [];
+    const detail = detailRes.ok ? detailRes.data : null;
+    // 等答复的时候才开跑的：手里的答复是那之前的情形，重新问
+    if (!liveNow && !detail?.live && startedSince(id, at)) {
+      await openAgySession(id, { auto: true });
+      return;
+    }
 
-    let detail = null;
-    if (detailRes.ok) {
-      detail = detailRes.data;
-    } else {
+    if (!detail) {
       const err = detailRes.err;
       // 旧服务端对在跑会话回 409：没有历史可拿，只挂实时流；离线且已有本地缓存时静默保住缓存视图
       if (err?.status !== 409 && !liveNow) {
-        if (paintedFromCache) return;
-        throw err;
+        if (!painted) throw err;
+        // 服务端说了不在跑，就不再按在跑显示；连这也没问到的先留着，不能就此当成跑完了
+        if (act) {
+          endKnownRun();
+          agy.messages = dropPlaceholder(agy.messages);
+          if (!agy.messages.length) { painted = false; throw err; }
+        }
+        const unsettled = isStreaming(agy.messages);
+        const again = unanswered(err) && askLater(unsettled && !act);
+        agy.reconnecting = again && unsettled;
+        if (!again) {
+          endKnownRun();
+          agy.messages = dropPlaceholder(agy.messages);
+          if (isStreaming(agy.messages)) Object.assign(agy.messages[agy.messages.length - 1], { status: 'error', error: t('连接中断') });
+        }
+        return;
       }
+      historyMissing = id;
+      if (err?.status !== 409) showToast(tr(err?.body?.error || err?.message) || t('加载对话失败'), 'err');
     }
+    agy.reconnecting = false;
+    if (!liveNow && !detail?.live) { endKnownRun(); agy.messages = dropPlaceholder(agy.messages); }
 
     // 内容未变且不在跑：缓存视图已是最新，直接收工（零闪烁、零滚动跳动）
     if (detail?.unchanged) {
       if (liveNow) {
-        agy.loadingSession = false;
-        await attachLive(act?.userText || '');
+        showKnownRun(id, act);
+        await attachLive(act.userText || '');
       }
       return;
     }
@@ -1168,7 +1266,9 @@ export async function openAgySession(sessionId, { _retry = 0 } = {}) {
         writeStored(LAST_PROJ_KEY, detail.projectId);
       }
       syncConfigFromSnapshot(detail);
-      landAgyHistory(id, detail, { replace: !paintedFromCache });
+      const tail = detail.live ? liveTail(agy.messages, act?.userText) : null;
+      landAgyHistory(id, detail, { replace: !painted });
+      if (tail) agy.messages.push(...tail);
       if (!detail.live) {
         noteViewFp(id, detail.fp || '');
         const slim = slimDetailForCache(detail);
@@ -1179,17 +1279,23 @@ export async function openAgySession(sessionId, { _retry = 0 } = {}) {
       agy.projectId = act.projectId || agy.projectId;
     }
     syncDockContext();
+    agy.loadingSession = false;
 
     // 在跑：历史已经铺好，再挂实时流把当前这一轮接在后面（attach 事件会补上本轮的用户消息）。
     // detail 不带 live 说明拿到的是完整历史（这一轮刚好跑完），不能再挂流，否则最后一轮会重复一遍。
     if (!detail || detail.live) {
-      agy.loadingSession = false;
+      showKnownRun(id, liveNow ? act : undefined);
       await attachLive(act?.userText || '');
+    } else if (liveNow) {
+      // 两个答复对不上：多半是刚跑完，也可能是取历史之后才开跑。马上再问一次；还对不上就先按在跑显示，隔一会儿再问
+      agy.busy = false;
+      if (!probe) await openAgySession(id, { auto: true, tries, probe: true });
+      else { showKnownRun(id, act); askLater(true); }
     }
   } catch (err) {
-    if (!stale() && !paintedFromCache) showToast(tr(err?.body?.error || err?.message) || t('加载对话失败'), 'err');
+    if (!stale() && !painted) showToast(tr(err?.body?.error || err?.message) || t('加载对话失败'), 'err');
   } finally {
-    openingSession = Math.max(0, openingSession - 1);
+    if (openingSeq === seq) openingSeq = -1;
     if (!stale()) agy.loadingSession = false;
   }
 }
@@ -1202,6 +1308,9 @@ export async function sendAgyMessage(rawText = agy.draftText, rawAtts = agy.draf
   // 这一轮还在跑：中途插话——它做完手头这一步就读到，不打断（要等这一轮结束再发用 sendAgyLater）
   if (agy.busy) return postWhileBusy(text, readyAtts, 'steer');
   const seq = ++viewSeq;
+  // 没有结局的旧一轮不能夹在中间一直转
+  agy.messages = dropPlaceholder(agy.messages);
+  if (isStreaming(agy.messages)) agy.messages[agy.messages.length - 1].status = 'interrupted';
 
   agy.draftText = '';
   agy.draftAtts = [];
@@ -1238,7 +1347,7 @@ export async function sendAgyMessage(rawText = agy.draftText, rawAtts = agy.draf
       agy.busy = false;
       liveHandle = null;
       finishAgyTurnNotify('', { silent: false });
-      if (sid) await openAgySession(sid);
+      if (sid) await openAgySession(sid, { auto: true });
     }),
     onClose: forView(seq, () => { agy.reconnecting = false; }),
   }, { scope: 'agy' });
@@ -1247,12 +1356,12 @@ export async function sendAgyMessage(rawText = agy.draftText, rawAtts = agy.draf
 // 发送原生语音消息：上传 WAV 音频并作为原生音频附件直发给 Gemini，气泡立即复用本地 blob 零延迟播放
 export async function sendAgyVoice({ blob, durationSec, peaks, fileName } = {}) {
   if (!blob || !fileName || agy.loadingSession || agy.busy) return { ok: false };
-  const seq = viewSeq;
+  const place = placeSeq;
   const startSid = agy.sessionId;
   const localUrl = URL.createObjectURL(blob);
   try {
     const res = await api.uploadBlob(fileName, blob);
-    if (seq !== viewSeq || agy.sessionId !== startSid) {
+    if (place !== placeSeq || agy.sessionId !== startSid) {
       URL.revokeObjectURL(localUrl);
       return { ok: false, stale: true };
     }
@@ -1298,6 +1407,7 @@ let prewarmAt = 0;
 let prewarmTimer = null;
 export function noteAgyDraftInput() {
   if (agy.sessionId || ui.offline || !agy.draftText.trim()) return;
+  if (newbornOf('agy')) return;   // 组员的说明另有一段，备着的接不上
   clearTimeout(prewarmTimer);
   prewarmTimer = setTimeout(() => {
     if (agy.sessionId || ui.offline || !agy.draftText.trim()) return;
@@ -1322,6 +1432,7 @@ function chatPayload(text, readyAtts) {
     ...(narrowViewport() ? { narrow: true } : {}),
     ...(pc ? { fromComputer: pc } : {}),
     ...(agy.sessionId ? { sessionId: agy.sessionId } : newChatTarget()),
+    ...(!agy.sessionId && newbornOf('agy') ? { collabGroup: newbornOf('agy') } : {}),   // 在工作组里新建的
     ...(!agy.sessionId && agy.deviceDraft !== 'auto' ? { agyComputer: agy.deviceDraft } : {}),
     // 选了速度档：发的是这一档的别名模型（服务端照常把它设成会话模型，请求里型号名带 @fast / @ultrafast）
     ...(agy.model ? { agyModel: wireModelOf(agy.model, agy.speed, fallbackAgyCaps().models) } : {}),
@@ -1343,22 +1454,29 @@ async function postWhileBusy(text, readyAtts, how) {
   if (!sid) { showToast(t('对话正在建立，请稍后再发送'), 'err'); return; }
   if (busyPostBusy) return;
   busyPostBusy = true;
-  const seq = viewSeq;
+  const place = placeSeq;
   const keepText = agy.draftText, keepAtts = [...agy.draftAtts];
   agy.draftText = '';
   agy.draftAtts = [];
   dropDraft(sid);
   try {
     const res = await api.post('/api/chat', { ...chatPayload(text, readyAtts), [how]: true });
-    if (seq !== viewSeq || agy.sessionId !== sid) return;
+    if (place !== placeSeq || agy.sessionId !== sid) return;
     // 插话成功：气泡随事件流里的 steer 事件出现，这里不用再摆
     if (res?.steered) return;
     // 排上了（稍后发送；或插话时这一轮正好收不了消息，服务端替我们改成了排队）
     if (res?.queued) { agy.queue = Array.isArray(res.queue) ? res.queue : agy.queue; return; }
     // 发的那一刻这一轮刚好跑完：服务端直接开跑了，接上去
     if (res?.started && !agy.busy) followQueuedTurn({ text, atts: readyAtts });
+    // 显示的在跑是旧消息（没有直播）：上一轮其实早已跑完，现在跑的是刚发的这条
+    else if (res?.started && !liveHandle) {
+      agy.messages = dropPlaceholder(agy.messages);
+      noteRun(sid, { userText: text });
+      markSessionLive(sid, true);
+      openAgySession(sid, { auto: true });
+    }
   } catch (err) {
-    if (seq === viewSeq && agy.sessionId === sid && !agy.draftText && !agy.draftAtts.length) {
+    if (place === placeSeq && agy.sessionId === sid && !agy.draftText && !agy.draftAtts.length) {
       agy.draftText = keepText;
       agy.draftAtts = keepAtts;
     }

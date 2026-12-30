@@ -19,11 +19,12 @@
 
   // anchor：芯片的元素；agent：本页是哪一家；sessionId：输入框所在的这条会话；space：它所在的协作空间。
   // onopen(会话 id, { agent, el })：点了本页这一家的会话（接页面原有的打开函数；不给则本页的行不可点）；onclose()：该关了。
-  let { anchor = null, agent = '', sessionId = '', space = null, dark = false, onopen = null, onclose = null, source = pageSource } = $props();
+  // newborn：同 CollabChip，空白对话要进的组。
+  let { anchor = null, agent = '', sessionId = '', newborn = '', space = null, dark = false, onopen = null, onclose = null, source = pageSource } = $props();
 
   const GAP = 8, MAX_W = 336, MAX_H = 440;
   const view = $derived(source.view());
-  const G = $derived(space && source.on ? source.groupOf(agent, sessionId) : null);
+  const G = $derived(space && source.on ? source.groupOf(agent, sessionId) || (!sessionId && newborn && view.groups[newborn]) || null : null);
   const home = $derived(G && source.homeOfGroup?.(G));
   const ctl = $derived(G && typeof source.ctlOf === 'function' ? source.ctlOf(G) : null);
   // 退组后同步清掉宿主页的开关和返回键监听，重新入组时保持关闭。

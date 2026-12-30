@@ -1252,6 +1252,37 @@ export const EASE = {
     saved.history.push({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '正在思考方案...' } });
 
     // 触发文件编辑 diff
+    // 看媒体：[SEE:<绝对路径>] 用 read_file 读一个图片 / 视频 / 音频（别的文件按文本读，不带媒体），[SHOT:<绝对路径>] 当成 bridge 浏览器截图的返回。
+    // 照真 agy 的次序：先发 completed，隔几百毫秒才把那一步连同送给模型的那份副本写进转录。[SEE_SLOW] 每步之间停两秒。
+    const sees = [...promptText.matchAll(/\[(SEE|SHOT):([^\]]+)\]/g)].map((m) => ({ shot: m[1] === 'SHOT', file: m[2].trim() }));
+    if (sees.length && fakeDataDir) {
+      const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+      const mimeOf = (f) => ({ png: 'image/png', jpg: 'image/jpeg', mp4: 'video/mp4', wav: 'audio/wav', mp3: 'audio/mpeg' }[path.extname(f).slice(1).toLowerCase()] || '');
+      let stepNo = 0;
+      try { stepNo = fs.readFileSync(transcriptFile(sid), 'utf8').split('\n').filter(Boolean).length; } catch {}
+      appendTranscript(sid, { step_index: stepNo++, source: 'USER_EXPLICIT', type: 'USER_INPUT', content: `<USER_REQUEST>\n${promptText}\n</USER_REQUEST>` });
+      for (const [i, it] of sees.entries()) {
+        const callId = `call_see_${Date.now()}_${i}`;
+        const tool = it.shot
+          ? { name: 'mcp_bridge_browser', kind: 'other', title: 'Run mcp_bridge_browser', rawInput: { action: 'screenshot', toolSummary: 'Take screenshot' } }
+          : { name: 'read_file', kind: 'read', title: `File ${it.file}`, locations: [{ path: it.file }], rawInput: { Path: it.file, ...(/mp4$/i.test(it.file) ? { VideoOptions: { StartTime: 1000, EndTime: 4000 } } : {}) } };
+        appendTranscript(sid, { step_index: stepNo++, source: 'MODEL', type: 'PLANNER_RESPONSE', tool_calls: [{ name: tool.name, args: tool.rawInput }] });
+        sendUpdate(sid, { sessionUpdate: 'tool_call', toolCallId: callId, status: 'in_progress', ...tool });
+        await wait(promptText.includes('[SEE_SLOW]') ? 2000 : 60);
+        const done = { sessionUpdate: 'tool_call_update', toolCallId: callId, status: 'completed', ...tool, rawOutput: { output: mimeOf(it.file) ? `Showing binary file of type ${mimeOf(it.file)}` : fs.readFileSync(it.file, 'utf8') } };
+        sendUpdate(sid, done);
+        saved.history.push({ ...done, sessionUpdate: 'tool_call' });
+        const idx = stepNo++;
+        await wait(200);
+        if (!mimeOf(it.file)) { appendTranscript(sid, { step_index: idx, source: 'MODEL', type: 'GENERIC', content: fs.readFileSync(it.file, 'utf8') }); continue; }
+        const copy = path.join(brainDirOf(sid), '.system_generated', 'logs', 'media', `step_${idx}_media_0${path.extname(it.file)}`);
+        fs.mkdirSync(path.dirname(copy), { recursive: true });
+        fs.copyFileSync(it.file, copy);
+        appendTranscript(sid, { step_index: idx, source: 'MODEL', type: 'GENERIC', content: `Showing binary file of type ${mimeOf(it.file)}`, media: [{ mime_type: mimeOf(it.file), uri: 'file:///' + copy.replace(/\\/g, '/') }] });
+      }
+      appendTranscript(sid, { step_index: stepNo++, source: 'MODEL', type: 'PLANNER_RESPONSE', content: '看完了。' });
+    }
+
     if (promptText.includes('[EDIT]')) {
       const uriPath = '/' + String(live.cwd || '').replace(/\\/g, '/') + '/edited.txt';
       sendUpdate(sid, {

@@ -322,3 +322,26 @@ test('转来的消息开头那句：服务端加的与界面认的逐字一致�
   assert.ok(oldAuth.peek.includes('旧旁注') && !oldAuth.peek.includes('授权'));
   assert.equal(web.relayedMessage('用户自己说的话'), null);
 });
+
+test('看过、听过的媒体：做完一步就补到那次调用上，重开会话还在；存下来的那份能取，工作目录外的原文件不能', async () => {
+  const outside = path.join(tmp, 'outside');
+  mkdirSync(outside, { recursive: true });
+  const png = path.join(outside, 'poster.png');
+  const wav = path.join(outside, 'tone.wav');
+  writeFileSync(png, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
+  writeFileSync(wav, 'RIFF');
+  const frames = parseSseFrames(await startChat({ cwd: projectDir, message: `看 [SEE:${png}] 听 [SEE:${wav}] 截图 [SHOT:${png}]` }));
+  const sid = frames.find((f) => f.type === 'done').sessionId;
+  const seen = frames.filter((f) => f.type === 'tool-update' && f.tool?.seen);
+  assert.equal(seen.length, 3);
+  assert.ok(frames.indexOf(seen.at(-1)) < frames.findIndex((f) => f.type === 'done'), '要赶在收尾之前');
+
+  await idle(sid);
+  const tools = (await jget(`/api/agy/session/${sid}`)).messages.at(-1).blocks.filter((b) => b.type === 'tool').map((b) => b.tool);
+  assert.deepEqual(tools.map((x) => x.seen?.[0]?.mime), ['image/png', 'audio/wav', 'image/png']);
+  const get = async (p, extra = '') => { const r = await fetch(`${BASE}/api/agy/artifact?id=${sid}&path=${encodeURIComponent(p)}${extra}`, { headers: ADMIN_HEADERS }); await r.arrayBuffer(); return r.status; };
+  assert.equal(await get(tools[0].seen[0].path), 200);
+  assert.equal(await get(tools[0].seen[0].path, '&thumb=1'), 200);
+  assert.equal(await get(png), 403);
+  assert.equal(await get(path.join(fakeAgyData, 'brain', sid, '.system_generated', 'logs', 'transcript_full.jsonl')), 403);
+});

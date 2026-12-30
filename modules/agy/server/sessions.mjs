@@ -16,6 +16,7 @@ import { acpPrimary, acpFor } from './acp/index.mjs';
 import { settleData } from './member/records.mjs';
 import { runningLane } from './member/running.mjs';
 import { buildAgySessionTooling } from './mcp/config.mjs';
+import { stillIn } from '@bridge/core/collab/groups.mjs';
 import { resolveAgyPrompt } from './prompt/turn.mjs';
 import { readToolOutputs, applyToolOutputs } from './tool-outputs.mjs';
 import { collectDeliverableAttachments } from './deliverables.mjs';
@@ -242,6 +243,7 @@ export function noteSessionMeta(agyDir, sessionId, patch = {}) {
     ...(patch.customTitle !== undefined ? { customTitle: String(patch.customTitle || '').trim().slice(0, 240) } : {}),
     ...(typeof patch.hidden === 'boolean' ? { hidden: patch.hidden } : {}),
     ...(patch.promptPreset ? { promptPreset: patch.promptPreset } : {}),
+    ...(patch.bornGroup ? { bornGroup: String(patch.bornGroup).slice(0, 20) } : {}),   // 在哪个工作组里新建的：挂载时的说明要前后一致
     ...(patch.background === true ? { background: true } : {}),
     // 插件开的会话（plugin-origin.mjs）
     ...(patch.origin?.kind === 'plugin'
@@ -1048,7 +1050,7 @@ export async function loadAgySessionDetail(ctx, sessionId, { cwd = '', fp = '' }
   if (!updates) {
     const prompt = await resolveAgyPrompt(ctx, { record: meta?.promptPreset, cwd: effectiveWorkDir, additionalDirectories: extraDirs });
     const { mcpServers, systemPromptAppend: effectiveSystemPrompt, toolingSig, additionalDirectories: mountDirs } = buildAgySessionTooling({
-      ctx, settings, cwd: effectiveWorkDir, additionalDirectories: extraDirs, prompt,
+      ctx, settings, cwd: effectiveWorkDir, additionalDirectories: extraDirs, prompt, group: stillIn(ctx, meta?.bornGroup, 'agy', id),
     });
     const loaded = await client.loadSessionWithReplay(id, {
       cwd: verifiedCwd,

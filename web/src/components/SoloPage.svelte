@@ -30,6 +30,7 @@
   import { loadCaps } from '../lib/caps.js';
   import { caps, me, ui, session, applyMe, setTheme } from '../lib/state.svelte.js';
   import { chat, openSession, newConversation, requestSync, onBusEvent } from '../lib/chat.svelte.js';
+  import { markNewborn } from '../lib/collab/newborn.svelte.js';
   import { busStart, busStop, busOn, busConnected } from '../lib/bus.js';
   import { dock, openDock, closeDock, setDockWs } from '../lib/dock.svelte.js';
   import { layout, pointer } from '../lib/layout.svelte.js';
@@ -105,6 +106,7 @@
       window.dispatchEvent(new Event('bridge-pane-away'));   // 宿主那边被按下了：收起本格的弹层
     } else if (d.t === 'new') {
       newConversation(d.projectId || undefined);   // 分屏时焦点在这一格、侧栏点了项目行
+      if (d.group) markNewborn('claude', String(d.group));   // 在工作组里新建
     } else if (d.t === 'wco') {
       // 桌面壳标题栏带：宿主顶上 40px 是窗口拖拽带，这一格右上的工具开关组、工作台顶上那条带都要和
       // 宿主那一格坐在同一条线上（data-wco-band）；贴着窗口右缘时右上 ~140px 还被系统窗控盖着——

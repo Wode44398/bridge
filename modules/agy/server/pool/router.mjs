@@ -28,7 +28,12 @@ const CAPACITY_COOLDOWN_MS = 2 * 60_000;
 const AUTH_COOLDOWN_MS = 30 * 60_000;
 const VALIDATION_COOLDOWN_MS = 30 * 60_000;
 const IDLE_GAP_MS = 4 * 60_000;
-const WARM_TTL_MS = 15 * 60_000;
+// 停这么久之内，原号上的提示缓存多半还在：没被挡住就留在原号。换号后整段上下文要按全价重算，比多用一点余量少的号贵得多
+const WARM_TTL_MS = 60 * 60_000;
+// 原号连着这么久一直被限流或过载，才当它短时间好不了、换到别的号
+const BUSY_GIVE_UP_MS = 60_000;
+// agy 自己重试最长隔二三十秒；隔得比这还久的是新的一次，不接着算
+const BUSY_FORGET_MS = 90_000;
 const REFILL_SOON_MS = 30 * 60_000;
 const LOG_MAX = 30;
 const PROBE_BUDGET_MS = 6_000;
@@ -38,7 +43,8 @@ const TAU_WEEKLY = 36 * 3600_000;
 const W = { stickWarm: 1.0, stickCold: 0.25, urgency: 1.1, load: 0.45, weekly: 0.9, fiveH: 0.45, order: 0.02 };
 
 let dispatchFile = path.join(DATA_ROOT, 'agy', 'pool-dispatch.json');
-const cooldown = new Map();      // key: `${accountId}:${scope}` (scope = 'all' | 'gemini' | '3p') -> { until, type }
+const busySince = new Map();     // key: `${sid}|${accountId}|${model}` -> { since, at }：这条会话的限流 / 过载从什么时候开始没断过
+const cooldown = new Map();      // key: `${accountId}:${scope}` (scope = 'all' | 'gemini' | '3p' | 'model=<型号>') -> { until, type }
 const tasks = new Map();         // key: `${sid}|${group}` -> { sid, group, acct, activeCount, lastUsed, tokens }
 const innerSidMap = new Map();   // request.sessionId -> acpSid（让 checkpoint 后台请求跟主对话同号）
 const sessionLabels = new Map(); // sid -> title（供分派记录展示）
@@ -130,9 +136,9 @@ export function seamlessActive() {
   return !!s.enabled && !!s.seamless && listAccounts().length >= 2;
 }
 
-function getCooldown(accountId, group, now = Date.now()) {
+function getCooldown(accountId, group, now = Date.now(), model = '') {
   let worst = null;
-  for (const scope of ['all', group]) {
+  for (const scope of ['all', group, 'model=' + model]) {
     const k = `${accountId}:${scope}`;
     const cd = cooldown.get(k);
     if (!cd) continue;
@@ -168,7 +174,7 @@ export function accountBlock(accountId, model, { soft = seamlessActive(), now = 
   let until = 0;
   let type = '';
 
-  const cd = getCooldown(accountId, group, now);
+  const cd = getCooldown(accountId, group, now, model);
   if (cd && cd.until > until) {
     until = cd.until;
     type = cd.type;
@@ -241,12 +247,12 @@ function activeTasksOn(accountId, exceptKey = '') {
 }
 
 // 纯打分：挑智能分派最合适的号。
-export function rankAccountsForGroup({ accounts, group, current = '', warm = false, exceptKey = '', now = Date.now(), exclude = '' }) {
+export function rankAccountsForGroup({ accounts, group, model = group === '3p' ? 'claude' : 'gemini', current = '', warm = false, exceptKey = '', now = Date.now(), exclude = '' }) {
   const candidates = accounts.filter((a) => a.id !== exclude);
-  let pool = candidates.filter((a) => !accountBlock(a.id, group === '3p' ? 'claude' : 'gemini', { soft: seamlessActive(), now }));
+  let pool = candidates.filter((a) => !accountBlock(a.id, model, { soft: seamlessActive(), now }));
   let fallback = false;
   if (!pool.length) {
-    pool = candidates.filter((a) => !accountBlock(a.id, group === '3p' ? 'claude' : 'gemini', { soft: false, now }));
+    pool = candidates.filter((a) => !accountBlock(a.id, model, { soft: false, now }));
     fallback = true;
   }
   if (!pool.length) return [];
@@ -396,7 +402,7 @@ export async function pickForRequest({
       if (!seamlessActive()) return { accountId: cur, task, entry: null };
 
       await verifyCandidates(accounts.map((a) => a.id).filter((id) => id !== cur));
-      const rows = rankAccountsForGroup({ accounts, group, current: cur, warm, exceptKey: key, now, exclude: cur });
+      const rows = rankAccountsForGroup({ accounts, group, model: model || undefined, current: cur, warm, exceptKey: key, now, exclude: cur });
       if (!rows.length) return { accountId: cur, task, entry: null };
       const best = rows[0].id;
       task.acct = best;
@@ -411,7 +417,9 @@ export async function pickForRequest({
       return { accountId: best, task, entry };
     }
 
-    const rows = rankAccountsForGroup({ accounts, group, current: cur, warm, exceptKey: key, now });
+    if (warm && !accountBlock(cur, model, { soft: seamlessActive(), now })) return { accountId: cur, task, entry: null };
+
+    const rows = rankAccountsForGroup({ accounts, group, model: model || undefined, current: cur, warm, exceptKey: key, now });
     if (!rows.length) return { accountId: cur || curActive, task, entry: null };
     const best = rows[0].id;
     if (best === cur) return { accountId: cur, task, entry: null };
@@ -480,6 +488,23 @@ export async function pickForRequest({
   return { accountId: activeAccountId(), task: null, entry: sw };
 }
 
+/**
+ * 原号被瞬时限流或模型过载（额度没用完）：记一笔，回答要不要放弃它换号。
+ * 按会话各记各的：同号的别的会话一直在成功，不代表这一条能成功。成功过（noteServedOk）或决定换走就清掉，下次重新计时。
+ */
+export function shouldLeaveBusy(sid, accountId, model, now = Date.now()) {
+  const key = `${sid}|${accountId}|${model}`;
+  const prev = busySince.get(key);
+  const since = prev && now - prev.at < BUSY_FORGET_MS ? prev.since : now;
+  busySince.delete(key);
+  if (now - since >= BUSY_GIVE_UP_MS) return true;
+  busySince.set(key, { since, at: now });
+  if (busySince.size > 300) busySince.delete(busySince.keys().next().value);
+  return false;
+}
+
+export function noteServedOk(sid, accountId, model) { busySince.delete(`${sid}|${accountId}|${model}`); }
+
 // 上游撞墙（429 / 401 / 403 VALIDATION_REQUIRED）后记冷却并挑选替代号。
 export async function noteLimitHit(accountId, {
   kind = 'rate_limit',   // 'rate_limit' | 'capacity' | 'auth' | 'validation'
@@ -491,12 +516,15 @@ export async function noteLimitHit(accountId, {
   if (!accountId) return null;
   const now = Date.now();
   const group = groupOfModel(model);
-  const scope = (kind === 'auth' || kind === 'validation') ? 'all' : group;
+  // 过载是那个型号的事：智能分派各会话各绑各的号，用别的型号的不跟着挪。另两种策略共用一个号，按型号记会让
+  // 用不同型号的会话把它来回拉，每拉一次都丢缓存，所以按整组记
+  const scope = (kind === 'auth' || kind === 'validation') ? 'all' : kind === 'capacity' && smartActive() ? 'model=' + model : group;
   const fallbackMs = kind === 'auth' ? AUTH_COOLDOWN_MS
     : kind === 'validation' ? VALIDATION_COOLDOWN_MS
     : kind === 'capacity' ? CAPACITY_COOLDOWN_MS
     : GENERIC_COOLDOWN_MS;
-  const until = (kind === 'rate_limit' && resetAt && resetAt > now) ? resetAt : (now + fallbackMs);
+  const until = (kind === 'rate_limit' && resetAt && resetAt > now) ? resetAt
+    : Math.max(now + fallbackMs, kind === 'capacity' ? resetAt || 0 : 0);
   const reason = type || (kind === 'auth' ? 'auth' : kind === 'validation' ? 'validation' : kind === 'capacity' ? 'capacity' : (group === '3p' ? 'tp_5h' : 'gemini_5h'));
 
   const cdKey = `${accountId}:${scope}`;
@@ -516,7 +544,7 @@ export async function noteLimitHit(accountId, {
     if (!sid) return null;
     await verifyCandidates(accounts.map((a) => a.id).filter((id) => id !== accountId));
     const { key, task } = getOrCreateTask(sid, group, now);
-    const rows = rankAccountsForGroup({ accounts, group, current: '', warm: false, exceptKey: key, now, exclude: accountId });
+    const rows = rankAccountsForGroup({ accounts, group, model: model || undefined, current: '', warm: false, exceptKey: key, now, exclude: accountId });
     if (!rows.length) return null;
     const best = rows[0].id;
     task.acct = best;
@@ -546,6 +574,7 @@ export async function noteLimitHit(accountId, {
 export function routerStatus() {
   const now = Date.now();
   const blocks = {};
+  // 只挡住单个型号的冷却不列：这个号对别的型号照常可用，标成受限会误导
   for (const a of listAccounts()) {
     const gBlk = accountBlock(a.id, 'gemini', { soft: false, now });
     const tBlk = accountBlock(a.id, 'claude', { soft: false, now });
@@ -583,6 +612,7 @@ export function _resetRouterForTest() {
   clearTimeout(persistTimer);
   persistTimer = null;
   cooldown.clear();
+  busySince.clear();
   tasks.clear();
   innerSidMap.clear();
   sessionLabels.clear();

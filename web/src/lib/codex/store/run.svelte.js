@@ -26,6 +26,7 @@ import { prewarmUsed } from './warm.js';
 import { noteRunEvent, requestSync, resync, syncRuns } from './sync.js';
 import { pickAccount } from '../thread/words.js';
 import { codexPresets } from '../promptPresets.svelte.js';
+import { newbornOf } from '../../collab/newborn.svelte.js';
 
 /** 正在跑的：线程对象 -> { handle, turn, pending, budget, lastAt } */
 const runs = new Map();
@@ -343,6 +344,7 @@ function openTurn(msg, attachments, continues = '') {
     // 生效的速度档（'standard' / 'fast' / 'ultrafast'）：服务端按号池（fast → priority）/ 模型中心（型号名后缀）各自落地
     codexServiceTier: inherit ? undefined : speedOf(),
     codexProjectId: isNew ? th.projectId : undefined,
+    collabGroup: (isNew && newbornOf('codex')) || undefined,   // 在工作组里新建的
     codexPromptPreset: (isNew && codexPresets.draftPreset()) || undefined,
     codexApproval: perm.approval,
     codexSandbox: perm.sandbox,

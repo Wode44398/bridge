@@ -547,6 +547,8 @@ function normalizeToolRecord(src, tid, nowMs = null) {
     ...(src.diffStat ? { diffStat: src.diffStat } : {}),
     // 自带生图的成品（子代理回报时由 background 事件带来）：{ state, files }
     media: src.media || null,
+    // agy 看过、听过的媒体（lib/agy/seen.js）：做完后由服务端另补一条 tool-update 带来
+    ...(Array.isArray(src.seen) && src.seen.length ? { seen: src.seen } : {}),
     startedAt,
     completedAt,
     durationMs,
@@ -617,6 +619,7 @@ export function applyAgyStreamEvent(turn, ev) {
       if (src.output) tool.output = src.output;
       if (src.exitCode !== null && src.exitCode !== undefined) tool.exitCode = src.exitCode;
       if (Array.isArray(src.diffs) && src.diffs.length) tool.diffs = [...src.diffs];
+      if (Array.isArray(src.seen) && src.seen.length) tool.seen = src.seen;
     }
     return turn;
   }

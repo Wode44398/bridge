@@ -524,7 +524,7 @@
     {#if collabHost.h && collabOpen && collabSpace}
       <!-- 协作芯片点开的卡：挂在这一层（相对定位、不裁切），从芯片上长出来 -->
       {@const H = collabHost.h}
-      <H.CollabPop anchor={collabChip} agent="dimensio" sessionId={pane.chat.id ?? ""} space={collabSpace} dark={collabDark()} onopen={openOwnSession} onclose={() => (collabOpen = false)} />
+      <H.CollabPop anchor={collabChip} agent="dimensio" sessionId={pane.chat.id ?? ""} newborn={pane.chat.group} space={collabSpace} dark={collabDark()} onopen={openOwnSession} onclose={() => (collabOpen = false)} />
     {/if}
 
     <div
@@ -597,7 +597,7 @@
             {#if collabHost.h && collabSpace}
               <!-- 协作芯片（不是协作空间、协作功能没开时宿主的组件不产生节点） -->
               {@const H = collabHost.h}
-              <span class="ctl collab"><H.CollabChip agent="dimensio" sessionId={pane.chat.id ?? ""} space={collabSpace} open={collabOpen} dark={collabDark()} bind:el={collabChip} ontoggle={toggleCollab} /></span>
+              <span class="ctl collab"><H.CollabChip agent="dimensio" sessionId={pane.chat.id ?? ""} newborn={pane.chat.group} space={collabSpace} open={collabOpen} dark={collabDark()} bind:el={collabChip} ontoggle={toggleCollab} /></span>
             {/if}
             <ComposerExtras {hasText} {coarse} onfilled={() => ta?.focus()} />
             <SendButton

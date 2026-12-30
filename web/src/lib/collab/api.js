@@ -53,7 +53,7 @@ export const pauseGroup = (group) => api.post('/api/collab/group/pause', { group
 /** 全组继续 → { ok, group, members: [{ ref, name, ok, reason? }], idle: [没叫起来的名字] }。没有暂停着回 409。 */
 export const resumeGroup = (group) => api.post('/api/collab/group/resume', { group });
 /** 已有会话入组 / 退组：session = '<agent>:<会话 id>' → { ok, group }。 */
-export const setGroupMember = (group, session, on) => api.post('/api/collab/group/member', { group, session, on: !!on });
+export const setGroupMember = (group, session, on, fresh = false) => api.post('/api/collab/group/member', { group, session, on: !!on, ...(fresh ? { fresh: true } : {}) });
 /** 接任：{ group, to: '<agent>:<sid>' } → { ok, group, moved, notified }。 */
 export const handoverGroup = (body) => api.post('/api/collab/group/handover', body);
 /** 把一个会话移出会话树：id = 子会话 id（不用带是哪一家）→ { ok }。只摘掉它挂在谁下面，会话本身与它名下的不动；不在树里回 404。 */

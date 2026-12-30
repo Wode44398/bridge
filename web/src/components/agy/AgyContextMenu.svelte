@@ -26,6 +26,7 @@
     width = 236,
     headPeers = null,
     headBusy = [],
+    headIcon = 'folder',
     onClose,
   } = $props();
 
@@ -325,7 +326,7 @@
         {#if headPeers?.length}
           <AgyPeerDuo peers={headPeers} busy={headBusy} size={20} cut="var(--ag-pop-bg)" />
         {:else}
-          <span class="msr4 ctx-head-ico" aria-hidden="true">folder</span>
+          <span class="msr4 ctx-head-ico" aria-hidden="true">{headIcon}</span>
         {/if}
         <span class="ctx-head-tx">
           <span class="ctx-head-name">{title}</span>

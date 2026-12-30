@@ -14,6 +14,7 @@ import { spareRuns, sleep, warmRuns, warmStat, closeWarm } from './warm.mjs';
 // 同会话上一轮让不出来——这些都在这里收场，返回 true；返回 false = 照常冷起。
 export async function admitTurn(plan, req, res) {
   const {
+    ownSid,
     message, sessionId, model, attachments, source, origin, limitResume, restartResume, netResume, ctx, family, snap, isSpare, selfPaid, pick, permPolicy, turnPerm, billTo,
     pIn, warmSig, sigDiff, chatPrefs, limitReplay, pageChat, background, turnClient, effortOpts, compact,
   } = plan;
@@ -42,7 +43,8 @@ export async function admitTurn(plan, req, res) {
   // 参数不一致就关掉它（它还没有 transcript，不必等它退干净），照常冷起。
   // 派生的子会话不碰预热进程：它的提示词带子会话身份，签名必然对不上，碰了只会白白关掉用户刚预热好的那个。
   // 后台会话也不碰：预热是给用户下一条消息留的，何况预热那一轮不知道自己要开成后台。
-  if (!sessionId && !isSpare && !snap && !family && !background) {
+  // 在工作组里新建的会话 id 已经定好并入了组（ownSid 有值），预热进程有它自己的 id，接过去就对不上了。
+  if (!ownSid && !isSpare && !snap && !family && !background) {
     const sp = spareRuns.get(ctx.key);
     if (sp) {
       if (sp.sig === warmSig && await sp.take({ res, message, attachments, pin: pIn, source, model, effortOpts, chatPrefs, origin, client: turnClient, permMode: turnPerm.mode, limitReplay, pick })) { handedTurn(req, sessionId, 'spare'); return true; }

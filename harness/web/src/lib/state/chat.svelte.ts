@@ -124,6 +124,8 @@ export class Chat {
   readRoots = $state<string[]>([]);
   // 项目对话（server/project-mode.ts）：新对话发第一条之前可以选「项目」形态，之后跟着会话记录走、不再变
   shape = $state<"" | "project">("");
+  // 在 bridge 的工作组里新建的：会话 id 到了就进这个组（settleGroup），之后清空
+  group = $state("");
   // U2（X36 第二步）：还没送达的插话（输入框上方的待送达托盘）
   pendingSteers = $state<tl.PendingSteer[]>([]);
   lastSeenAt = Date.now(); // LRU 淘汰用（终态缓存按最近浏览排序）

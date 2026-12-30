@@ -45,7 +45,7 @@ function setup({ withRecent = false } = {}) {
 }
 
 test('S10：collabV 为 5', () => {
-  assert.equal(COLLAB_V, 5);
+  assert.equal(COLLAB_V, 6);
 });
 
 test('S2 recordStep：默认文案换成「思考中」「生成回复」；meta 规整（act 认不出按 other、obj 压空白截 120）；不给 meta 不带字段', () => {

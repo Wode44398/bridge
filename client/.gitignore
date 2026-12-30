@@ -1,0 +1,19 @@
+# 构建产物：staging 几百 MB，安装包上百 MB，都能重新生成。
+dist/
+# 便携 Node / Electron 的下载缓存（fetch-node.ps1 / fetch-electron.ps1），百来 MB，重跑会重下。
+build/.cache/
+
+# 主机侧运行数据：设备令牌哈希、配对码、转发日志。绝不入库。
+host/relay.json
+host/devices.json
+host/devices.json.tmp
+host/relay-server.vbs
+host/logs/
+
+# 客户端配置在 %LOCALAPPDATA%\bridge-client，本目录不该出现它，
+# 但开发时 BRIDGE_CLIENT_HOME 可能指到这儿。
+data/
+config/
+
+# 发版镜像的 OSS 密钥（build\publish-mirror.mjs 读它）。绝不入库。
+build/mirror-secret.json

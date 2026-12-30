@@ -402,3 +402,56 @@ test('最后一个组员走了，但组里写过东西、归档过、暂停着�
     assert.equal(recordById(ctx, g).history.at(-1).before, `-claude:${A}`, what);
   }
 });
+
+test('组内新建：id 一定下来就入组，不要求记录已落盘；目录不在这个空间里进不了、经总线说明，会话不受影响', async () => {
+  const { busTap } = await import('../../runtime/bus.mjs');
+  const seen = [];
+  const off = busTap((key, o) => { if (key === ctx.key && (o.type === 'family' || o.type === 'collab.joinFailed')) seen.push(o); });
+  const g = gid();
+  assert.equal(await G.joinNewborn(ctx, g, 'claude', X, { cwd: space }), true);
+  const m = G.groupById(ctx, g).members.find((x) => x.sessionId === X);
+  assert.equal(m.via, 'joined');
+  assert.equal(F.familyLink(ctx, X).parent, P);
+  assert.deepEqual([seen[0].type, seen[0].child], ['family', X]);
+  assert.equal(await G.joinNewborn(ctx, g, 'claude', OUT, { cwd: root }), false);
+  assert.equal(seen.at(-1).type, 'collab.joinFailed');
+  assert.equal(F.familyLink(ctx, OUT), null);
+  // 这一轮收了：会话文件在就留着，没有才摘掉
+  const dir = path.join(root, 'projects', 'p'); mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, X + '.jsonl'), '{}');
+  G.dropUnborn(ctx, g, 'claude', X);
+  assert.equal(F.familyLink(ctx, X).parent, P);
+  assert.equal(G.stillIn(ctx, g, 'claude', X), g);
+  rmSync(path.join(dir, X + '.jsonl'));
+  G.dropUnborn(ctx, g, 'claude', X);
+  assert.equal(F.familyLink(ctx, X), null);
+  assert.equal(G.stillIn(ctx, g, 'claude', X), '');
+  assert.equal(seen.at(-1).type, 'collab.joinFailed');
+  if (typeof off === 'function') off();
+});
+
+test('组内新建：只认新会话带的组号；收件箱在自己那边的那一家先在它那边记上，没记成就不入组', async () => {
+  assert.equal(G.wantedGroup({ collabGroup: 'grp_12345678' }, null), 'grp_12345678');
+  assert.equal(G.wantedGroup({ collabGroup: 'grp_12345678' }, P), '');
+  assert.equal(G.wantedGroup({ collabGroup: '../x' }, null), '');
+  assert.match(G.newbornLine('grp_12345678'), /grp_12345678/);
+  const { registerCollabDriver } = await import('../drivers.mjs');
+  const asked = [];
+  let ok = true;
+  registerCollabDriver({ agent: 'dimensio', label: 'dimensio', caps: { ownInbox: true, idRe: /^[a-z0-9-]{8,}$/ }, live: () => [], projects: () => [], available: () => true, state: () => 'idle', title: () => '',
+    adopt: async (_c, o) => { asked.push(o); return ok ? { ok: true } : { ok: false, reason: '版本过旧' }; } });
+  const g = gid();
+  assert.equal(await G.joinNewborn(ctx, g, 'dimensio', 'dim-sess-01', { cwd: space }), true);
+  assert.deepEqual([asked[0].on, asked[0].child, asked[0].parent, asked[0].parentAgent], [true, 'dim-sess-01', P, 'claude']);
+  await assert.rejects(G.joinGroup(ctx, g, 'dimensio:dim-sess-02', {}, { exists: () => true }), { status: 400 }, '已有的会话照旧不收');
+  G.leaveGroup(ctx, g, 'dimensio:dim-sess-01');
+  assert.deepEqual([asked.at(-1).on, asked.at(-1).child], [false, 'dim-sess-01']);
+  // 移出会话树也要告诉它那边
+  await G.joinNewborn(ctx, g, 'dimensio', 'dim-sess-04', { cwd: space });
+  F.removeFromTree(ctx, 'dim-sess-04');
+  assert.deepEqual([asked.at(-1).on, asked.at(-1).child], [false, 'dim-sess-04']);
+  ok = false;
+  assert.equal(await G.joinNewborn(ctx, g, 'dimensio', 'dim-sess-03', { cwd: space }), false);
+  assert.equal(F.familyLink(ctx, 'dim-sess-03'), null);
+  assert.deepEqual([asked.at(-1).on, asked.at(-1).child], [false, 'dim-sess-03'], '没答复的撤掉，免得只剩那边单边有');
+});

@@ -9,9 +9,11 @@
   import { classifyToolKind } from '../../lib/agy/logic.js';
   import { agy } from '../../lib/agy/store.svelte.js';
   import { summarizeSteps, toolIsRunning } from '../../lib/agy/step-summary.js';
+  import { seenOfTools } from '../../lib/agy/seen.js';
   import { t, tr } from '../../lib/i18n.js';
   import ToolCard from './ToolCard.svelte';
   import AgyRoll from './AgyRoll.svelte';
+  import AgySeenThumbs from './AgySeenThumbs.svelte';
 
   // items: [{ bi, blk }]；msg：所属助手消息（取 toolsById / 流式状态）
   const { items, msg, sessionId = '' } = $props();
@@ -61,6 +63,8 @@
 
   const toolIds = $derived(resolved.filter((it) => it.blk.type === 'tool').map((it) => it.blk.toolCallId || it.tool?.toolCallId).filter(Boolean).join(' '));
   const summary = $derived(summarizeSteps(resolved, { sessionCwd: agy.cwd }));
+  // 这一段看过、听过的：折着时也在汇总行尾露出最新几张
+  const seen = $derived(seenOfTools(resolved.map((it) => it.tool).filter(Boolean), sessionId));
   const anyFailed = $derived(summary.pieces.some((p) => p.isError));
 
   let open = $state(false);
@@ -123,6 +127,7 @@
     data-agy-group-tools={toolIds}
     data-open={open ? '1' : '0'}
   >
+    <div class="agy-sg-line">
     <button type="button" class="agy-sg-head" aria-expanded={open} onclick={() => { open = !open; }}>
       <span class="sg-ico" aria-hidden="true">
         {#if running}
@@ -155,6 +160,8 @@
         <span class="msr sg-chev" aria-hidden="true">expand_more</span>
       </span>
     </button>
+    <AgySeenThumbs items={seen} />
+    </div>
     {#if mounted}
       <div class="agy-sg-fold" class:expanded inert={!open}>
         <div class="agy-sg-clip">
@@ -182,8 +189,10 @@
 
   /* —— 折叠汇总头：和单行步骤同高同排版，右侧步数 + 箭头 —— */
   .agy-sgroup { display: flex; flex-direction: column; margin: 0 -8px; min-width: 0; }
+  .agy-sg-line { display: flex; align-items: center; gap: 4px; min-width: 0; }
+  .agy-sg-line > :global(.seen) { margin-inline-end: 8px; }
   .agy-sg-head {
-    width: 100%;
+    flex: 1;
     display: flex;
     align-items: center;
     gap: 9px;

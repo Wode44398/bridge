@@ -40,7 +40,7 @@
   import SideGroups from '../../collab/inpage/SideGroups.svelte';
   import SpaceBadge from '../../collab/inpage/SpaceBadge.svelte';
   import AwayTag from '../../collab/inpage/AwayTag.svelte';
-  import { groupMenuItems } from '../../../lib/collab/groupActs.svelte.js';   // 会话菜单里的工作组几项（四个分页共用的判断）
+  import { groupMenuItems, groupHeadItems } from '../../../lib/collab/groupActs.svelte.js';   // 会话菜单里的工作组几项（四个分页共用的判断）
 
   const pc = usePage();
   const dark = $derived(ui.theme !== 'light');
@@ -52,18 +52,26 @@
   }
   // 块里本页的会话：长按 / 右键在那一点打开侧栏现有的会话菜单（收藏、重命名、归档、删除……）
   function menuFromBlock(target, at) {
-    if (!target || !target.mine || !target.sessionId || !pc.sessions.some((s) => s.id === target.sessionId)) return;
+    if (!target || !target.mine || !target.sessionId) return;
+    // 规划者那条会话还没翻到（不在已取的列表里）：头行仍然出组菜单
+    const known = pc.sessions.some((s) => s.id === target.sessionId);
+    if (!known && !(target.gid && groupHeadItems('claude', target.gid, createIn()).length)) return;
     const x = at?.x ?? 0, y = at?.y ?? 0;
-    openMenu({ type: 'contextmenu', clientX: x, clientY: y, currentTarget: at?.el || null, preventDefault() {}, stopPropagation() {} }, 'session', target.sessionId);
+    openMenu({ type: 'contextmenu', clientX: x, clientY: y, currentTarget: at?.el || null, preventDefault() {}, stopPropagation() {} }, known ? 'session' : 'group', known ? target.sessionId : target.gid);
   }
   // 块里本页的会话：同普通会话行一样能拖去引用（鼠标 HTML5 拖拽 / 手指长按拿起），别的会话也能拖到它上面引用进它；
   // 手指原地按住再松手 = 块交来的那张菜单。
   // 别家的行（target.mine 为假，比如块里的一条 Antigravity 会话）：只当拖源——拖进本页输入栏 / 松在本页另一条会话上
   // ＝引用那段对话（落点在 ClaudePage 的 claudeDrop / sessionDrop 与落点层、sideDnd 的 onRowDrop）。别把它的 id 当成 Claude 的会话去配本页的拖法。
-  // 挂在 Claude 会话名下的，右键 / 手指原地松手出「移出会话树」（同 peerRow）；规划者那一行、挂在别家会话名下的不出菜单
+  // 挂在 Claude 会话名下的，右键 / 手指原地松手出「移出会话树」（同 peerRow）；规划者那一行（组块的头）出组菜单；挂在别家会话名下的不出菜单
   function dndFromBlock(target) {
     if (!target?.sessionId) return null;
     if (!target.mine) {
+      if (target.gid) {
+        const at = (f) => { if (groupHeadItems('claude', target.gid, createIn()).length) openMenu(f, 'group', target.gid); };
+        const d = foreignRowDnd(target, { mouse: pc.mouseDnd, onMenu: (f) => at({ clientX: f.x, clientY: f.y }) });
+        return d ? { ...d, oncontextmenu: (e) => { if (groupHeadItems('claude', target.gid, createIn()).length) rowCtx(e, 'group', target.gid); } } : d;
+      }
       const linked = peerFamily.links.some((l) => l.child === target.sessionId && l.agent === target.agent);
       const d = foreignRowDnd(target, { mouse: pc.mouseDnd, onMenu: linked ? (f) => openMenu({ clientX: f.x, clientY: f.y }, 'peer', target.sessionId) : null });
       return d && linked ? { ...d, oncontextmenu: (e) => rowCtx(e, 'peer', target.sessionId) } : d;
@@ -81,13 +89,14 @@
     };
   }
   // 会话菜单里工作组的几项：全组暂停 / 继续、退出、加入。只在菜单开着时问（它读页内视图，常驻地读会让侧栏跟着每次总线事件重算）
+  const createIn = (prefer = null) => ({ folders: pc.realProjects.map((p) => ({ id: p.id, path: p.path })), prefer, open: (f, gid) => pc.newInWorkGroup(f.id, gid), mark: () => {} });
   let groupPick = $state(false);
   $effect(() => { void pc.menuFor; groupPick = false; });
   function groupItemsOf(s) {
     if (!s || isQuickSession(s)) return [];
     const p = pc.projects.find((x) => x.id === s.projectId);
     return groupMenuItems('claude', { id: s.id, folder: { id: s.projectId || undefined, path: p?.path }, parent: !!s.parentId || !!pc.peerOpener(s.id) },
-      { picking: groupPick, onpick: () => { groupPick = !groupPick; } });
+      { picking: groupPick, onpick: () => { groupPick = !groupPick; }, create: createIn({ id: s.projectId || undefined, path: p?.path }) });
   }
   async function runGroupItem(it) { if ((await it.run()) && it.moves) pc.refreshSessions(); }
   const runWsAction = (wa, p) => { closeMenu(); if (p?.path) runWorkspaceAction('claude', { plugin: wa.plugin, id: wa.id, path: p.path, projectId: p.id }); };
@@ -459,6 +468,10 @@
       {:else if pc.menuFor.kind === 'archived'}
         <button role="menuitem" onclick={() => doUnarchive(pc.menuFor.id)}><span class="ic mi">&#xe008;</span>{t('取消归档')}</button>
         <button class="danger" role="menuitem" data-mm-stay={pc.delConfirm ? undefined : ''} onclick={() => (pc.delConfirm ? doDelete(pc.menuFor.id) : (pc.delConfirm = true))}><span class="ic mi">&#xe101;</span>{pc.delConfirm ? tc('claude', '确认删除') : t('删除')}</button>
+      {:else if pc.menuFor.kind === 'group'}
+        {#each groupHeadItems('claude', pc.menuFor.id, createIn()) as it (it.key)}
+          <button role="menuitem" disabled={it.busy} onclick={() => { closeMenu(); it.run(); }}><span class="ic plg-ic" aria-hidden="true">{@html it.svg}</span><span class="plg-lab">{it.label}</span></button>
+        {/each}
       {:else if pc.menuFor.kind === 'peer'}
         <button role="menuitem" onclick={() => doRemovePeer(pc.menuFor.id)}><span class="ic plg-ic" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M13 12.5H8a2.8 2.8 0 0 1-2.8-2.8V3.5M2.7 6l2.5-2.5L7.7 6"/></svg></span><span class="plg-lab">{t('移出会话树')}</span></button>
       {:else}

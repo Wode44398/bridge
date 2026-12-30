@@ -1,12 +1,19 @@
 <script>
-  // 工具调用（11-18 翻新为单行步骤）：语义图标 + 动词 + 对象，点开看命令输出、文件位置与行级 diff。
+  // 工具调用（单行步骤）：语义图标 + 动词 + 对象，行尾是 agy 这一步看过、听过的内容的小图；点开看内容本身、命令输出、文件与行级 diff。
+  // 文件：点 = 预览，右键 / 长按 = 菜单（在文件面板中显示、复制路径）。
   import { classifyToolKind, clippedOutput, diffStatOf, toolDiffLines } from '../../lib/agy/logic.js';
   import { relativeToWorkspace } from '../../lib/agy/workspace-logic.js';
   import { agy, locateAgyFileInWorkspace } from '../../lib/agy/store.svelte.js';
   import { loadAgyToolFull } from '../../lib/agy/history.svelte.js';
-  import { openPreview } from '../../lib/preview.svelte.js';
+  import { iconKindOf } from '../../lib/fileKinds.js';
+  import { longPress } from '../../lib/longPress.js';
+  import { ATT_ICON, attLook } from '../../lib/agy/attach-look.js';
+  import { mediaSaysAll, rangeOf, seenItems } from '../../lib/agy/seen.js';
+  import { openFileMenu, openStepFile } from '../../lib/agy/seen-open.svelte.js';
   import { showToast } from '../../lib/toast.svelte.js';
   import { t, tr } from '../../lib/i18n.js';
+  import AgySeenThumbs from './AgySeenThumbs.svelte';
+  import AgySeenBody from './AgySeenBody.svelte';
 
   // msg：所属消息，取完整内容时要用它在整条会话里的位置
   const { tool, msg = null, sessionId = '' } = $props();
@@ -53,11 +60,18 @@
     delete a.toolSummary;
     return a;
   });
-  const showArgs = $derived(!tool.command && Object.keys(shownArgs).length > 0);
+  const seen = $derived(seenItems(tool, sessionId));
+  const plain = $derived(mediaSaysAll(tool, seen));
+  const range = $derived(seen.length ? rangeOf(tool) : '');
+  // 内容已经摆出来的，标题行写着文件名、右键能定位，下面不再重复一枚文件条
+  const showLocs = $derived(rawDiffs.length === 0 && tool.locations?.length > 0 && !(plain && !seen[0].raw));
+  const showArgs = $derived(!plain && !tool.command && Object.keys(shownArgs).length > 0);
+  const showOutput = $derived(!plain && Boolean(tool.output));
   const argsText = $derived(showArgs ? JSON.stringify(shownArgs, null, 2) : '');
 
   const hasDetail = $derived(Boolean(
-    tool.command
+    seen.length
+    || tool.command
     || tool.output
     || tool.clipped
     || rawDiffs.length > 0
@@ -73,6 +87,11 @@
     return parts.length > 3 ? parts.slice(-3).join('/') : String(filePath || '');
   }
 
+  // 搜索这类工具的位置常是文件夹：没有扩展名、也不是认得的文件名就当文件夹，点了直接在文件面板里打开
+  const isFolder = (p) => { const n = p.split(/[\\/]/).filter(Boolean).pop() || ''; return meta.category === 'search' && !/\.[^.\s]{1,8}$/.test(n) && iconKindOf(n) === 'file'; };
+  const fileMenuOf = (p) => ({ onTrigger: (at) => openFileMenu({ kind: 'file', path: p, sid: sessionId, folder: isFolder(p) }, at) });
+  const glyphOf = (p) => ATT_ICON[attLook({ path: p, kind: isFolder(p) ? 'folder' : '' }).glyph] || 'draft';
+
   function locatePath(filePath, ev) {
     ev?.stopPropagation?.();
     if (!filePath) return;
@@ -81,15 +100,7 @@
 
   function previewPath(filePath, ev) {
     ev?.stopPropagation?.();
-    if (!filePath) return;
-    const baseName = String(filePath).split(/[\\/]/).pop() || filePath;
-    if (locateAgyFileInWorkspace(filePath, { openFile: true })) return;
-    openPreview({
-      origin: 'agy',
-      id: sessionId,
-      path: filePath,
-      name: baseName,
-    });
+    openStepFile(filePath, sessionId);
   }
 </script>
 
@@ -101,6 +112,7 @@
   class:failed={isFailed}
   data-agy-tool={tool.toolCallId || undefined}
 >
+  <div class="agy-tool-line">
   <button
     type="button"
     class="agy-tool-head"
@@ -121,7 +133,7 @@
     </span>
 
     <span class="agy-tool-verb">{meta.verb}</span>
-    <span class="agy-tool-sum">{tr(meta.summary)}</span>
+    <span class="agy-tool-sum">{tr(meta.summary)}{#if range}<span class="agy-tool-range">{range}</span>{/if}</span>
 
     {#if tool.approvalState === 'allowed'}
       <span class="agy-approval-badge allowed">{t('已允许')}</span>
@@ -150,6 +162,8 @@
       </span>
     {/if}
   </button>
+  <AgySeenThumbs items={seen} />
+  </div>
 
   {#if tool.approvalNote}
     <div class="agy-tool-note sel-text">{tr(tool.approvalNote)}</div>
@@ -157,35 +171,27 @@
 
   {#if expanded && hasDetail}
     <div class="agy-tool-body">
-      {#if Array.isArray(tool.locations) && tool.locations.length > 0 && rawDiffs.length === 0}
+      {#if showLocs}
         <div class="agy-tool-locs">
           {#each tool.locations as loc, li (locPathOf(loc) || li)}
             {@const lp = locPathOf(loc)}
             {#if lp}
-              <div class="agy-loc-group">
-                <button
-                  type="button"
-                  class="agy-loc-chip"
-                  onclick={(ev) => locatePath(lp, ev)}
-                  title={t('在文件面板中定位：{path}', { path: lp })}
-                >
-                  <span class="msr">folder_open</span>
-                  <span class="agy-loc-txt">{lp.split(/[\\/]/).slice(-2).join('/')}{loc?.line ? `:${loc.line}` : ''}</span>
-                </button>
-                <button
-                  type="button"
-                  class="agy-loc-pv"
-                  onclick={(ev) => previewPath(lp, ev)}
-                  title={t('预览')}
-                  aria-label={t('预览')}
-                >
-                  <span class="msr">open_in_new</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                class="agy-loc-chip"
+                use:longPress={fileMenuOf(lp)}
+                onclick={(ev) => (isFolder(lp) ? locatePath(lp, ev) : previewPath(lp, ev))}
+                title={lp}
+              >
+                <span class="msr4">{glyphOf(lp)}</span>
+                <span class="agy-loc-txt">{lp.split(/[\\/]/).slice(-2).join('/')}{loc?.line ? `:${loc.line}` : ''}</span>
+              </button>
             {/if}
           {/each}
         </div>
       {/if}
+
+      <AgySeenBody items={seen} />
 
       {#if tool.command}
         <div class="agy-cmd-box sel-text">
@@ -194,11 +200,11 @@
         </div>
       {/if}
 
-      {#if showArgs && tool.output}
+      {#if showArgs && showOutput}
         <pre class="agy-tool-out sel-text">{argsText}</pre>
       {/if}
 
-      {#if tool.output}
+      {#if showOutput}
         <pre class="agy-tool-out sel-text" class:err={isFailed}>{clippedOutput(tool)}</pre>
       {/if}
 
@@ -210,6 +216,7 @@
                 <button
                   type="button"
                   class="agy-diff-path"
+                  use:longPress={fileMenuOf(d.path)}
                   onclick={(ev) => locatePath(d.path, ev)}
                   title={t('在文件面板中定位：{path}', { path: d.path })}
                 >
@@ -239,7 +246,7 @@
             </div>
           </div>
         {/each}
-      {:else if showArgs && !tool.output}
+      {:else if showArgs && !showOutput}
         <pre class="agy-tool-out sel-text">{argsText}</pre>
       {/if}
 
@@ -260,8 +267,11 @@
   .agy-tool { border-radius: 8px; }
   .agy-tool.open { background: var(--ag-surface-1); }
 
+  /* 小图条和折叠头并排，不放进按钮里（它自己有点击和右键） */
+  .agy-tool-line { display: flex; align-items: center; gap: 4px; min-width: 0; }
+  .agy-tool-line > :global(.seen) { margin-inline-end: 8px; }
   .agy-tool-head {
-    width: 100%;
+    flex: 1;
     display: flex;
     align-items: center;
     gap: 9px;
@@ -313,6 +323,8 @@
     color: var(--ag-on-faint);
   }
 
+  .agy-tool-range { margin-inline-start: 10px; }
+
   .agy-cancel-badge,
   .agy-approval-badge {
     flex: none;
@@ -363,15 +375,7 @@
     padding: 2px 10px 10px 34px;
     min-width: 0;
   }
-  .agy-tool-locs { display: flex; flex-wrap: wrap; gap: 4px; }
-  .agy-loc-group {
-    display: inline-flex;
-    align-items: center;
-    border-radius: 7px;
-    background: var(--ag-surface-2);
-    min-width: 0;
-    max-width: 100%;
-  }
+  .agy-tool-locs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
   .agy-loc-chip {
     display: inline-flex;
     align-items: center;
@@ -379,29 +383,21 @@
     height: 26px;
     padding: 0 8px;
     border-radius: 7px;
+    background: var(--ag-surface-2);
     font-size: 12px;
     color: var(--ag-on-sub);
     min-width: 0;
+    max-width: 100%;
+    -webkit-touch-callout: none;
   }
-  .agy-loc-chip:hover { color: var(--ag-on); }
-  .agy-loc-chip .msr { font-size: 14px; color: var(--ag-on-faint); }
+  .agy-loc-chip:hover { background: linear-gradient(var(--ag-hover), var(--ag-hover)), var(--ag-surface-2); color: var(--ag-on); }
+  .agy-loc-chip .msr4 { font-size: 15px; color: var(--ag-on-faint); }
   .agy-loc-txt {
     font-family: var(--ag-mono);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .agy-loc-pv {
-    width: 26px;
-    height: 26px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--ag-on-faint);
-    flex: none;
-  }
-  .agy-loc-pv:hover { color: var(--ag-on); }
-  .agy-loc-pv .msr { font-size: 14px; }
 
   .agy-cmd-box {
     display: flex;
@@ -532,6 +528,7 @@
     .agy-tool-note { padding-left: 10px; }
   }
   :global(.agy-root.ag-touch) .agy-tool-head { height: 40px; font-size: 15px; }
+  :global(.agy-root.ag-touch) .agy-loc-chip { height: 36px; padding: 0 11px; font-size: 13px; }
   :global(.agy-root.ag-touch) .agy-tool-full { min-height: 40px; font-size: 13px; }
   :global(.agy-root.ag-touch) .agy-tool-status .msr4 { font-size: 19px; }
   :global(.agy-root.ag-touch) .agy-tool-sum { font-size: 13.5px; }

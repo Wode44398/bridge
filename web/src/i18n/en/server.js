@@ -825,6 +825,22 @@ export default {
   '计划待批准': 'Plan awaiting approval',
 
   // ——— 手机端「有新版本」说明（src/config/versions.mjs APP_RELEASE_NOTES，每次出包会换，换了就回退中文原文）———
+  'Antigravity 减少不必要的账号切换':
+    'Antigravity switches accounts less often',
+  '① Antigravity 号池遇到瞬时限流或模型过载时，先在原账号上重试，不再立即切换账号；额度用尽时仍会自动切换。② 智能分派下，对话停顿一小时以内继续使用原账号，保留已有缓存，减少额度消耗。':
+    '① The Antigravity account pool now retries brief rate limits and model overload on the same account instead of switching right away. Accounts still switch automatically when quota runs out. ② With smart routing, a conversation paused for up to an hour stays on its account, keeping its cache and using less quota.',
+  '工作组：可在组内直接新建会话':
+    'Work groups: start a new session in a group',
+  '① 侧栏里右键工作组的头行或组内会话（手机长按），菜单新增「新建组内会话」：右侧直接打开空白对话，发出第一条消息后自动加入该工作组，Claude、Antigravity、Codex、dimensio 四个分页均支持；② 空白对话的协作芯片会写明将加入哪个工作组；③ 规划者属于其他 agent 的工作组，头行现在也有右键菜单，可暂停或继续全组。':
+    '① Right-click a work group header or a session in it (long-press on phones) and choose “New session in group”: a blank conversation opens and joins the group once you send the first message, on the Claude, Antigravity, Codex and dimensio pages; ② the collaboration chip on the blank conversation shows which group it will join; ③ groups planned by another agent now have a header menu too, with pause and resume.',
+  'Antigravity：重新打开运行中的会话不再显示为已完成':
+    'Antigravity: reopening a running conversation no longer shows it as finished',
+  '修复 Antigravity 会话仍在运行时，重新打开后显示为上一轮已完成、刚发送的消息与后续步骤看不到的问题。①连接中断时保持运行状态并自动重试，恢复后接回当前进度；②点击正在运行的会话不再中断实时显示。':
+    'Fixed reopening a running Antigravity conversation showing the previous turn as finished, with the message just sent and later steps missing. ① When the connection drops, the conversation stays marked as running, retries automatically and picks up the current progress once reconnected; ② clicking a conversation that is already running no longer interrupts its live output.',
+  'Antigravity：直接预览看过、听过的内容，右键跳到文件位置':
+    'Antigravity: preview what it saw and heard, and jump to the file',
+  'Antigravity 分页可以直接查看它看过、听过的内容：① 读取图片、视频、音频和截图的步骤，行尾显示小图，鼠标悬停可放大；步骤折叠时，汇总行也显示最近几张。② 展开步骤后直接显示内容：图片和视频点击即可在查看器中打开，图片可左右切换；音频可就地播放。只查看了其中一段时，会标出起止时间。③ 右键（手机为长按）可选择预览、在文件面板中显示、复制路径、下载；「在文件面板中显示」会跳到文件所在的文件夹，不在当前工作空间中的文件同样支持。④ 右侧「活动」面板和子代理的执行记录同样支持。以前的对话重新打开后也能查看。':
+    'You can now see and hear what Antigravity looked at: (1) Steps that read images, videos, audio, or take screenshots show thumbnails at the end of the row; hover to enlarge. When steps are collapsed, the summary row shows the latest ones. (2) Expanding a step shows the content itself: click an image or video to open it in the viewer and flip through images; audio plays in place. If only part of a file was viewed, the time range is shown. (3) Right-click (or long-press on a phone) to preview, reveal in Files, copy the path, or download. Reveal in Files jumps to the folder that contains the file, even outside the current workspace. (4) The Activity panel and subagent transcripts work the same way, and earlier chats show this content when you reopen them.',
   '临时对话不再从侧栏消失':
     'Temporary chats no longer disappear from the sidebar',
   '修复全新安装后的两处临时对话问题：① 重启服务后，此前的临时对话和正在运行的临时对话从侧栏消失；受影响的对话升级后会重新列出，清理时间从升级时重新计算。② 首次运行期间，「存为工作空间」的文件夹名称反复变化。':

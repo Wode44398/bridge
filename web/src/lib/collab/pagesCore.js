@@ -581,10 +581,11 @@ export function statsOfSpace(view, space, workspaces = null) {
 }
 
 // 组已建立但尚未派出成员时保留入口，避免显示 0/0 或借用空间的计数。
-export function chipState(view, { agent = '', sessionId = '' } = {}) {
+// gid = 空白对话发出后要进的组（newborn.svelte.js）：还没有会话，直接按组取。
+export function chipState(view, { agent = '', sessionId = '', gid = '' } = {}) {
   const hit = groupOfSession(view, agent, sessionId);
-  if (!hit) return null;
-  const { G } = hit;
+  const G = hit ? hit.G : (!sessionId && gid && view && view.groups[gid]) || null;
+  if (!G) return null;
   const { done, total } = groupProgress(view, G);
   return { mode: 'group', gid: G.id, goal: G.goal, segs: segsOf(view, G), done, total, ...(G.paused ? { paused: true } : {}) };
 }
@@ -629,6 +630,26 @@ export function sessionGroupOps(view, { agent = '', sessionId = '', space = null
   }).map((G) => ({ G, live: groupLive(view, G.id) ? 1 : 0, at: num((metaOf(view, G.id) || {}).lastAt) }))
     .sort((a, b) => b.live - a.live || b.at - a.at).map((x) => x.G);
   return out;
+}
+
+/** 用户能不能在这个组里直接新建会话：有规划者、没归档、不是项目对话的组（那种只收自己开的讨论串）。 */
+export function canCreateIn(view, G) {
+  return !!(view && G && !G.vacant && G.kind !== 'project' && view.sess[G.planner] && !(metaOf(view, G.id) || {}).archived);
+}
+/**
+ * 新会话开在本页的哪个文件夹：只能是组所在协作空间里的（服务端也只收这种）。prefer（点菜单的那条会话所在的）在里面就用它，
+ * 否则用空间本身那个文件夹，再不然取第一个在里面的；都没有回 null。
+ *   home = groupHome 的结果；spaceOf(文件夹) = 它落在哪个协作空间
+ */
+export function folderInSpace(home, folders, { prefer = null, spaceOf = () => null } = {}) {
+  if (!home) return null;
+  const inside = (f) => {
+    const s = f && (f.id || f.path) ? spaceOf(f) : null;
+    return !!s && (home.key && s.key ? s.key === home.key : !!home.path && pathKey(s.path) === pathKey(home.path));
+  };
+  if (inside(prefer)) return prefer;
+  const list = arr(folders).filter(inside);
+  return list.find((f) => pathKey(f.path) === pathKey(home.path)) || list[0] || null;
 }
 
 // —— 派出卡的一行 ——

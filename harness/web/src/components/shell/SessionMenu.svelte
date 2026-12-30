@@ -7,6 +7,9 @@
   import { t, tr } from "../../lib/i18n.ts";
   import Popover from "../ui/Popover.svelte";
   import MenuItem from "../ui/MenuItem.svelte";
+  import MenuSep from "../ui/MenuSep.svelte";
+  import type { GroupItem } from "../../lib/collab-host.svelte.ts";
+  import GroupItems from "./sidebar/GroupItems.svelte";
   import TextField from "../ui/TextField.svelte";
   import Button from "../ui/Button.svelte";
 
@@ -14,8 +17,9 @@
     session,
     archived = false,
     anchor,
+    groupItems = [],
     onclose,
-  }: { session: SessionMeta; archived?: boolean; anchor: HTMLElement | null; onclose: () => void } = $props();
+  }: { session: SessionMeta; archived?: boolean; anchor: HTMLElement | null; groupItems?: GroupItem[]; onclose: () => void } = $props();
 
   let editing = $state(false);
   let draft = $state("");
@@ -77,6 +81,10 @@
         label={archived ? t("取消归档") : t("归档")}
         onclick={archive}
       />
+    {/if}
+    {#if groupItems.length}
+      {#if canRename() || canArchive()}<MenuSep />{/if}
+      <GroupItems items={groupItems} {onclose} />
     {/if}
   {/if}
 </Popover>

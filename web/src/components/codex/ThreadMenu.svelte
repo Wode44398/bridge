@@ -6,7 +6,7 @@
   import { untrack } from 'svelte';
   import { t } from '../../lib/i18n.js';
   import { uiConfirm } from '../../lib/dialogs.js';
-  import { codex, leadOf, sessionMeta, refreshSessions, forkThread, archiveThread, deleteThread, errText } from '../../lib/codex/store.svelte.js';
+  import { codex, leadOf, sessionMeta, refreshSessions, forkThread, archiveThread, deleteThread, errText, codexCreateIn } from '../../lib/codex/store.svelte.js';
   import { cxPop, closePop, openPop } from '../../lib/codex/ui.svelte.js';
   import { resumeCommand, typeIntoCodexTerminal, copyText } from '../../lib/codex/chrome/terminal.js';
   import { groupMenuItems } from '../../lib/collab/groupActs.svelte.js';
@@ -42,7 +42,7 @@
   const groupItems = $derived.by(() => {
     if (!open || !id) return [];
     const s = sessionMeta(id), p = s && codex.projects.find((x) => x.id === s.projectId);
-    return groupMenuItems('codex', { id, folder: p ? { id: p.id, path: p.path } : null, parent: !!originOf('codex', id) }, { picking, onpick: () => { picking = !picking; } });
+    return groupMenuItems('codex', { id, folder: p ? { id: p.id, path: p.path } : null, parent: !!originOf('codex', id) }, { picking, onpick: () => { picking = !picking; }, create: codexCreateIn(p ? { id: p.id, path: p.path } : null) });
   });
 
   const later = (ms, fn) => setTimeout(fn, ms);

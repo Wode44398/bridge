@@ -32,7 +32,7 @@
   import ViewerInfo from './kit/ViewerInfo.svelte';
   import VIcon from './kit/VIcon.svelte';
   import { provideViewer, val, isEditable } from './kit/context.js';
-  import { commonMenu, canDownload, download, probeMeta, infoRows, copyText } from './kit/actions.js';
+  import { commonMenu, canDownload, download, probeMeta, infoRows, copyText, pathOf } from './kit/actions.js';
   import { tip, resetTips } from './kit/tooltip.js';
   import './kit/viewer.css';
   import '../../lib/doctheme.css';
@@ -369,7 +369,7 @@
     if (isEditable(e.target)) return;
     if (e.altKey && e.key === 'Enter') { e.preventDefault(); openInfo(); return; }
     if (mod && e.shiftKey && e.code === 'KeyC') {
-      const p = cur?.absPath || cur?.saveTarget?.rel;
+      const p = pathOf(cur);
       if (p) { e.preventDefault(); copyText(p).then((ok) => toast(ok ? t('已复制路径') : t('无法写入剪贴板'), { kind: ok ? 'ok' : 'err' })); }
       return;
     }

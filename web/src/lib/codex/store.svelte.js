@@ -7,7 +7,7 @@
 
 export { codex, NEW, current, threadOf, lastTurn, leadOf, projectOf, sessionMeta } from './store/state.svelte.js';
 export {
-  refreshSessions, selectProject, createProjectAt, newThread, openThread, loadThread, loadOlder, goHistory,
+  refreshSessions, selectProject, createProjectAt, newThread, codexCreateIn, openThread, loadThread, loadOlder, goHistory,
   renameThread, archiveThread, deleteThread, forkThread, compactThread, ctxOf, errText,
   renameProject, removeProject, reorderProjects, archiveThreads,
 } from './store/sessions.svelte.js';

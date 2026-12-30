@@ -85,6 +85,8 @@ export function normalizeToolCall(raw = {}, platform = process.platform) {
     ...(exitCode !== null ? { exitCode } : {}),
     ...(diffs.length ? { diffs } : {}),
     ...(content.length ? { content } : {}),
+    // 送给模型看过、听过的媒体：agy 不发，由 bridge 从转录补进更新里（seen-media.mjs）
+    ...(Array.isArray(raw.seen) && raw.seen.length ? { seen: raw.seen } : {}),
   };
 }
 
@@ -409,6 +411,7 @@ export function reconstructHistoryMessages(notifications = [], platform = proces
             ...(tool.exitCode !== undefined && tool.exitCode !== null ? { exitCode: tool.exitCode } : {}),
             ...(tool.diffs?.length ? { diffs: tool.diffs } : {}),
             ...(tool.content?.length ? { content: tool.content } : {}),
+            ...(tool.seen?.length ? { seen: tool.seen } : {}),
           };
           m.tools[at.tool] = merged;
           m.blocks[at.block] = { type: 'tool', tool: merged };

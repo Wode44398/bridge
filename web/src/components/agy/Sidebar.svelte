@@ -28,12 +28,12 @@
     refreshAgySessions,
   } from '../../lib/agy/store.svelte.js';
   import { groupSessionsByProjectAndTime, moveOrderPath, normCmpDir } from '../../lib/agy/logic.js';
-  import { toggleAgyCollabSpace } from '../../lib/agy/workspace-actions.js';
+  import { toggleAgyCollabSpace, agyCreateIn } from '../../lib/agy/workspace-actions.js';
   import { spaceSwitch } from '../../lib/collab/spaceSwitch.svelte.js';
   import { collabFolders, collabPlansByKey, peekArranged, blockSessionMenu } from '../../lib/agy/session-groups.js';
   import { setAgyFavorite, purgeAgySession } from '../../lib/agy/session-manage.js';
   import { findSessionRow, filterBackgroundRows } from '../../lib/agy/background-list.js';
-  import { groupMenuItems } from '../../lib/collab/groupActs.svelte.js';
+  import { groupMenuItems, groupHeadItems } from '../../lib/collab/groupActs.svelte.js';
   import { usePages, planPage, arrangeRows, groupOf, seedSource } from '../../lib/collab/pages.svelte.js';
   import SideGroups from '../collab/inpage/SideGroups.svelte';
   import SpaceBadge from '../collab/inpage/SpaceBadge.svelte';
@@ -480,6 +480,12 @@
       confirm: false,
     };
   }
+  function openHeadMenu(target, at) {
+    if (!groupHeadItems('agy', target.gid, agyCreateIn()).length) return;
+    menuSid = '';
+    wsMenu = null;
+    blockMenu = { tok: ++blockMenuTok, sessionId: '', gid: target.gid, title: target.title || '', point: { x: at.x, y: at.y }, anchorEl: at.el || null, confirm: false };
+  }
   let blockLift = $state('');
   let blockOver = $state('');
   const blockHold = makeHold();
@@ -489,7 +495,11 @@
     quoteRefIntoAgy(ref);
   }
   function blockDnd(target) {
-    if (target && !target.mine) return foreignRowDnd(target, { mouse: mouseDnd });
+    if (target && !target.mine) {
+      // 规划者是别家会话的组：头行出组菜单
+      const d = foreignRowDnd(target, { mouse: mouseDnd, onMenu: target.gid ? (f) => openHeadMenu(target, { x: f.x, y: f.y }) : null });
+      return d && target.gid ? { ...d, oncontextmenu: (ev) => { if (ev.pointerType ? ev.pointerType !== 'mouse' : !mouseDnd) return; ev.preventDefault(); openHeadMenu(target, { x: ev.clientX, y: ev.clientY, el: ev.currentTarget }); } } : d;
+    }
     const sid = target?.sessionId;
     if (!sid) return null;
     const row = findSessionRow(agy, sid);
@@ -558,12 +568,13 @@
   const blockMenuItems = $derived.by(() => {
     const m = blockMenu;
     if (!m) return [];
+    if (m.gid) return groupHeadItems('agy', m.gid, agyCreateIn()).map((it) => ({ id: 'group-' + it.key, label: it.label, svg: it.svg, disabled: it.busy, onclick: it.run }));
     const sid = m.sessionId;
     const row = findSessionRow(agy, sid);
     return blockSessionMenu({
       favorite: !!row?.favorite,
       confirm: m.confirm,
-      group: groupMenuItems('agy', { id: sid }).map((it) => ({ ...it, run: async () => { if ((await it.run()) && it.moves) refreshAgySessions(); } })),
+      group: groupMenuItems('agy', { id: sid }, { create: agyCreateIn({ id: row?.projectId || undefined, path: row?.cwd || '' }) }).map((it) => ({ ...it, run: async () => { if ((await it.run()) && it.moves) refreshAgySessions(); } })),
       onFavorite: (v) => setAgyFavorite(sid, v),
       onRename: () => renameBlockSession(sid, row?.customTitle || relayTitle(row?.title || '') || m.title),
       onDelete: (sure) => {

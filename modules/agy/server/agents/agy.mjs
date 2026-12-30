@@ -10,6 +10,7 @@ import { userOnlyOn } from '@bridge/core/runtime/user-only.mjs';
 import { devicesEnabled, ownDevices } from '@bridge/core/runtime/devices.mjs';
 import { agentDeviceLink, setAgentDeviceLink } from '@bridge/core/runtime/agent-device-links.mjs';
 import { boxed } from '@bridge/core/runtime/member-box.mjs';
+import { wantedGroup, joinNewborn, stillIn } from '@bridge/core/collab/groups.mjs';
 import { acpFor } from '../acp/index.mjs';
 import { extractConfigSummary } from '../events.mjs';
 import { collectDeliverableAttachments, extractDeliverablePaths } from '../deliverables.mjs';
@@ -29,6 +30,7 @@ import { agyUpstreamEvents, noteSessionLabel } from '../pool/index.mjs';
 import { vizPlatform } from '@bridge/core/mcp/visualize.mjs';
 import { steerAgyTurn } from '../steer.mjs';
 import { makeBackgroundWaiter, sessionBrainDir } from '../background.mjs';
+import { makeSeenWatch } from '../seen-media.mjs';
 import { readDbActivity, hasProtectedSubagents } from '../subagents.mjs';
 import {
   armSubagentMonitor,
@@ -179,6 +181,7 @@ export async function handleAgyChat(req, res, { parsed, message, sessionId, ctx,
     // 新对话选的系统提示词预设；没选过就按文件夹指派或默认（prompt/turn.mjs）
     promptPreset: typeof parsed.promptPreset === 'string' ? parsed.promptPreset.slice(0, 60) : '',
     background: parsed.background === true && !sessionId,
+    newbornGroup: wantedGroup(parsed, sessionId),
     byUser: userSpoke(req, parsed),
     // 这一轮从哪种屏幕发起：内嵌图表的绘制规范按它给（手机 App / 窄屏拿手机版）
     vizPlatform: vizPlatform({ phone: parsed.client === 'apk', narrow: parsed.narrow === true }),
@@ -213,6 +216,8 @@ export async function runAgyChat(req, res, {
   // 新会话一拿到 id 就调一次（会话协作的 spawn 靠它补登父子关系）；出错吞掉
   onSession: onSessionCb = null,
   promptPreset = '',
+  // 用户在工作组里新建的会话：拿到 id 就入组（核心 collab/groups/newborn.mjs）
+  newbornGroup = '',
   ctx,
   vizPlatform: turnVizPlatform = 'desktop',
 }) {
@@ -348,7 +353,7 @@ export async function runAgyChat(req, res, {
     ? await resolveAgyPrompt(ctx, { isNew: !sessionId, record: savedMeta?.promptPreset, requested: promptPreset, cwd: workDir, additionalDirectories })
     : null;
   const { mcpServers, systemPromptAppend: effectiveSystemPrompt, promptBody, toolingSig, additionalDirectories: mountDirs } = buildAgySessionTooling({
-    ctx, settings, cwd: workDir, additionalDirectories, prompt,
+    ctx, settings, cwd: workDir, additionalDirectories, prompt, group: newbornGroup || stillIn(ctx, savedMeta?.bornGroup, 'agy', sessionId),
   });
   let mountedSid = null;
   let sawMultiAgentTool = false;
@@ -447,6 +452,20 @@ export async function runAgyChat(req, res, {
   turnEv.start();
 
   let drafted = !!sessionId || !!internalWake || !!family;
+  // 读图、看视频、听音频、截图的步骤做完后，从转录里补上送给模型的那几份媒体
+  let seenWatch = null;
+  const watchSeen = (client, sid) => {
+    seenWatch?.flush();
+    seenWatch?.close();
+    seenWatch = makeSeenWatch({
+      dataDir: client.dataDir,
+      sessionId: sid,
+      onSeen: (toolCallId, seen) => {
+        client.noteSeenMedia?.(sid, toolCallId, seen);
+        send({ type: 'tool-update', tool: { toolCallId, seen } });
+      },
+    });
+  };
   let endHooked = false;   // 轮末钩子（runAgyTurnEndHooks）只调一次：正常收尾调过，出错分支就不再调
   try {
     const runOn = (client, over) => client.runPrompt({
@@ -477,6 +496,7 @@ export async function runAgyChat(req, res, {
         gen.sessionId = sid;
         noteSessionOwner(ctx, acp, sid);
         lane?.started(sid);
+        watchSeen(acp, sid);
         if (acp.dataDir && hasProtectedSubagents(acp.dataDir, sid)) {
           armSubagentMonitor(ctx, acp, sid);
         }
@@ -494,6 +514,7 @@ export async function runAgyChat(req, res, {
           additionalDirectories,
           hidden: false,
           ...(!sessionId && prompt?.record ? { promptPreset: prompt.record } : {}),
+          ...(newbornGroup ? { bornGroup: newbornGroup } : {}),
           ...originPatch(gen, savedMeta),
           ...(openInBackground && !sessionId ? { background: true } : {}),
           ...(!savedTurnMedia && turnUserImages.length
@@ -515,6 +536,7 @@ export async function runAgyChat(req, res, {
           tier: snapshot.tier || null,
         });
         publishAgyRun(ctx, gen);
+        if (newbornGroup) { const g = newbornGroup; newbornGroup = ''; void joinNewborn(ctx, g, 'agy', sid, { cwd: workDir }); }
         // 会话协作的 spawn 等的就是这个 id（只调一次）；之后才是开工钩子——父子关系已经登记好了
         if (onSessionCb) { const cb = onSessionCb; onSessionCb = null; try { cb(sid); } catch (e) { console.error('[agy] onSession 回调出错：', e?.message || e); } }
         turnStarted();
@@ -563,6 +585,7 @@ export async function runAgyChat(req, res, {
         // onEvent 只收这一轮在跑时的活更新，挂载 / 看历史时的重放到不了这里
         if (evt.type === 'fs' && evt.path) { try { noteAgyToolWrite(ctx, gen, evt.path); } catch {} }
         send(evt);
+        seenWatch?.note(evt);
       },
       onPermission: (perm) => {
         if (!gen.pendingPermissions.some((p) => p?.requestId === perm?.requestId)) {
@@ -610,6 +633,7 @@ export async function runAgyChat(req, res, {
     });
     const result = lane ? await lane.run(runOn) : await runOn(acp, {});
 
+    seenWatch?.flush();
     const convId = mountedSid || result.sessionId || null;
     endHooked = true;
     runAgyTurnEndHooks(ctx, gen, { status: result.status || 'completed', text: result.text || '' });
@@ -735,6 +759,7 @@ export async function runAgyChat(req, res, {
     // 兜底：上面各分支都已发过就什么也不做
     turnEv.end({ ok: false, stopped: abort.signal.aborted });
     agyUpstreamEvents.off('switch', onAccountSwitch);
+    seenWatch?.close();
     lane?.close();
     gen.pendingPermission = null;
     gen.pendingPermissions = [];

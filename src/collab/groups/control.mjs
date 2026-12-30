@@ -3,6 +3,7 @@
 //   pauseGroup(ctx, id, { by, note })        停下全组正在跑的，扣住发给组员的消息；记下每个人停在什么状态
 //   resumeGroup(ctx, id, { by, text, notes }) 解除暂停，把停下前在干活的逐个叫起来
 //   joinGroup(ctx, id, ref, { by })          已有会话入组：挂到规划者名下（链接带 joined），此后收组播、进看板、按组员汇报
+//                                            fresh = { cwd? }：用户在组里新建的会话，id 刚定下来，记录可能还没落盘（newborn.mjs）
 //   leaveGroup(ctx, id, ref, { by })         退组：摘掉那条链接，会话回到原来的位置
 // by = 'user' 或 { agent, sid }。组员不能停 / 恢复全组，只有规划者、用户和组外的会话（替用户办事的）能。
 // 出错抛带 status 的 Error。
@@ -18,6 +19,7 @@ import { isProjectPlanner } from './project.mjs';
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const REF_RE = /^([a-z][a-z0-9-]{1,15}):([A-Za-z0-9_-]{8,100})$/;
 const STOP_WAIT_MS = 6000;
+const FRESH_TRIES = 20, FRESH_STEP_MS = 250;
 const RESUME_TEXT = '刚才是全组暂停，不是出错。现在恢复了，请从中断的地方接着做。';
 
 function groupFor(ctx, id, by) {
@@ -117,7 +119,7 @@ export async function resumeGroup(ctx, id, { by = 'user', text = '', notes = nul
 }
 
 /** 已有会话入组。ref = '<agent>:<会话 id>'，同一协作空间里、不在别的组里。返回 { ok, group, member }。 */
-export async function joinGroup(ctx, id, ref, { by = 'user', name = '' } = {}, deps = {}) {
+export async function joinGroup(ctx, id, ref, { by = 'user', name = '', fresh = null } = {}, deps = {}) {
   const G = groupFor(ctx, id, by);
   const m = REF_RE.exec(String(ref || '').trim());
   if (!m) throw fail(400, 'session 要写成 <agent>:<会话 id>');
@@ -130,19 +132,30 @@ export async function joinGroup(ctx, id, ref, { by = 'user', name = '' } = {}, d
   const d = getDriver(agent);
   if (!d || !driverAvailable(ctx, d)) throw fail(403, `${agent} 未启用，或你的账号没有使用权限`);
   // 这一家的收件箱在它自己那边，不知道有了新的父会话，汇报送不回来（同接任的限制）
-  if (d.caps?.ownInbox || getDriver(G.planner.agent)?.caps?.ownInbox) throw fail(400, `${labelOf(d.caps?.ownInbox ? agent : G.planner.agent)} 的会话暂不支持入组`);
+  // 新建的会话例外：那一家给了 adopt 口，能把父子关系在它那边也记上
+  const own = [d, getDriver(G.planner.agent)].find((x) => x?.caps?.ownInbox) || null;
+  if (own && !(fresh && typeof own.adopt === 'function')) throw fail(400, `${labelOf(own.agent)} 的会话暂不支持入组`);
   const sp = spaceFor(ctx, G.space);
   if (!sp || (Array.isArray(sp.agents) && !sp.agents.includes(agent))) throw fail(403, `这个协作空间没让 ${labelOf(agent)} 参与`);
-  let dir = '';
-  try { dir = String(kernelOf().dirOf(ctx, agent, sid) || ''); } catch {}
+  const lookup = () => { try { return String(kernelOf().dirOf(ctx, agent, sid) || ''); } catch { return ''; } };
+  let dir = (fresh && fresh.cwd) || lookup();
+  // 刚建的会话，目录要等那一家报上来（dimensio 的在跑回报晚一拍）
+  for (let i = 0; !dir && fresh && i < FRESH_TRIES; i++) { await new Promise((r) => setTimeout(r, FRESH_STEP_MS)); dir = lookup(); }
   const theirs = dir ? spaceFor(ctx, dir) : null;
   if (!theirs || !samePath(theirs.path, sp.path)) throw fail(400, '只能加入同一协作空间中的会话');
   const ex = deps.exists || ((c, s) => (typeof d.exists === 'function' ? d.exists(c, s) : undefined));
-  if ((await within(Promise.resolve().then(() => ex(ctx, sid)).catch(() => undefined), 5000)) === false) throw fail(404, '没有这个会话（或它不是你的）');
+  // 刚建的会话还没有记录文件可查；id 是服务端自己定的，或者上面已经问到了它的目录
+  if (!fresh && (await within(Promise.resolve().then(() => ex(ctx, sid)).catch(() => undefined), 5000)) === false) throw fail(404, '没有这个会话（或它不是你的）');
   // 规划者是它的后代时挂过去会成环
   if (rootOfFamily(ctx, G.planner.sid) === sid || familyLink(ctx, sid)) throw fail(409, '它和这个组已经有派生关系，不能再加入');
   let ptitle = '';
   try { const t = getDriver(G.planner.agent)?.title?.(ctx, G.planner.sid); ptitle = typeof t === 'string' ? t : ''; } catch {}
+  if (own) {
+    const r = await own.adopt(ctx, {
+      on: true, child: sid, childAgent: agent, parent: G.planner.sid, parentAgent: G.planner.agent, parentTitle: ptitle, name: name || sid.slice(0, 8),
+    });
+    if (!r?.ok) { releaseOwn(ctx, agent, sid, G.planner.agent); throw fail(502, r?.reason || `${labelOf(own.agent)} 没有答复`); }   // 可能只是答复超时、那边已经记上了：撤掉
+  }
   // 标题留空：入组不改它自己的标题。分开汇报：它有自己的节奏，别让一起汇报的那批等它
   addLink(ctx, sid, { parent: G.planner.sid, ...(G.planner.agent !== 'claude' ? { parentAgent: G.planner.agent } : {}), parentTitle: ptitle, title: '', name: name || sid.slice(0, 8), kind: 'fresh', ...(agent !== 'claude' ? { agent } : {}), report: 'each', joined: true });
   upsertRecord(ctx, id, (r) => { pushHistory(r, byRef(by), 'member', `+${refOf(agent, sid)}`); }, createOf(ctx, id, G));
@@ -162,9 +175,18 @@ export function leaveGroup(ctx, id, ref, { by = 'user' } = {}) {
   // 规划者被删、还没人接任时，组员的链接已经没了，凭孤儿记录认
   const orphan = G.planner ? null : recordById(ctx, id)?.orphans.find((o) => o.sid === m[2] && o.joined);
   if (!familyLink(ctx, m[2])?.joined && !orphan) throw fail(409, '它是本组派出去的会话，不能退组；不再需要就归档它');
+  releaseOwn(ctx, m[1], m[2], familyLink(ctx, m[2])?.parentAgent);
   removeLink(ctx, m[2]);
   memberLeft(ctx, G, m[1], m[2], by);
   return { ok: true, group: groupById(ctx, id) };
+}
+
+// 收件箱在自己那边的那一家也记着这条关系：让它一起摘掉（不等；没摘掉时它再交来的汇报，这边找不到链接会丢开）
+function releaseOwn(ctx, agent, sid, parentAgent) {
+  for (const a of new Set([agent, parentAgent || 'claude'])) {
+    const d = getDriver(a);
+    if (d?.caps?.ownInbox && typeof d.adopt === 'function') Promise.resolve(d.adopt(ctx, { on: false, child: sid, childAgent: agent })).catch(() => {});
+  }
 }
 
 // 这个组员连同它名下的走了之后，组里还有没有人。members 按层排，上级一定在下级前面
@@ -193,7 +215,8 @@ function memberLeft(ctx, G, agent, sid, by) {
 export function leavingMember(ctx, agent, sid) {
   const me = groupOfSession(ctx, agent, sid, { sync: true });
   const G = me?.role === 'member' ? groupRaw(ctx, me.id, { sync: true }) : null;
-  return G ? () => memberLeft(ctx, G, agent, sid, 'user') : null;
+  const l = G && familyLink(ctx, sid);
+  return G ? () => { if (l?.joined) releaseOwn(ctx, agent, sid, l.parentAgent); memberLeft(ctx, G, agent, sid, 'user'); } : null;
 }
 
 /** 内核唤醒前问：这个会话所在的组暂停着吗。'member' = 一律扣住；'planner' = 只扣组员的汇报；'' = 照常。只查索引，不抛。 */

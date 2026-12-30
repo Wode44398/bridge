@@ -296,6 +296,7 @@ export function mergeSubagentEntries(prev = [], more = []) {
           if (entry.output) slot.output = entry.output;
           if (entry.error) slot.error = entry.error;
           if (entry.childAgentId) slot.childAgentId = entry.childAgentId;
+          if (entry.seen) slot.seen = entry.seen;
           matched = true;
           break;
         }
