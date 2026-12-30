@@ -37,7 +37,7 @@ import { coreModule } from "./core-link.ts";
 
 // 模型上游的连接保温，和 bridge 服务进程共用一份实现（src/runtime/upstream-conn.mjs，里面有病根与实测数字）。
 type ConnCore = {
-  KEEPALIVE: { keepAliveTimeout: number; keepAliveMaxTimeout: number };
+  KEEPALIVE: { keepAliveTimeout: number; keepAliveMaxTimeout: number; headersTimeout: number; bodyTimeout: number };
   withWarm(base: Dispatcher): Dispatcher;
   retireDispatcher(d: Dispatcher | null): void;
   fetchReconnect(url: string | URL, init?: RequestInit): Promise<Response>;

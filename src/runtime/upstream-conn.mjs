@@ -13,10 +13,12 @@
 //
 // 本文件不 import undici（harness 与 bridge 各有各的 undici 实例；只用 dispatcher 自己的 compose / request），也没有顶层 await。
 
-export const KEEPALIVE = Object.freeze({ keepAliveTimeout: 60_000, keepAliveMaxTimeout: 600_000 });
+// undici 默认 headersTimeout / bodyTimeout 为 300s，会提前以 UND_ERR_HEADERS_TIMEOUT 截断 timeoutSec > 300 的请求（如 Media Studio 配方 submit.timeoutSec=600）；
+// 上游调用方均通过 AbortController 自行控制超时，连接池层设为 0 不再硬截断。
+export const KEEPALIVE = Object.freeze({ keepAliveTimeout: 60_000, keepAliveMaxTimeout: 600_000, headersTimeout: 0, bodyTimeout: 0 });
 // 不许保温的上游（订阅号的上游代理：那条路 bridge 不许另发请求，心跳也算）只能把空闲上限放长。
 // Google 约 4 分钟才回收空闲连接，取 3 分钟留余量；偶尔撞上已被代理掐掉的连接，由调用方 fetchReconnect 立刻重发。
-export const KEEPALIVE_LONG_IDLE = Object.freeze({ keepAliveTimeout: 180_000, keepAliveMaxTimeout: 600_000 });
+export const KEEPALIVE_LONG_IDLE = Object.freeze({ keepAliveTimeout: 180_000, keepAliveMaxTimeout: 600_000, headersTimeout: 0, bodyTimeout: 0 });
 
 const BEAT_MS = 20_000;          // 心跳间隔（< keepAliveTimeout，也 < 各家对端的空闲回收时间）
 const IDLE_STOP_MS = 15 * 60_000; // 距最后一次真实请求多久停止保温
