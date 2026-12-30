@@ -679,7 +679,8 @@ async function pollMonitor(mon) {
         // DB 存在且已经 idle，或者无 DB 连续静默 1 拍且已有模型输出 → 收尾并通知用户
         const readyToClose = (db.exists && mon.passiveSawActivity) || mon.passiveIdleTicks >= 2;
         if (readyToClose) {
-          closePassiveGen(mon, { status: 'completed', notify: true });
+          // agy 进程中途没了：说到一半的不能当成做完了报出去
+          closePassiveGen(mon, db.orphaned ? { status: 'interrupted', notify: false } : { status: 'completed', notify: true });
         }
       } else {
         mon.passiveIdleTicks = 0;
@@ -689,7 +690,8 @@ async function pollMonitor(mon) {
 
     // 3) 若末尾是子代理汇报（SYSTEM_MESSAGE），给 agy 一个自动唤醒宽限期；超时仍未醒则兜底唤醒
     const unanswered = unansweredSenders(client.dataDir, sessionId);
-    if (unanswered.length > 0 && !db.hasRunning && !mon.waking) {
+    // 断在半路的会话不自动续：用户可能只是打开看一眼，要不要接着做由他说
+    if (unanswered.length > 0 && !db.hasRunning && !db.orphaned && !mon.waking) {
       const now = Date.now();
       if (!mon.unansweredSince) mon.unansweredSince = now;
       const grace = db.exists ? timing.wakeGraceDbMs : timing.wakeGraceNoDbMs;
@@ -703,7 +705,7 @@ async function pollMonitor(mon) {
 
     // 4) 调整下次轮询频率 / 彻底空闲后自动撤防
     const now = Date.now();
-    const stillWaiting = tree.hasActive || unanswered.length > 0;
+    const stillWaiting = tree.hasActive || (unanswered.length > 0 && !db.orphaned);
     if (stillWaiting) {
       mon.idleSince = 0;
       mon.dormantSince = 0;

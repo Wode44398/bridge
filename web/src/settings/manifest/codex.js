@@ -92,9 +92,8 @@ const pages = [
         { type: 'panel', id: 'codexAccount.freeze', panel: 'AgentFreeze', props: { pool: 'codexPool' }, when: [{ is: 'codexPool.freezable' }] },
         { type: 'toggle', id: 'codexAccount.disabled', label: t('停用'), bind: 'codexPool.disabled', when: [admin] },
       ] },
-      { id: 'resets', title: t('重置卡'), when: [admin, { is: 'codexPool.resets' }], rows: [
-        { type: 'action', id: 'codexAccount.reset', label: t('使用重置卡'), value: 'codexPool.resets', act: 'codexPool.useReset', verb: t('使用'), busy: t('正在使用…'), done: t('已使用'), danger: true, qa: 'skip',
-          confirm: { title: (cx, at) => t('对「{name}」使用重置卡？', { name: String(cx.read('codexPool.name', at) || '') }), body: t('该账号的额度将立即重置。重置卡使用后无法撤回。'), yes: t('使用') } },
+      { id: 'resets', title: t('重置卡'), when: [admin, { is: 'codexPool.mayReset' }], acts: [{ id: 'reload', label: t('刷新'), act: 'codexPool.readCards', busy: t('正在刷新…') }], rows: [
+        { type: 'list', id: 'codexAccount.resets', label: t('重置卡'), items: 'codexPool.cards', empty: t('此账号暂无可用的重置卡。'), qa: 'skip' },
       ] },
       { id: 'remove', when: [admin], rows: [
         { type: 'action', id: 'codexAccount.delete', label: t('删除账号'), act: 'codexPool.delete', busy: t('正在删除…'), danger: true, when: [{ is: 'codexPool.removable' }],

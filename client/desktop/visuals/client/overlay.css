@@ -1,0 +1,5 @@
+/* 桌面客户端本地页（boot / connect / server-setup / console …）的原版字体。随安装包带在 desktop/visuals/client/，
+   由 desktop/visuals-css.cjs 给本地 file:// 页 insertCSS（相对 url 换成 file:// 绝对地址）；ink.css 经 --ov-font-* 引用。 */
+@font-face{font-family:"Anthropic Sans";src:url(fonts/anthropic-sans.woff2) format("woff2");font-weight:300 800;font-style:normal;font-display:swap}
+@font-face{font-family:"Anthropic Serif";src:url(fonts/anthropic-serif.woff2) format("woff2");font-weight:300 800;font-style:normal;font-display:swap}
+:root { --ov-font-sans: "Anthropic Sans"; --ov-font-serif: "Anthropic Serif"; }

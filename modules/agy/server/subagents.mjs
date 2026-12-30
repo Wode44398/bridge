@@ -242,7 +242,7 @@ export function unwrapSystemMessage(raw) {
 
 const NO_DB = Object.freeze({
   exists: false, totalSteps: 0, activeSteps: 0, waitingSteps: 0, activeStepIdxs: new Set(), activeTurnStepIdxs: new Set(), waitingStepIdxs: new Set(),
-  hasActiveSteps: false, hasRunning: false, hasWaiting: false, lastIdx: -1, lastStatus: 0, maxPlannerIdx: -1,
+  hasActiveSteps: false, hasRunning: false, hasWaiting: false, lastIdx: -1, lastStatus: 0, maxPlannerIdx: -1, turnStepAt: 0, orphaned: false,
 });
 const withSets = (r) => (r?.exists ? { ...r, activeStepIdxs: new Set(r.activeStepIdxs), activeTurnStepIdxs: new Set(r.activeTurnStepIdxs), waitingStepIdxs: new Set(r.waitingStepIdxs) } : NO_DB);
 
@@ -268,8 +268,27 @@ export async function readSubagentTreeFresh(dataDir, sessionId, opts) {
   return await dbReadsSettled() ? readSubagentTree(dataDir, sessionId, opts) : tree;
 }
 
+/**
+ * agy 进程中途没了（断电、崩溃、bridge 重启），它正在跑的步骤会永远停在「运行中 / 排队」，没有谁去收尾。
+ * 全都早于当前进程启动的，不可能还在跑：前台轮按已停算。残留里有不早于最后一次模型回复的，说明会话就断在这里，
+ * 标 orphaned（残留之后模型又回复过的不标；不能只看最后一步，并行的几步里靠后的可能先做完）。不然监视器会把残留当成「agy 自己醒来了」，
+ * 开出一轮永远等不到回复的空轮，既停不掉、又拦着空闲重启。
+ * 不能看库文件的修改时间：新进程列会话时会把旧的 -wal 并进主库，文件照样变新。
+ * activeStepIdxs 与 hasActiveSteps 保持原样：后台命令靠前者显示「已中断」，后者只决定要不要保护会话不被关闭。
+ * 创建时间只取到秒，留一秒余量。
+ */
+function dropOrphanTurn(res, dataDir) {
+  if (!res.hasRunning || !res.turnStepAt || res.turnStepAt + 1000 > agyProcessEpoch(dataDir)) return res;
+  const orphaned = [...res.activeTurnStepIdxs].some((i) => i >= res.maxPlannerIdx);
+  return { ...res, activeTurnStepIdxs: new Set(), waitingStepIdxs: new Set(), hasRunning: false, hasWaiting: false, orphaned };
+}
+
 /** 读取 conversations/<id>.db 里的步骤活动状态（只读，不占锁；db 缺失时安全退化）。 */
 export function readDbActivity(dataDir, sessionId) {
+  return dropOrphanTurn(readDbSteps(dataDir, sessionId), dataDir);
+}
+// 缓存的是库里的原样；进程换没换每次现判，agy 重启后不必等文件变动
+function readDbSteps(dataDir, sessionId) {
   const empty = NO_DB;
   const id = String(sessionId || '').trim();
   if (!dataDir || !ID_RE.test(id)) return empty;
@@ -842,7 +861,7 @@ function addToCounts(acc, status) {
   else acc.done++;
 }
 
-function inferNodeStatus({ ref, summary, db, childNodes, lastDispatchedAt, lastReportAt, now }) {
+function inferNodeStatus({ ref, summary, db, childNodes, lastDispatchedAt, lastReportAt, now, epoch }) {
   if (ref.state === 'SUBAGENT_STATE_KILLED') return 'killed';
   const childActive = childNodes.some((c) => c.status === 'running' || c.status === 'waiting');
   // 真实会话有 .db 时，以 SQLite 实时步骤表为准；transcript_full.jsonl 是只追加日志，
@@ -856,6 +875,8 @@ function inferNodeStatus({ ref, summary, db, childNodes, lastDispatchedAt, lastR
 
   if (stepRunningNow || liveBgActive) return 'running';
   if (childActive) return 'waiting';
+  // 断掉之后又被重新派了活的，按刚派出算（往下走）
+  if (db.orphaned && lastDispatchedAt < epoch) return 'killed';
   if (summary.lastStepType === 'ERROR_MESSAGE' || summary.lastStepStatus === 'ERROR' || (db.exists && db.lastStatus === 7)) {
     return 'error';
   }
@@ -888,10 +909,12 @@ function buildNode(dataDir, parentId, ref, parentMessages, depth, maxDepth, visi
   visited.add(ref.id);
   const summary = summarizeTranscript(dataDir, ref.id);
   const db = readDbActivity(dataDir, ref.id);
-  // 若 DB 存在，修正已完成的后台任务状态，避免界面把旧任务一直标成 running
-  const backgroundTasks = db.exists
+  const epoch = agyProcessEpoch(dataDir);
+  // 若 DB 存在，修正已完成的后台任务状态，避免界面把旧任务一直标成 running；随旧进程没了的命令记成已中断（同主会话的 parentTasks）
+  const backgroundTasks = (db.exists
     ? summary.backgroundTasks.map((t) => (t.status === 'running' && !db.activeStepIdxs?.has(t.stepIndex) ? { ...t, status: 'done' } : t))
-    : summary.backgroundTasks;
+    : summary.backgroundTasks
+  ).map((t) => (t.status === 'running' && t.kind === 'command' && t.at > 0 && t.at < epoch ? { ...t, status: 'lost' } : t));
   const ownMessages = readMessagesRaw(dataDir, ref.id);
 
   // 父→子的指派消息（用于知道最近一次被唤醒的时刻，以及 transcript 尚未落盘时的提示词预览）
@@ -922,6 +945,7 @@ function buildNode(dataDir, parentId, ref, parentMessages, depth, maxDepth, visi
     lastDispatchedAt,
     lastReportAt,
     now,
+    epoch,
   });
 
   // subagent json 的 mtime 在 state 变 KILLED 时会更新，不能晚于真实首步时间；取二者较早值作真实起点

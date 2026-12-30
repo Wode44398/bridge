@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- —— 冷启动白闪根治 ——
+         此前 manifest 直接用 @android:style/Theme.Material.Light.NoActionBar，它的
+         windowBackground 是近白色 (#FAFAFA)。于是暗色为主的 app 冷启动是：
+             点图标 → 系统白窗 → WebView 白底 → 才轮到黑色预载页
+         中间那截白闪比预载动画本身还显眼。这里只覆写 windowBackground（不动 parent，
+         免得把原生权限对话框的配色一起改了，影响面最小），启动窗直接就是 #0A0A0A，
+         与预载页第一帧同色 —— 系统启动窗与 app 第一屏无缝接上。
+         WebView 自身默认也是白底，另在 MainActivity 里 setBackgroundColor 补齐。 -->
+    <style name="Bridge.App" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/bridge_boot</item>
+    </style>
+</resources>

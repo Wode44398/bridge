@@ -1,0 +1,12 @@
+# Self-contained build toolchain (JDK17 + Gradle + Android SDK) — ~1GB, regenerable, never commit.
+.toolchain/
+# Machine-local SDK pointer.
+local.properties
+# Gradle / build outputs.
+.gradle/
+build/
+app/build/
+*.iml
+.idea/
+# Offline web bundle — copied in from web/dist by build-apk.ps1.
+app/src/main/assets/

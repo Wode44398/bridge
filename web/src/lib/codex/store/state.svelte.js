@@ -63,6 +63,7 @@ export function blankThread(id, patch = {}) {
     workspacePath: '',
     title: '',
     running: false,
+    missed: '',              // 为它补读过一次历史的那一轮（store/sync.js）
     ...patch,
   };
 }

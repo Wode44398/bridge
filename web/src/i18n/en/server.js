@@ -825,6 +825,26 @@ export default {
   '计划待批准': 'Plan awaiting approval',
 
   // ——— 手机端「有新版本」说明（src/config/versions.mjs APP_RELEASE_NOTES，每次出包会换，换了就回退中文原文）———
+  '临时对话不再从侧栏消失':
+    'Temporary chats no longer disappear from the sidebar',
+  '修复全新安装后的两处临时对话问题：① 重启服务后，此前的临时对话和正在运行的临时对话从侧栏消失；受影响的对话升级后会重新列出，清理时间从升级时重新计算。② 首次运行期间，「存为工作空间」的文件夹名称反复变化。':
+    'Fixed two temporary chat issues on fresh installations: ① After a restart, earlier temporary chats and ones still running disappeared from the sidebar; affected chats are listed again after the update, and their cleanup timer restarts from that point. ② During the first run, the folder of a chat saved as a workspace kept being renamed.',
+  'Codex 账号可查看并使用重置卡':
+    'View and use resets for Codex accounts',
+  '① 设置 › Codex › 账号 点开某个账号，新增常驻的「重置卡」一节：逐张列出到期时间，点「使用」并确认后，该账号的额度立即重置；没有卡时写明暂无，可随时刷新。② 额度用尽而手上有重置卡时，账号页顶部的待处理中直接提供「使用重置卡」。③ 额度无需重置或重置卡已不在时会说明原因，不再提示「已使用」；网络中断后 10 分钟内重试不会重复扣除。':
+    '① Settings › Codex › Accounts: open an account to see its new Resets section. It lists each reset with its expiry date, and Use resets that account’s usage limits right away after you confirm. If there are none, it says so, and you can refresh at any time. ② When an account is out of usage and has a reset, the to-do list at the top of the Accounts page offers Use a reset. ③ If no reset is needed or the reset is gone, you now see why instead of “Used”. After a dropped connection, retrying within 10 minutes won’t use a second reset.',
+  'Codex 多设备运行状态保持同步':
+    'Codex run status stays in sync across devices',
+  '修复 Codex 在多台设备上同时使用时，其中一台停留在上一轮「已完成」的问题：① 断线重连、回到前台、打开线程时自动核对正在运行的任务并接续显示；② 离线期间运行完的内容自动补齐；③ 未能发出的消息保留在原位。':
+    'Fixed Codex getting stuck on the previous completed turn on one device while a task was still running on another: ① running tasks are rechecked and followed after reconnecting, returning to the foreground, or opening a thread; ② turns that finished while the device was offline are filled in automatically; ③ messages that could not be sent stay in place.',
+  'Antigravity 中断的会话不再显示为运行中':
+    'Interrupted Antigravity sessions no longer appear to be running',
+  '修复 Antigravity 会话在电脑断电或服务重启后的状态显示：① 任务被中断的会话不再同时显示「已停止」和「等待 Antigravity…」，也不再持续计时。② 回复中途被中断时显示「已停止」，不再误报为已完成。③ 被中断的子代理、Swarm 成员与后台命令不再一直显示为运行中。④ 打开被中断的会话仅供查看，不会自动继续运行。⑤ 此类会话不再阻碍服务器在空闲时重启更新。':
+    'Fixed how Antigravity sessions appear after a power loss or server restart: ① An interrupted session no longer shows "Stopped" and "Waiting for Antigravity…" at the same time, and its timer no longer keeps running. ② A reply cut off midway now shows as stopped instead of completed. ③ Interrupted subagents, Swarm members and background commands no longer stay marked as running. ④ Opening an interrupted session only displays it and does not resume the work. ⑤ These sessions no longer keep the server from restarting for updates when idle.',
+  'iPhone 与 Safari 的玻璃效果对齐安卓':
+    'Glass on iPhone and Safari now matches Android',
+  'iPhone、iPad 与 Safari 上的玻璃效果改为与安卓一致：① 主页底栏、账户胶囊、协作通览与下拉面板使用同一种果冻玻璃，按住可拖动变形；iOS 26 以前的系统，或通过 http 地址访问时同样可用。② 菜单展开、收回时与旁边的按钮融合，颜色、透明度与边缘高光和安卓相同。③ 开关、滑块与分段控件按住时显示为透明玻璃，并折射下方的颜色。④ 通知横幅与提示可透出背后的颜色，边缘更清晰。⑤ 视频播放按钮使用同款玻璃。⑥ Antigravity 与 Codex 图标的边缘不再出现锯齿。菜单与通知的边缘暂无折射效果。另修复各平台共有的两处问题：菜单展开时切换明暗，菜单变为透明；传输列表展开后变长，下半部分缺少底色。':
+    'Glass on iPhone, iPad and Safari now matches Android: ① The home dock, account pill, collaboration overview and pull-down panel use the same jelly glass and stretch when you press and drag. It also works on systems earlier than iOS 26 and when you connect over http. ② Menus merge with neighboring buttons as they open and close, with the same color, transparency and edge highlights as on Android. ③ Switches, sliders and segmented controls turn into clear glass while pressed and refract the colors beneath them. ④ Notification banners and toasts let the colors behind them show through, with a clearer edge. ⑤ Video playback buttons use the same glass. ⑥ The Antigravity and Codex icons no longer have jagged edges. The edges of menus and notifications don’t refract yet. Also fixed on every platform: an open menu turned transparent when the theme changed, and the transfer list lost its background partway down when it grew while open.',
   'Codex 压缩上下文的进度显示修正':
     'Codex compaction progress now displays correctly',
   '① Codex 压缩上下文期间显示「正在压缩上下文」，完成后才显示「已压缩上下文」。② 长对话压缩超过 30 秒时，用量卡不再提前显示「已压缩」；压缩失败时显示原因。':

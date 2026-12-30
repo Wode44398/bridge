@@ -1,0 +1,5 @@
+// Root build script. The Android Gradle Plugin version is pinned; everything else
+// (the framework WebView) ships with the platform, so there are no app dependencies.
+plugins {
+    id 'com.android.application' version '8.5.2' apply false
+}

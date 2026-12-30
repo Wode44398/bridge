@@ -167,6 +167,13 @@ export async function readLimits(id, { force = false } = {}) {
   return { ...view, cooling: cooling(id) };
 }
 
+/** 连重置卡的明细一起读一次。平常的轮询不带明细（上游要为它另发一次请求）。读不到就抛，由调用方说明。 */
+export async function readLimitsWithCredits(id, server) {
+  const raw = await server.request('account/rateLimits/read', {}, 20_000);
+  const view = store(id, raw, { full: true });
+  return { limits: { ...view, cooling: cooling(id) }, credits: raw?.rateLimitResetCredits || null };
+}
+
 /** 没有读数，或读数里有窗口已经过了重置时间（那个百分比不再作数）。 */
 export function limitsOutdated(id, now = Date.now()) {
   const view = cache.get(id)?.view;

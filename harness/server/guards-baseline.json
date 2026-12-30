@@ -1,0 +1,36 @@
+{
+  "$说明": "Q9 守卫的燃尽基线（guards.test.ts 读它）。rules：各规则在各文件的存量违规数，只准减不准加——减了就顺手把数下调。",
+  "rules": {
+    "containment-startswith": {
+      "extensions.ts": 2,
+      "review.ts": 1
+    },
+    "raw-child-kill": {
+      "terminal.ts": 1
+    },
+    "pid-liveness": {},
+    "no-bare-fake-adapter": {
+      "ask.test.ts": 1,
+      "away-mode.test.ts": 2,
+      "compact-pairing.test.ts": 1,
+      "failed-edit-footnote.test.ts": 1,
+      "gate-exit.test.ts": 1,
+      "memory.test.ts": 9,
+      "mirror-base.test.ts": 2,
+      "network-wait.test.ts": 1,
+      "pending-interactions.test.ts": 1,
+      "permission-rules.test.ts": 1,
+      "retire.test.ts": 1,
+      "run-identity.test.ts": 1,
+      "run-mode.test.ts": 2,
+      "session-access.test.ts": 1,
+      "session.test.ts": 8,
+      "steer-identity.test.ts": 1,
+      "steer-settle.test.ts": 2,
+      "subagent-mode.test.ts": 1,
+      "subagent.test.ts": 1,
+      "tool-feedback.test.ts": 1,
+      "verify-evidence.test.ts": 1
+    }
+  }
+}

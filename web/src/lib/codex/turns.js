@@ -53,6 +53,8 @@ export function newTurn({ text = '', attachments = [], live = false, id = null }
     error: null,                // { message, limit, status }
     attachments: [],            // 这一轮做出来的文件
     live,
+    settled: false,             // 实时跟到了终态
+    lost: false,                // 连接断了才收的口，真正的结局不知道（store/sync.js 据此补）
     adopted: false,
   };
 }

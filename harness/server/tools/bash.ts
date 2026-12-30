@@ -1,0 +1,25 @@
+// Bash 工具。实现按职责分在 bash/ 下；对外的名字仍从这里引。
+import "node:child_process";
+import "node:fs";
+import "node:os";
+import "node:path";
+import "./console-decode.ts";
+import "./types.ts";
+import "../sandbox.ts";
+import "../extensions.ts";
+import "../redact.ts";
+import "../desktop-host.ts";
+import "../helper-proc.ts";
+import "../proc-tree.ts";
+import "../resources.ts";
+import "./result-store.ts";
+import "./shell-words.ts";
+import "../tenant.ts";
+import "./shell-policy.ts";
+export { killTree } from "./bash/output.ts";
+export { shellDialect, deniedCommand, hostKillViolation, commandPolicyViolation, outsideReadDirs, withoutExistenceTests, commandScopeViolation, outsideReadCandidate } from "./bash/policy.ts";
+export { shell, childEnv } from "./bash/env.ts";
+export { commandCanVerify, unattributableVerify, zeroTestSignature } from "./bash/verify.ts";
+export { onBackgroundJobs, jobNeedsNotice, markJobNoticed, parseWatch, moveForegroundToBackground, runningJobsSummary, listJobs, stopJob, killAllJobs, killJobsFor, liveJobCount, finishedJobsSummary } from "./bash/jobs.ts";
+export type { JobEndInfo, JobInfo } from "./bash/jobs.ts";
+export { bashTool } from "./bash/tool.ts";

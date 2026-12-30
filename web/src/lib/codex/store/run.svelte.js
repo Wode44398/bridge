@@ -23,6 +23,7 @@ import { draftContext } from '../context.svelte.js';
 import { PERMS, permOf, loadPool, loadUsage, loadModels, speedOf, powerOf, restoreSelection, modelGroups, findModel } from './catalog.svelte.js';
 import { refreshSessions, ctxOf, errText, loadThread } from './sessions.svelte.js';
 import { prewarmUsed } from './warm.js';
+import { noteRunEvent, requestSync, resync, syncRuns } from './sync.js';
 import { pickAccount } from '../thread/words.js';
 import { codexPresets } from '../promptPresets.svelte.js';
 
@@ -35,6 +36,8 @@ let frame = 0;
 // 吐字震动、过程轻震、完成震动只认 watching：Codex 在后台接着跑时，别的分页里不该跟着震；提示音反过来，看不见时才响。
 const viewing = (th) => codex.view === 'threads' && (codex.sessionId || '') === (th.id || '') && typeof document !== 'undefined' && !document.hidden;
 const watching = (th) => viewing(th) && ui.screen === 'chatgpt' && !ui.settingsOpen;
+
+const hidden = () => typeof document !== 'undefined' && document.hidden;
 
 /* ---------------- 按帧放字 ---------------- */
 
@@ -73,7 +76,7 @@ function tick(now) {
       turn.shown = end;
       if (/\S/.test(piece) && watching(th)) haptic('text');
     }
-    if (turn.shown < turn.answer.length) { more = true; continue; }
+    if (turn.shown < turn.answer.length) { more = true; if (r.pending) armFinish(th, r); continue; }
     r.lastAt = 0;
     r.budget = 0;
     if (r.pending) settle(th, r);
@@ -83,6 +86,24 @@ function tick(now) {
 
 function schedule() {
   if (!frame && typeof requestAnimationFrame !== 'undefined') frame = requestAnimationFrame(tick);
+}
+
+// 收口不能只靠画面帧：页面在后台、窗口最小化时帧不来，这一轮就一直占着这条线程，别的设备接着开的轮会被当成
+//「已经在跟」而错过。看不见就当场收；看得见的，隔这么久没有一帧就直接收（帧还在来时 tick 会往后续，尾字照常放完）
+const NO_FRAME_MS = 1500;
+function finish(th, r) {
+  if (hidden()) return finishNow(th, r);
+  armFinish(th, r);
+  schedule();
+}
+function armFinish(th, r) {
+  clearTimeout(r.tail);
+  r.tail = setTimeout(() => finishNow(th, r), NO_FRAME_MS);
+}
+function finishNow(th, r) {
+  if (runs.get(th) !== r || !r.pending) return;
+  r.turn.shown = r.turn.answer.length;
+  settle(th, r);
 }
 
 /* ---------------- 事件 ---------------- */
@@ -138,7 +159,7 @@ function onEvent(th, r, ev) {
       }
     }
     r.pending = ev;
-    schedule();
+    finish(th, r);
     return;
   }
   if (ev?.type === 'queued-user') {
@@ -149,7 +170,13 @@ function onEvent(th, r, ev) {
   if (r.turn.joining && ev?.type !== 'session') r.turn.joining = false;
   const hadAnswer = !!r.turn.answer;
   const out = applyEvent(r.turn, ev);
-  if ((ev?.type === 'turn' || ev?.type === 'steer') && th.turns.some((x) => replayed(r.turn, x))) th.turns = th.turns.filter((x) => !replayed(r.turn, x));
+  if (ev?.type === 'turn' || ev?.type === 'steer') {
+    const old = th.turns.filter((x) => replayed(r.turn, x));
+    // 接回来的轮只有文字：附件从拿掉的那一份带过来
+    const same = old.find((x) => x.id === r.turn.id && x.user?.attachments?.length);
+    if (same && !r.turn.user?.attachments?.length) r.turn.user = same.user;
+    if (old.length) th.turns = th.turns.filter((x) => !old.includes(x));
+  }
   if (hadAnswer && !r.turn.answer) {
     r.budget = 0;
     r.lastAt = 0;
@@ -187,7 +214,10 @@ function onEvent(th, r, ev) {
   if (out.queue && th.id) loadQueue(th);
   if (out.fs) noteFsChange(out.fs);
   if (out.accountSwitch) { th.accountId = out.accountSwitch.to || th.accountId; loadPool(); }
-  if (ev.type === 'text') schedule();
+  if (ev.type === 'text') {
+    if (hidden()) r.turn.shown = r.turn.answer.length;   // 看不见时不攒着：回到前台再从头放，要落后好一阵
+    else schedule();
+  }
 }
 
 const TERMINAL = new Set(['done', 'interrupted', 'error']);
@@ -195,7 +225,10 @@ const TERMINAL = new Set(['done', 'interrupted', 'error']);
 function settle(th, r) {
   const ev = r.pending;
   r.pending = null;
+  clearTimeout(r.tail);
   applyEvent(r.turn, ev);
+  // lost：连接断了，这一轮真正的结局不知道，之后对账时以服务端为准（sync.js）
+  Object.assign(r.turn, ev.lost ? { lost: true } : { settled: true });
   runs.delete(th);
   th.running = false;
   if (th.queue?.length) loadQueue(th);
@@ -218,16 +251,18 @@ function settle(th, r) {
     codex.liveRuns = { ...codex.liveRuns, [th.id]: next };
     attach(th.id, next.userText || '', next.startedAt || 0, next.relaySource || null);
   }
+  // 收口之前别的设备可能已经开了下一轮，那一下总线事件没有接
+  requestSync();
 }
 
 function handlersFor(th, r) {
   return {
     onEvent: (ev) => onEvent(th, r, ev),
-    onError: (e) => onEvent(th, r, { type: 'error', message: errText(e, t('连接失败，请重试')), status: e?.status || '', limit: e?.limit || null }),
+    onError: (e) => onEvent(th, r, { type: 'error', message: errText(e, t('连接失败，请重试')), status: e?.status || '', limit: e?.limit || null, ...(e?.code === 'RECONNECT_TIMEOUT' ? { lost: true } : {}) }),
     onReconnecting: () => {},
     onClose: () => {
       // 连接断了又没收到终态（服务端重启这类）：按停止收口，别让小球一直转
-      if (runs.get(th) === r && !r.pending) onEvent(th, r, { type: 'interrupted' });
+      if (runs.get(th) === r && !r.pending) onEvent(th, r, { type: 'interrupted', lost: true });
     },
   };
 }
@@ -403,9 +438,10 @@ export async function stop(th = threadOf(codex.sessionId)) {
   if (r.turn.shown >= 0) r.turn.answer = r.turn.answer.slice(0, r.turn.shown);
   haptic('click');
   keepAsked(r.turn, th.ask);
-  try { await codexApi.stop(th.id || undefined); } catch {}
+  let lost = false;   // 停止没送到：那边可能还在跑，之后对账时接回来
+  try { await codexApi.stop(th.id || undefined); } catch { lost = true; }
   r.handle?.stop?.();
-  if (runs.get(th) === r && !r.pending) onEvent(th, r, { type: 'interrupted' });
+  if (runs.get(th) === r && !r.pending) onEvent(th, r, { type: 'interrupted', lost });
 }
 
 /** 插话：插进正在跑的这一轮。记录里靠右一个小气泡。 */
@@ -524,15 +560,18 @@ export async function answerAsk(th, payload) {
 
 // relaySource：总线 codex.run 在会话协作转来的消息开的轮上带的结构化来源。这种轮没有用户气泡，开头是「来自 …」那一行
 //（liveHead；认出转发前缀、没有来源时写「来自其他会话的消息」），历史载入后换成完整的
-async function attach(sessionId, userText = '', startedAt = 0, relaySource = null) {
+export async function attach(sessionId, userText = '', startedAt = 0, relaySource = null) {
   if (!sessionId) return;
   const th = threadOf(sessionId);
   if (runs.has(th)) return;
   let turn = lastTurn(th);
   // 历史里读到的「还在跑」那一轮（Codex 报 inProgress）：就地接上，别在后面再挂一轮——attach 事件会把它从头重放
-  const reused = !!turn && !turn.live && turn.status === 'exec';
+  // 发出去、还没拿到编号连接就断了的也是：按编号认不出，另挂一轮的话你的话会出现两遍
+  const reused = !!turn && !turn.live && (turn.status === 'exec'
+    || (turn.lost && !turn.id && !!turn.user?.text && turn.user.text.slice(0, 200) === liveHead(userText, relaySource).text.slice(0, 200)));
+  const before = reused ? { live: false, shown: -1, status: turn.status, endedAt: turn.endedAt, error: turn.error, lost: turn.lost, joining: false } : null;
   // joining：还没重放到它在做什么，前沿先不写字
-  if (reused) Object.assign(turn, { live: true, shown: 0, status: 'think', endedAt: null, joining: !turn.rows.length });
+  if (reused) Object.assign(turn, { live: true, shown: 0, status: 'think', endedAt: null, error: null, lost: false, joining: !turn.rows.length });
   if (!turn?.live) {
     const head = liveHead(userText, relaySource);
     const fresh = newTurn({ text: head.text, live: true });
@@ -553,17 +592,16 @@ async function attach(sessionId, userText = '', startedAt = 0, relaySource = nul
       th.running = false;
       th.turns = th.turns.filter((x) => x !== turn);
       th.loaded = false;
-      // 接的是历史里那一轮：拿掉之后重读，别让正开着的线程少一轮
-      if (reused) {
-        const l = { ...codex.liveRuns }; delete l[sessionId]; codex.liveRuns = l;
-        loadThread(sessionId, { follow: false });
-      }
+      const l = { ...codex.liveRuns }; delete l[sessionId]; codex.liveRuns = l;
+      // 正开着的、接的是历史里那一轮的：当场重读，别少一轮，也别停在更早的一轮上
+      if (reused || codex.sessionId === sessionId) loadThread(sessionId, { follow: false });
+      requestSync();   // 也可能只是那一下没问到，其实还在跑
     }
   } catch {
     if (runs.get(th) === r) {
       runs.delete(th);
       th.running = false;
-      if (reused) Object.assign(turn, { live: false, shown: -1, status: 'exec', joining: false });
+      if (reused) Object.assign(turn, before);
     }
   }
 }
@@ -582,20 +620,16 @@ export function attachIfLive(sessionId) {
 }
 
 /** 进页时接上所有在跑的轮（别的设备发起的、Codex 自己续跑的也算）。 */
-export async function resumeAll() {
-  let a = null;
-  try { a = await codexApi.active(); } catch { return; }
-  const list = Array.isArray(a?.runs) ? a.runs : a?.active && a.sessionId ? [{ sessionId: a.sessionId, userText: a.userText, startedAt: a.startedAt }] : [];
-  for (const run of list) {
-    codex.liveRuns = { ...codex.liveRuns, [run.sessionId]: { startedAt: run.startedAt || 0, userText: run.userText || '' } };
-    attach(run.sessionId, run.userText || '', run.startedAt || 0);
-  }
-}
+export const resumeAll = () => syncRuns({ all: true });
 
 let offBus = null;
+const onVisible = () => { if (!document.hidden) requestSync(0); };
 export function watchBus() {
   offBus?.();
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
   offBus = busOn((ev) => {
+    // 每次连上总线都有这一条：断着的那段时间开跑、跑完的轮不会补推
+    if (ev?.type === 'hello') { resync(); return; }
     if (ev?.type === 'codex.pool' && ev.pool) {
       codex.pool = ev.pool;
       // 额度卡还停在「读不到」，推来的快照里这个号已经有额度了（号刚起来）：补读一次
@@ -650,6 +684,7 @@ export function watchBus() {
       return;
     }
     if (ev?.type !== 'codex.run' || !ev.sessionId) return;
+    noteRunEvent();
     if (ev.live) {
       codex.liveRuns = { ...codex.liveRuns, [ev.sessionId]: { startedAt: ev.startedAt || 0, userText: ev.userText || '' } };
       // 正在看的线程或已经打开过的线程：接上看它跑
