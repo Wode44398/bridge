@@ -1,6 +1,0 @@
-{
-  "name": "bridge-client-desktop",
-  "version": "1.0.0",
-  "private": true,
-  "main": "main.cjs"
-}

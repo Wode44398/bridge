@@ -1,5 +1,0 @@
-{
-  "mirrors": [
-    "https://github.com/Wode44398/bridge/releases/download/v{version}/{file}"
-  ]
-}
