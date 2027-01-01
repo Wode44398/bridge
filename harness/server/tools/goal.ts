@@ -3,6 +3,7 @@
 //     没过就把失败输出交回，模型这一轮接着改。没声明验证命令的，按模型的声明。
 //   · blocked：离了人做不下去（要一个决定、权限、缺的信息）——这一轮收尾时目标暂停，等用户。
 import { fail, ok, type Tool, type ToolRunResult } from "./types.ts";
+import { tenantShell } from "../tenant.ts";
 
 export const updateGoalTool: Tool = {
   // 跑的是用户在目标里写的验证命令，模型改不了它；按只读判权限
@@ -38,6 +39,15 @@ export const updateGoalTool: Tool = {
       };
     }
     if (status !== "done") return fail("bad status", 'status must be "done" or "blocked".');
+    // 保留用户要求的验证条件。权限不足时暂停等待，不能按「未声明验证命令」直接达成。
+    if (goal.verify && !tenantShell()) {
+      const reason = "当前账号无命令行权限，验证命令未执行";
+      goal.block(reason);
+      return {
+        ...fail("goal blocked", "This account has no command line. Verification was not run. The goal will pause after this round. Tell the user why."),
+        outcome: `目标暂停：${reason}`,
+      };
+    }
     const verdict = await goal.claimDone(String(args.summary ?? "").trim().slice(0, 500));
     const extra = verdict.verification ? { verification: verdict.verification } : {};
     if (verdict.passed) {

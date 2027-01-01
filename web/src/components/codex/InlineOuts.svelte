@@ -9,6 +9,8 @@
   import GenImage from './GenImage.svelte';
   import { codexArtifactUrl, openPreview, kindOf } from '../../lib/preview.svelte.js';
   import { send, enqueue } from '../../lib/codex/store.svelte.js';
+  import { t, tr } from '../../lib/i18n.js';
+  import { mediaPending } from '../../lib/codex/thread/words.js';
 
   let { outs = [], sid = '', live = false, running = false } = $props();
 
@@ -27,7 +29,14 @@
       {:else if o.type === 'media'}
         <div class="t-media">
           {#key o.seg.id}
-            {#if o.seg.mediaKind === 'image'}<ChatMediaImage id={o.seg.id} prompt={o.seg.prompt} ext={o.seg.ext || ''} />
+            {#if o.seg.status === 'generating'}
+              <div class="t-wait sq" role="status">
+                <span class="shimmer">{mediaPending(o.seg.mediaKind)}</span>
+                {#if o.seg.elapsed > 0}<span>{t('{n} 秒', { n: o.seg.elapsed })}</span>{/if}
+              </div>
+            {:else if o.seg.status === 'error'}
+              <div class="t-error sel-text" role="status">{tr(o.seg.error || '') || t('生成失败')}</div>
+            {:else if o.seg.mediaKind === 'image'}<ChatMediaImage id={o.seg.id} dataUrl={o.seg.dataUrl} prompt={o.seg.prompt} ext={o.seg.ext || ''} />
             {:else if o.seg.mediaKind === 'video'}<ChatMediaVideo seg={o.seg} />
             {:else}<ChatMediaAudio seg={o.seg} />{/if}
           {/key}
@@ -54,6 +63,8 @@
   .cx-outs { display: flex; flex-direction: column; gap: 8px; }
   .t-widget { margin: 2px 0; }
   .t-media { align-self: flex-start; max-width: 100%; }
+  .t-wait { display: flex; align-items: center; gap: 10px; --r: 12px; padding: 12px 16px; background: var(--fill1); color: var(--fg2); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .t-error { color: var(--del); font-size: 14px; overflow-wrap: anywhere; }
   .t-gen { align-self: flex-start; --r: 12px; overflow: hidden; border: 1px solid var(--line2); background: var(--fill1); }
   .t-gen img { display: block; max-width: min(100%, 360px); max-height: 320px; object-fit: contain; }
   .t-av { align-self: flex-start; display: block; --r: 12px; max-width: min(100%, 480px); max-height: 320px; background: var(--fill2); }

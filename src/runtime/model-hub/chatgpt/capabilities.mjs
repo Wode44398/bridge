@@ -18,6 +18,13 @@ export function planCaps(m) {
   return out;
 }
 
+// 目录和已添加快照保留上游原值。列表（含旧客户端）用 contextWindow 展示自动值，
+// 调用配置另取标准窗口，切回小窗口不需要猜数字。
+export function planWindowView(m) {
+  if (!m.maxContextWindow || m.maxContextWindow === m.contextWindow) return m;
+  return { ...m, standardContextWindow: m.contextWindow, contextWindow: m.maxContextWindow };
+}
+
 export function planThinking(m) {
   if (!m.reasoningLevels?.length) return {};
   return {

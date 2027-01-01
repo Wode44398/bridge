@@ -88,45 +88,119 @@ function hasServerComponent(installRoot) {
 
 function deviceFile(clientHome) { return path.join(clientHome, 'config', 'device.json'); }
 
+// 系统密钥服务暂时不可用时仍可登记，但本次进程退出即失效。不同安装和服务端各自隔离。
+const volatileDevices = new Map();
+const deviceKey = (home, origin) => JSON.stringify([deviceFile(home), origin]);
+
+function deviceCodec(storage) {
+  function available() {
+    return storage.isEncryptionAvailable() && storage.getSelectedStorageBackend?.() !== 'basic_text';
+  }
+  return {
+    encrypt: text => available() ? storage.encryptString(text) : null,
+    decrypt: buf => available() ? storage.decryptString(buf) : null,
+  };
+}
+
+function seal(token, encrypt) {
+  try {
+    const bytes = encrypt?.(token);
+    if (Buffer.isBuffer(bytes) && bytes.length && !bytes.equals(Buffer.from(token, 'utf8'))) {
+      return bytes.toString('base64');
+    }
+  } catch { /* 不把系统异常或凭据写入日志 */ }
+  return null;
+}
+
+function saveDevices(file, all) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(all, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
+// 旧版在系统加密不可用时也可能标记 enc。只迁移已知的 32 字节设备令牌格式，
+// 不能因暂时解不开就把其他密文当作字符串，或抹掉仍可恢复的加密记录。
+function migrateDevices(clientHome, encrypt) {
+  const file = deviceFile(clientHome);
+  const all = loadJson(file, {});
+  let changed = false;
+  for (const [origin, rec] of Object.entries(all || {})) {
+    if (!rec?.deviceId || typeof rec.token !== 'string' || !rec.token) continue;
+    let token = rec.token;
+    if (rec.enc) {
+      const bytes = Buffer.from(token, 'base64');
+      token = bytes.toString('utf8');
+      if (bytes.length !== 43 || !/^[A-Za-z0-9_-]{43}$/.test(token)
+          || Buffer.from(token, 'base64url').toString('base64url') !== token) continue;
+    }
+    const stored = seal(token, encrypt);
+    if (stored) all[origin] = { ...rec, token: stored, enc: true };
+    else {
+      volatileDevices.set(deviceKey(clientHome, origin), { deviceId: rec.deviceId, owner: rec.owner, name: rec.name, token });
+      delete all[origin];
+    }
+    changed = true;
+  }
+  if (changed) saveDevices(file, all);
+}
+
 /** 读本 origin 的设备记录：{ deviceId, owner, name, token }，没有返回 null。 */
 function readDevice(clientHome, origin, decrypt) {
+  const current = volatileDevices.get(deviceKey(clientHome, origin));
+  if (current) return { ...current };
   const all = loadJson(deviceFile(clientHome), {});
   const rec = all && all[origin];
   if (!rec || !rec.deviceId || !rec.token) return null;
   let token = '';
-  try { token = rec.enc ? decrypt(Buffer.from(rec.token, 'base64')) : String(rec.token); } catch { return null; }
+  try { if (rec.enc) token = decrypt(Buffer.from(rec.token, 'base64')); } catch { return null; }
   return token ? { deviceId: String(rec.deviceId), owner: String(rec.owner || ''), name: String(rec.name || ''), token } : null;
 }
 
 /** 只读本 origin 的设备 id，不解密令牌（preload 的同步 connection:sync 用）。没有记录 / 记录不全回 ''。 */
 function readDeviceId(clientHome, origin) {
+  const current = volatileDevices.get(deviceKey(clientHome, origin));
+  if (current) return current.deviceId;
   const all = loadJson(deviceFile(clientHome), {});
   const rec = all && all[origin];
   return rec && rec.deviceId && rec.token ? String(rec.deviceId) : '';
 }
 
-function writeDevice(clientHome, origin, { deviceId, owner, name, token }, encrypt) {
+function writeDevice(clientHome, origin, { deviceId, owner, name, token }, encrypt, onSaveError) {
   const file = deviceFile(clientHome);
   const all = loadJson(file, {});
-  let stored = token, enc = false;
-  if (encrypt) { try { stored = encrypt(token).toString('base64'); enc = true; } catch { stored = token; enc = false; } }
-  all[origin] = { deviceId, owner, name, token: stored, enc, savedAt: new Date().toISOString() };
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = file + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(all, null, 2));
-  fs.renameSync(tmp, file);
+  const key = deviceKey(clientHome, origin);
+  const stored = seal(token, encrypt);
+  // 重新登记已在服务端使旧令牌失效。即使磁盘暂时不可写也必须切到新的记录。
+  volatileDevices.set(key, { deviceId, owner, name, token });
+  try {
+    if (stored) {
+      all[origin] = { deviceId, owner, name, token: stored, enc: true, savedAt: new Date().toISOString() };
+      saveDevices(file, all);
+      volatileDevices.delete(key);
+      return true;
+    }
+    if (all[origin]) {
+      delete all[origin];
+      saveDevices(file, all);
+    }
+  } catch {
+    onSaveError?.();
+  }
+  return false;
 }
 
 function forgetDevice(clientHome, origin) {
+  const forgotten = volatileDevices.delete(deviceKey(clientHome, origin));
   const file = deviceFile(clientHome);
   const all = loadJson(file, {});
-  if (!all[origin]) return false;
+  if (!all[origin]) return forgotten;
   delete all[origin];
-  fs.writeFileSync(file, JSON.stringify(all, null, 2));
+  saveDevices(file, all);
   return true;
 }
 
 module.exports = {
   KINDS, normalizeOrigin, isLoopbackHost, isPrivateHost, resolve, hasServerComponent,
-  readDevice, readDeviceId, writeDevice, forgetDevice, loadJson,
+  readDevice, readDeviceId, writeDevice, forgetDevice, loadJson, deviceCodec, migrateDevices,
 };

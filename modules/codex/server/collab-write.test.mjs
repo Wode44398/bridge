@@ -541,7 +541,7 @@ test('崩溃的轮：内核收工回调只一次（Codex 子会话给 Claude 父
 
 // 假 app-server：只有认领用到的 adoptTurn；回调由测试手动推
 function fakeAdoptServer(result) {
-  const s = { adopted: [] };
+  const s = { id: server.id, adopted: [] };
   s.adoptTurn = (threadId, turnId, handlers) => { s.adopted.push({ threadId, turnId, handlers }); return result; };
   installAdopter(s);
   return s;

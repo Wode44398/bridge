@@ -111,7 +111,7 @@ export function createSessionActions(pc) {
   function menuHeight(kind, id) {
     let rows = 4, extra = 0;
     if (kind === 'archived') rows = 2;
-    else if (kind === 'peer') rows = 1;
+    else if (kind === 'peer') rows = 3;
     else if (kind === 'group') rows = 2;
     else if (kind === 'project') {
       const p = pc.projects.find((x) => x.id === id);

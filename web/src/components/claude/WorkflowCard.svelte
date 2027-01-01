@@ -28,7 +28,7 @@
   // 时长显示倍数：演出台把拟真的自然时长压进片子时会给（lib/stage.js），平时是 1
   const ts = $derived(stageTimeScale(tool.id));
 
-  let { tool, inGroup = false, live = false, onOpen = undefined } = $props();
+  let { tool, codex = false, inGroup = false, live = false, onOpen = undefined } = $props();
   // 点开 = 官方 openTasksPaneAtTask：右侧工作台切到「任务」视图并定位到这条工作流的详细卡
   function open() { if (onOpen) onOpen(tool); else openTaskDetail(tool); }
   function onKey(e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } }
@@ -66,15 +66,15 @@
   // 进度树（官方 hD）→ 计数 / 点阵；agents 按 phase 顺序一格一个。跑完后先按任务终态收尾
   //（还标着 progress 的 agent 记成失败，官方 _t），点阵停在最终状态。
   const progress = $derived(task ? (running ? task.progress : settleProgress(task.progress, status)) : []);
-  const wf = $derived(compact ? deriveWorkflow(progress, running ? { now, settled: false } : { settled: true }) : undefined);
+  const wf = $derived(compact ? deriveWorkflow(progress, running && !codex ? { now, settled: false } : { settled: !running }) : undefined);
   const counts = $derived(wf ? wf.counts : EMPTY_COUNTS);
-  const agents = $derived(wf ? agentDotStates(wf.phases.flatMap((p) => p.agents), running ? { now } : {}) : undefined);
+  const agents = $derived(wf ? agentDotStates(wf.phases.flatMap((p) => p.agents), running && !codex ? { now } : {}) : undefined);
   const hasAgents = $derived(!!wf && wf.counts.total > 0);
   // bridge 偏离（10-30）：点阵下面一行模型构成「DeepSeek-V4-Pro ×2 · Sonnet 5.5 ×2」——子 agent 派给了谁，一眼可见
   const wfAgents = $derived(wf ? wf.phases.flatMap((p) => p.agents) : []);
   const models = $derived(agentModelMix(wfAgents));
   const modelLine = $derived(models.map((m) => (m.actual ? `${m.name} → ${m.actual}` : m.name) + (m.count > 1 ? ` ×${m.count}` : '')).join(' · '));
-  $effect(() => { if (!cp.modelsReady && wfAgents.some((a) => isCustomModel(a.model) || isCustomModel(a.servedModel))) ensureCustomModels(); });
+  $effect(() => { if (!codex && !cp.modelsReady && wfAgents.some((a) => isCustomModel(a.model) || isCustomModel(a.servedModel))) ensureCustomModels(); });
   const startedAt = $derived(task && task.startedAt ? task.startedAt : 0);
   const elapsed = $derived.by(() => {
     if (running) return startedAt ? fmtDurPanel(Math.max(0, now - startedAt) * ts) : '';
@@ -83,10 +83,10 @@
   });
   // 运行速度（设置里开，lib/tokRate.js）：卡片右上角一枚读数——所有 agent 合起来的吞吐 + 迷你曲线。
   // 在跑 = 最近 12 秒的吞吐（数字提亮、曲线末端呼吸点），跑完 = 全程均值、曲线定格
-  const rate = $derived(prefs.tokRate && compact && task ? task.rate : null);
+  const rate = $derived((codex || prefs.tokRate) && compact && task ? task.rate : null);
   const rateV = $derived(flowTps(rate, running));
   const spark = $derived(rateV > 0 ? sparkValues(rate, running) : []);
-  const rateTip = $derived(!rate ? '' : running
+  const rateTip = $derived(codex ? t('子智能体合计输出速度（相邻两次刷新）') : !rate ? '' : running
     ? t('全部 agent 合计输出速度（近 12 秒）· 峰值 {peak} tok/s', { peak: fmtTps(rate.peak) || '—' })
     : t('全部 agent 合计输出速度 · 全程平均 · 峰值 {peak} tok/s', { peak: fmtTps(rate.peak) || '—' }));
   const STATUS_WORD = { completed: 'Completed', failed: 'Failed', stopped: 'Stopped' };
@@ -95,7 +95,7 @@
 
 {#if compact}
   <div class="wrap cardwrap" data-stage="card.workflow" data-stage-key={tool.id}>
-    <button type="button" class="card" data-stage="workflow.open" data-stage-key={tool.id} class:settled={!running} aria-label={name ? `View workflow: ${name}` : 'View workflow'} onclick={open}>
+    <button type="button" class="card" data-stage="workflow.open" data-stage-key={tool.id} class:settled={!running} aria-label={codex ? t('查看子智能体') : name ? `View workflow: ${name}` : 'View workflow'} onclick={open}>
       <span class="surface" aria-hidden="true"></span>
       <span class="col">
         {#if name}
@@ -105,9 +105,10 @@
           </span>
         {/if}
         <span class="meta" class:pb={!name}>
-          <span class="kind" class:t7={!!name} class:cl-shine={running && !name}>{pre ? 'Starting workflow' : 'Workflow'}</span>
-          {#if statusWord}<span class="st" class:danger={failed}>{statusWord}</span>{/if}
-          {#if hasAgents}<span class="cnt"><span class="t7">{counts.total}</span>{counts.total === 1 ? ' agent' : ' agents'}</span>{/if}
+          <span class="kind" class:t7={!!name} class:cl-shine={running && !name}>{codex ? t('本轮') : pre ? 'Starting workflow' : 'Workflow'}</span>
+          {#if statusWord && !codex}<span class="st" class:danger={failed}>{statusWord}</span>{/if}
+          {#if codex && hasAgents}<span class="cnt">{t('{done} / {total} 已完成', { done: counts.done, total: counts.total })}</span>
+          {:else if hasAgents}<span class="cnt"><span class="t7">{counts.total}</span>{counts.total === 1 ? ' agent' : ' agents'}</span>{/if}
           {#if elapsed}<span class="tm">{elapsed}</span>{/if}
           {#if !name && rateV > 0}<span class="flow-rate" title={rateTip}><TokRate value={rateV} tone={running ? 'live' : 'plain'} /></span>{/if}
         </span>
@@ -117,7 +118,7 @@
         {#if modelLine}<span class="models" class:differs={models.some((m) => m.actual)} title={modelLine}>{#each models as m, i (m.name + '\n' + m.actual)}{i ? '\u00a0· ' : ''}<ModelName name={m.name} actual={m.actual} wrap />{m.count > 1 ? ` ×${m.count}` : ''}{/each}</span>{/if}
         {#if reason}<span class="why">{reason}</span>{/if}
       </span>
-      <span class="ic caret" aria-hidden="true">{glyph('CaretRight')}</span>
+      <span class="ic wf-caret" aria-hidden="true">{glyph('CaretRight')}</span>
     </button>
   </div>
 {:else}
@@ -128,7 +129,7 @@
       {#if stopped || failed}<span class="badge" class:danger={failed} title={reason || undefined}>{stopped ? 'Stopped' : 'Failed'}</span>{/if}
       {#if reason}<span class="reason trunc">{reason}</span>{/if}
       {#if running}<span class="sr-only">running</span>{/if}
-      <span class="ic caret rowcaret" aria-hidden="true">{glyph('CaretRight')}</span>
+      <span class="ic wf-caret rowcaret" aria-hidden="true">{glyph('CaretRight')}</span>
     </div>
   </div>
 {/if}
@@ -177,7 +178,7 @@
   .models { position: relative; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12.5px; line-height: 16px; color: var(--muted); }
   .models.differs { white-space: normal; }   /* 有不一致的就折行写全，不让行尾截掉 */
   /* 右侧 CaretRight（官方 Sy：muted，高度对齐标题行 20px） */
-  .caret { flex: none; display: flex; align-items: center; justify-content: center; width: 1em; height: 20px; font-size: 16px; font-weight: 533; color: var(--muted); font-feature-settings: "liga" 0; }
+  .wf-caret { flex: none; display: flex; align-items: center; justify-content: center; width: 1em; height: 20px; font-size: 16px; font-weight: 533; color: var(--muted); font-feature-settings: "liga" 0; }
 
   /* —— 单行（官方 zD 非卡态）：gap 3px、r4 —— */
   .row {

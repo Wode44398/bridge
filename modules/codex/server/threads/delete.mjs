@@ -7,10 +7,12 @@ import * as codexHist from '../codex-history.mjs';
 import * as pool from '../pool/index.mjs';
 import { ownsThread, threadAccount, forgetThread } from '../ownership.mjs';
 import { forgetOwner } from '../agents/codex/adopt.mjs';
+import { cancelRecovery } from '../recovery/state.mjs';
 import { codexGenKey } from '../agents/codex/gen.mjs';
-import { hubThreadRoute } from '../hub/provider.mjs';
-import { forgetAgentsOf } from '../ext-agents/ledger.mjs';
+import { workerServer } from '../ext-agents/route.mjs';
+import { extAgentsOf, forgetAgentsOf } from '../ext-agents/ledger.mjs';
 import { eraseRecords } from '../member/records.mjs';
+import { stopChildTurns } from '../subagents/requests.mjs';
 
 // 主对话一结束，它派出去的就收到停止，停稳要一会儿；还在跑的删不掉，等一等
 async function eraseAgents(server, ids) {
@@ -31,7 +33,11 @@ export async function deleteCodexThread(ctx, sessionId) {
   // 在跑的会话先停再删：不然台账先清了、那一轮跑完又把 sidecar 写回来，留下一个删不掉也读不了的条目
   const running = findGenBySession(codexGenKey(ctx.key), id);
   if (running && !running.done) return { ok: false, status: 409, code: 'busy', error: '这个会话还在跑，先停下再删' };
-  await settleUsage(ctx, 'codex', id);
+  cancelRecovery(ctx, id);
+  // 换过号的会话在旧进程上可能还有单独工作的子任务。移除归属凭据后就不能再按会话中断它们。
+  await Promise.all([settleUsage(ctx, 'codex', id), stopChildTurns(ctx, id)]);
+  const latest = findGenBySession(codexGenKey(ctx.key), id);
+  if (latest && !latest.done) return { ok: false, status: 409, code: 'busy', error: '这个会话还在跑，先停下再删' };
   const linked = codexHist.readThreadMeta(id, ctx.codexHist)?.desktop;
   const route = linked ? null : pool.serverForThread(ctx, { accountId: threadAccount(id) });
   if (!codexHist.removeConversation(id, ctx.codexHist)) return { ok: false, status: 400, code: 'failed', error: '无法删除该会话的记录' };
@@ -39,8 +45,15 @@ export async function deleteCodexThread(ctx, sessionId) {
   forgetOwner(id);
   let codexDeleted = false;
   try { if (route?.server) codexDeleted = !!(await route.server.deleteThread(id)); } catch {}
-  const agents = forgetAgentsOf(ctx, id);
-  if (agents.length) eraseAgents(hubThreadRoute(ctx)?.server, agents);
+  const grouped = new Map();
+  for (const worker of extAgentsOf(ctx, id)) {
+    const server = workerServer(ctx, worker);
+    if (!server) continue;
+    if (!grouped.has(server)) grouped.set(server, []);
+    grouped.get(server).push(worker.id);
+  }
+  forgetAgentsOf(ctx, id);
+  for (const [server, ids] of grouped) void eraseAgents(server, ids);
   // 进沙箱的成员：换过号的会在几处留底，一并删掉
   if (eraseRecords(ctx, id)) codexDeleted = true;
   try { sessionGone(ctx, id, { agent: 'codex' }); } catch {}   // 会话树跟着清，侧栏不再留着打不开的一行

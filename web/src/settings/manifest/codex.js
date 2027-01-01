@@ -127,23 +127,31 @@ const pages = [
       ] },
     ] }),
 
-  sub('chat', t('对话'), {
+  sub('chat', t('对话'), { when: [on, use],
     sections: [
-      { id: 'main', rows: [
+      { id: 'main', when: [admin], rows: [
         flip('askUser', t('请求用户输入')),
         flip('askWait', t('提问后等待回答'), { note: t('开启后，Codex 提问时暂停，收到回答后继续。') }),
         flip('goals', t('目标'), { note: t('开启后，Codex 会自动继续未完成的目标并持续消耗额度。') }),
+        { type: 'number', id: 'codex.subagentLimit', label: t('子智能体并发上限'), bind: 'codex.subagentLimit', min: 1, max: 64, empty: 'Codex',
+          note: t('每个会话可同时运行 1 至 64 个内置子智能体，不含主智能体。留空跟随 Codex。更改从下一轮生效，有后台任务时延至空闲后生效。') },
       ] },
-      { id: 'style', title: t('个性化'), rows: [
+      { id: 'recovery', title: t('自动恢复'), owner: 'account', note: t('仅恢复本账号未完成的任务。自动继续会消耗额度，可在对话中取消等待。'), rows: [
+        flip('autoResumeOnRestart', t('服务重启后自动继续')),
+        flip('autoResumeOnNetwork', t('网络恢复后自动继续')),
+        flip('autoContinueOnLimit', t('限额重置后自动继续')),
+      ] },
+      { id: 'cache', title: t('上下文缓存'), when: [admin], note: t('缓存时间为估计值。自动压缩仅适用于管理员自己的空闲长对话，可能消耗额度。'), rows: [
+        pick('cacheExpiry', t('临期处理')),
+        pick('cacheMinutes', t('预计有效期'), { when: [{ not: [{ is: 'codex.cacheExpiry', eq: 'off' }] }] }),
+      ] },
+      { id: 'style', title: t('个性化'), when: [admin], rows: [
         pick('baseStyle', t('基础风格和语气')),
         pick('warmth', t('亲和力')),
         pick('enthusiasm', t('热情程度')),
         pick('formatting', t('标题和列表')),
         pick('emoji', t('表情符号')),
         { type: 'action', id: 'codex.resetStyle', label: t('恢复默认风格'), act: 'codex.resetStyle', verb: tc('defaults', '恢复'), busy: t('正在恢复…'), when: [{ is: 'codex.styled' }] },
-      ] },
-      { id: 'words', rows: [
-        { type: 'text', id: 'codex.instructions', label: t('自定义指令'), bind: 'codex.instructions', lines: 7, max: 8000, clear: true, confirm: { title: t('清空自定义指令？'), yes: t('清空'), on: [''] } },
       ] },
     ] }),
 
@@ -155,6 +163,12 @@ const pages = [
           { row: 'codexPrompt.source', label: t('正文来源') }, { row: 'codexPrompt.g-base', label: t('Bridge 说明') }, { row: 'codexPrompt.append', label: t('追加指令') },
           { row: 'codexPrompt.files', label: t('附加文件') }, { row: 'codexPrompt.assign', label: t('适用项目') },
         ] },
+      ] },
+      // 各预设只记是否包含，不复制服务器原有的指令，恢复或删除预设也不应改动它。
+      { id: 'words', owner: 'server', title: t('服务器'), rows: [
+        { type: 'text', id: 'codex.instructions', label: t('自定义指令'), bind: 'codex.instructions', lines: 7, max: 8000, clear: true,
+          sub: t('所有 Codex 用户共用。可在「Bridge 说明」的「基础」中按预设关闭。'),
+          confirm: { title: t('清空自定义指令？'), body: t('清空后，所有预设都将失去这份共用指令。'), yes: t('清空'), on: [''] } },
       ] },
     ] }),
 
@@ -211,6 +225,7 @@ const pages = [
         local('promptSuggestions', t('输入建议')),
         local('splitUltra', t('独立显示 Ultra 开关')),
         local('brief', t('简略信息流')),
+        local('showEditedFiles', t('每轮末尾显示已编辑的文件')),
         local('tokenUsage', t('本轮 Token 消耗')),
         local('tokenSpeed', t('输出速度')),
       ] },

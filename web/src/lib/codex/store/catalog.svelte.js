@@ -12,6 +12,7 @@ import { visibleCodexAccounts } from '../settings-logic.js';
 import { normTier, effectiveTier } from '../../speedTier.js';
 import { codex, current } from './state.svelte.js';
 import { codexPrefs } from '../prefs.svelte.js';
+import { pickAccount } from '../thread/words.js';
 
 const SEL_KEY = 'bridge-codex-selection';
 
@@ -28,27 +29,77 @@ const sortEfforts = (list) => {
   return uniq.map((e, i) => [e, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([e]) => e);
 };
 
+// 固定账号的会话按自己的目录显示，手动切号后跟随下一轮。
+function speedAccount(pool, th) {
+  const id = th.accountId;
+  if (id === 'hub') return pickAccount(pool, 'hub')?.id;
+  if (!id) return pool?.router?.enabled || pool?.boxed ? null : pool?.activeId;
+  const account = pool?.accounts?.find(a => a.id === id);
+  if (account?.frozen || (pool?.accounts && !account)) return null;
+  if (pool?.boxed) {
+    if (!th.accountPinned && pool.side && !!account?.own !== (pool.side === 'own')) return pool.activeId;
+    return id;
+  }
+  const follows = !pool?.router?.enabled || pool.router.strategy === 'fill';
+  if (follows && !th.desktop && pool?.pickedAt > th.accountSince && pool.activeId) return pool.activeId;
+  return account?.cooling ? null : id;
+}
+
+function poolSpeeds(tiers) {
+  const ids = (tiers || []).map(t => t.id ?? t);
+  return ['fast', 'ultrafast'].filter(speed => ids.includes(speed === 'fast' ? 'priority' : speed));
+}
+
+// 智能分派在用户选定速度后再选号。账号冻结或用量重置可能只推送池快照，不一定更新模型目录。
+function speedCatalog(models, pool, th) {
+  if (!models?.accounts) return null;
+  const smartIds = !th.desktop && pool?.speedAccounts;
+  const fixed = smartIds ? null : speedAccount(pool, th);
+  if (!smartIds && !fixed) return null;
+  const byModel = new Map();
+  for (const id of smartIds || [fixed]) {
+    for (const row of models.accounts[id] || []) {
+      const key = row.model || row.id;
+      byModel.set(key, [...(byModel.get(key) || []), ...(row.serviceTiers || [])]);
+    }
+  }
+  return byModel;
+}
+
+// 从模型中心切回订阅会先迁移会话。优先落在能兑现选择的账号，避免开轮前再迁一次。
+export function poolDestination(model, tier) {
+  const pool = codex.pool;
+  if (pool?.speedAccounts && codex.models?.accounts) {
+    const fit = pool.speedAccounts.filter(id => {
+      const row = codex.models.accounts[id]?.find(m => m.id === model || m.model === model);
+      return row && (tier === 'standard' || poolSpeeds(row.serviceTiers).includes(tier));
+    });
+    if (fit.length) return fit.includes(pool.activeId) ? pool.activeId : fit[0];
+  }
+  return pickAccount(pool, 'hub')?.id || '';
+}
+
 /**
  * 选择器的分组：
  *   { key:'pool', name:'ChatGPT 账号', items:[…] }，然后模型中心每个服务一组 { key, name, logo, hub:true, items }
- * 条目：{ id, name, desc, efforts, defEffort, speeds, ctx, accounts, isDefault, hub, service, local?, loaded? }
- *   speeds：这个型号能选的速度档（[] / ['fast'] / ['fast','ultrafast']）。号池 = ChatGPT 订阅，serviceTiers 里有 priority 就只有 Fast；
+ * 条目：{ id, name, desc, efforts, defEffort, speeds, ctx, isDefault, hub, service, local?, loaded? }
+ *   speeds：这个型号能选的速度档（[] / ['fast'] / ['fast','ultrafast']）。号池按实际账号的 serviceTiers；
  *   模型中心 = 服务端随目录带下来的 speeds（只官方 OpenAI 的服务有）。
  */
 export function modelGroups() {
   const m = codex.models;
   const groups = [];
   const merged = Array.isArray(m?.merged) ? m.merged.filter((x) => x?.id && !x.hidden) : [];
+  const catalog = speedCatalog(m, codex.pool, current());
   const own = merged.map((x) => ({
     id: x.id, name: x.displayName || x.id, desc: x.description || '',
     efforts: sortEfforts((x.supportedReasoningEfforts || []).map((e) => e.effort)),
     defEffort: x.defaultReasoningEffort || '',
     ultraBase: x.ultraBase,
-    speeds: (x.serviceTiers || []).some((s) => s.id === 'priority') ? ['fast'] : [],
+    speeds: poolSpeeds(catalog ? catalog.get(x.model || x.id) : x.serviceTiers),
     ctx: x.contextWindow || null,
     // 能不能直接听语音（Codex 目录里的 inputModalities）：输入栏据此出语音键
     audio: Array.isArray(x.inputModalities) && x.inputModalities.includes('audio'),
-    accounts: Array.isArray(x.accounts) ? x.accounts : [],
     isDefault: !!x.isDefault, hub: false, service: '',
   })).filter((x) => x.efforts.length);
   if (own.length) groups.push({ key: 'pool', name: 'ChatGPT', items: own });
@@ -57,7 +108,7 @@ export function modelGroups() {
     const base = codexCapabilities(caps.data);
     const items = (base?.models || []).map((x) => ({
       id: x.id, name: x.name || x.id, desc: x.description || '', efforts: sortEfforts(x.efforts || []), defEffort: '',
-      speeds: (x.serviceTiers || []).includes('priority') ? ['fast'] : [], ctx: null, accounts: [], isDefault: x.id === base?.defaults?.model, hub: false, service: '',
+      speeds: poolSpeeds(x.serviceTiers), ctx: null, isDefault: x.id === base?.defaults?.model, hub: false, service: '',
     }));
     if (items.length) groups.push({ key: 'pool', name: 'ChatGPT', items });
   }
@@ -67,7 +118,7 @@ export function modelGroups() {
       efforts: sortEfforts(Array.isArray(x.efforts) && x.efforts.length ? x.efforts.map((e) => (typeof e === 'string' ? e : e?.id || e?.value)) : ['medium']),
       defEffort: x.effortDefault || '', speeds: hubSpeeds(x.speeds), ctx: x.contextWindow || null, ctxGuess: !!x.contextGuess,
       audio: Array.isArray(x.inputModalities) && x.inputModalities.includes('audio'),
-      accounts: [], isDefault: !!x.isDefault, hub: true, service: s.service, shared: !!s.shared,
+      isDefault: !!x.isDefault, hub: true, service: s.service, shared: !!s.shared,
       // 本机模型（插件标了 local）：此刻加载没有，菜单行小字写「已加载 / 用时加载」
       ...(x.local ? { local: true, loaded: !!x.loaded } : {}),
     }));
@@ -165,8 +216,15 @@ export function restoreSelection(th) {
   return true;
 }
 
+let catalogRequest = 0;
 export async function loadModels() {
-  try { codex.models = await codexApi.models(); } catch { /* 留着上一份；没有就用兜底表 */ }
+  // 备用号补齐目录时总线会触发新请求，早先那份缺档的响应可能更晚才到。
+  const request = ++catalogRequest;
+  try {
+    const models = await codexApi.models();
+    if (request !== catalogRequest) return;
+    codex.models = models;
+  } catch { /* 留着上一份；没有就用兜底表 */ }
   settleSelection();
 }
 

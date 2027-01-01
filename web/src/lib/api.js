@@ -12,7 +12,7 @@ import { apiUrl, noteNetFail, noteServerReachable, noteServerUnreachable, confir
 const GATEWAY_DOWN = (s) => s === 502 || s === 503 || s === 504 || (s >= 520 && s <= 530);
 import { storeGet, storeSet } from './store.js';
 import { hasNativeWorkspace, nativeWorkspaceList } from './nativeDesktop.js';
-import { status as statusStore } from './state.svelte.js';
+import { caps, status as statusStore } from './state.svelte.js';
 import { UPLOAD_CHUNK, uploadBlobSequential } from './uploadRetry.js';
 
 let token = storeGet('bridge-token');
@@ -102,7 +102,7 @@ export const api = {
   logout: () => req('POST', '/api/logout'),
   capabilities: () => req('GET', '/api/capabilities'),
   upload: (name, dataBase64) => req('POST', '/api/upload', { name, dataBase64 }),  // ≤20MB 单发，返回 {path,name}
-  // XHR 上传一个 Blob（raw body → /api/upload-chunk，单请求当整块写入，服务端流式落盘扛大文件）。
+  // XHR 上传一个 Blob（raw body → /api/upload-chunk，服务端按分段起点流式写入）。
   // 用 XHR 而非 fetch：① upload.onprogress 给真实上行进度 ② timeout 可靠超时（弱网卡死会真报错，
   // 不像 fetch 无超时永挂、AbortController 又掐不断正在发 body 的请求）③ WebView 里 send(blob)
   // 比 fetch(blob) 可靠。认证沿用 authHeaders（离线 apk 靠 Bearer），返回 {path,name}。
@@ -110,7 +110,7 @@ export const api = {
   uploadFolderInit: (name) => req('POST', '/api/upload/folder', { name }),
   // fdir/frel：把文件落进 uploads/<fdir>/<frel>，保住原目录结构（Claude 才能按原样 Glob/Read）。
   // 大于 UPLOAD_CHUNK 的按段串行发（同一 id，服务端追加写，最后一段 last=1 才落成正式文件）；
-  // 单段超时/网络抖动时经 uploadRetry 换新 id 串行重试（不加并发、不重复追加）。
+  // 识别服务端的重放能力，旧服务端仍换新 id 从头传。
   uploadBlob: async (name, blob, opts = {}) => {
     const { onProgress, timeout = 120000, fdir = '', frel = '' } = opts || {};
     const folder = fdir && frel ? `&fdir=${encodeURIComponent(fdir)}&frel=${encodeURIComponent(frel)}` : '';
@@ -119,9 +119,11 @@ export const api = {
       onProgress,
       timeout,
       chunkSize: UPLOAD_CHUNK,
-      sendPiece: ({ id, piece, last, timeoutMs, onChunkProgress }) => new Promise((resolve, reject) => {
+      replay: caps.data?.uploadReplay === true,
+      sendPiece: ({ id, piece, last, base, timeoutMs, onChunkProgress }) => new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
-        xhr.open('POST', apiUrl(`/api/upload-chunk?id=${id}&last=${last ? 1 : 0}&name=${encodeURIComponent(name)}${folder}`));
+        // at=本段起点、末段 size=总长：网络栈断线后整包重放同一个请求时，服务端识别已收到的段、总长不对拒收
+        xhr.open('POST', apiUrl(`/api/upload-chunk?id=${id}&last=${last ? 1 : 0}&at=${base}${last ? `&size=${blob.size}` : ''}&name=${encodeURIComponent(name)}${folder}`));
         const h = authHeaders(); for (const k in h) xhr.setRequestHeader(k, h[k]);
         xhr.timeout = timeoutMs;
         if (xhr.upload) xhr.upload.onprogress = (e) => { if (e.lengthComputable) onChunkProgress(e.loaded); };

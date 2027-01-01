@@ -3,7 +3,7 @@
 import { tr, t } from '../../i18n.js';
 import { codexApi } from '../api.js';
 import { joinTurns, mergeHistory, replayed } from '../turns.js';
-import { codex, NEW, threadOf, blankThread, sessionMeta } from './state.svelte.js';
+import { codex, NEW, threadOf, blankThread, sessionMeta, lastTurn, noteActivity } from './state.svelte.js';
 import { restoreSelection, loadUsage } from './catalog.svelte.js';
 import { prewarm } from './warm.js';
 import { codexPresets } from '../promptPresets.svelte.js';
@@ -14,15 +14,30 @@ import { noticeSessionSeen } from '../../notices.svelte.js';
 
 export const errText = (e, fallback) => tr(e?.body?.error || e?.body?.message || (typeof e?.body === 'string' ? e.body : '') || e?.message) || fallback || t('操作失败');
 
+let requested = 0, applied = 0;
 export async function refreshSessions() {
+  const request = ++requested;
   try {
     const [s, p] = await Promise.all([codexApi.sessions(), codexApi.projects()]);
-    codex.sessions = (s?.sessions || []).filter((x) => !x.archived);
+    if (request < applied) return;
+    applied = request;
+    const sessions = (s?.sessions || []).filter((x) => !x.archived);
+    // 别的线程收尾也会刷新整张列表，不能因此把仍在聊的线程排回上一轮。
+    for (const row of sessions) {
+      const live = codex.liveRuns[row.id];
+      const th = codex.threads[row.id];
+      if (live) noteActivity(row, live.lastMessageAt || live.startedAt);
+      else if (th?.running) noteActivity(row, lastTurn(th)?.startedAt, true);
+      // 单独压缩没有新问答。仅更新用量，不改变聊天时间或丢掉已展开的记录。
+      else if (th && !th.loading && row.compactedUsage?.updatedAt > (th.ctx?.updatedAt || 0)) th.ctx = ctxOf(row.compactedUsage);
+    }
+    codex.sessions = sessions;
     codex.projects = p?.projects || [];
     codex.host = p?.host || codex.host;
     codex.listError = '';
     catchUp();
   } catch (e) {
+    if (request < applied) return;
     codex.listError = errText(e, t('无法读取对话列表'));
   }
 }
@@ -226,6 +241,9 @@ export async function loadThread(id, { follow = true } = {}) {
       codexApi.turns(id).catch(() => null),
     ]);
     if (historyLoads.get(th) !== request) return;
+    th.accountSince = s?.accountSince ?? th.accountSince;
+    th.desktop = !!s?.desktop;
+    th.accountPinned = !!s?.accountPinned;
     // 等的这一会儿里这条线程自己开跑了（别的设备、续跑）：不拿历史盖，只补在它前面
     if (landBeforeLive(id, th, s, h)) return;
     const raw = Array.isArray(h?.turns) ? [...h.turns].reverse() : [];
@@ -268,7 +286,9 @@ export async function loadOlder(id) {
 export function ctxOf(u) {
   if (!u) return null;
   const used = Number(u.usedTokens) || 0, total = Number(u.windowTokens) || 0;
-  return { used, total, pct: total ? Math.min(100, (used / total) * 100) : Number(u.usedPercent) || 0 };
+  const { parts, baseTokens, recallTokens, inputTokens, cachedInputTokens, updatedAt, cacheTtlMin, cacheDisabled } = u;
+  return { used, total, pct: total ? Math.min(100, (used / total) * 100) : Number(u.usedPercent) || 0,
+    parts, baseTokens, recallTokens, inputTokens, cachedInputTokens, updatedAt, cacheTtlMin, cacheDisabled };
 }
 
 /* ---------------- 线程操作 ---------------- */

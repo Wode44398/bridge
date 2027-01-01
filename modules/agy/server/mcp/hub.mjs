@@ -96,7 +96,7 @@ export const HUB_GROUPS = Object.freeze([
     key: 'workspace',
     setting: 'workspace',
     available: () => pluginOn('workspace-tools'),
-    build: ({ ctx, getGen, cwd }) => makeWorkspaceMcp({ getGen, ws: cwd, ctxKey: ctx.key }),
+    build: ({ ctx, getGen, cwd }) => makeWorkspaceMcp({ ctx, getGen, ws: cwd, ctxKey: ctx.key }),
   },
   {
     key: 'device',

@@ -11,6 +11,7 @@
 // 授权页不信对方自报的名字：CIMD 客户端显示文档地址的域名（已验证），动态注册的标「未验证」；回调地址的主机名一律写明。
 
 import { createHash, randomBytes } from 'node:crypto';
+import { rateIp } from '../../runtime/rate-ip.mjs';
 import { readBody } from '../../runtime/body.mjs';
 import { contextFor } from '../../runtime/identity.mjs';
 import { getUser, accountId } from '../../users.mjs';
@@ -128,6 +129,12 @@ export function resourceAcceptable(resource) {
 
 // ── 进行中的授权请求（内存）─────────────────────────────────────────────────
 const areqs = new Map();
+// 只保存本次表单对应的登录指纹。浏览器更换无关偏好 Cookie 不应中断确认。
+function consentBinding(req, key, requestId) {
+  const cookies = String(req.headers.cookie || '').split(';').map(x => x.trim())
+    .filter(x => /^(bridge_auth|bridge_user)=/.test(x)).sort();
+  return createHash('sha256').update(JSON.stringify([requestId, key, req.headers.authorization || '', cookies])).digest('hex');
+}
 function sweepAreqs(t = Date.now()) {
   for (const [k, v] of areqs) if (v.exp <= t) { if (v.approvalId) cancelItem(v.approvalId); areqs.delete(k); }
   while (areqs.size > MAX_AREQS) areqs.delete(areqs.keys().next().value);
@@ -165,11 +172,9 @@ const boundElsewhereText = (lang) => (lang === 'en'
 // 动态注册与「发送确认请求」的频率闸（按来源 IP；隧道后面看 CF-Connecting-IP / X-Forwarded-For 的第一个）
 const regHits = new Map();
 const askHits = new Map();
-function ipOf(req) {
-  return String(req.headers['cf-connecting-ip'] || String(req.headers['x-forwarded-for'] || '').split(',')[0] || req.socket?.remoteAddress || '').trim();
-}
+
 function hourlyAllowed(map, max, req, t = Date.now()) {
-  const ip = ipOf(req) || '?';
+  const ip = rateIp(req) || '?';
   const list = (map.get(ip) || []).filter((x) => t - x < 60 * 60 * 1000);
   if (list.length >= max) { map.set(ip, list); return false; }
   list.push(t);
@@ -262,6 +267,7 @@ export function registerOAuthRoutes(router, { identify, multiUser = () => false 
       const ctx = contextFor(id);
       if (manual && ctx.key !== areq.client.owner) { areqs.delete(areq.id); return fail(otherOwnerText(lang)); }
       const full = fullFor(ctx.key, settings);
+      areq.consent = consentBinding(req, ctx.key, areq.id);
       return sendPage(res, 200, nonce, consentPage({
         lang, nonce, req: areq.id, csrf: areq.csrf, client: view, who: ctx.kind === 'admin' ? d.host : (ctx.name || ctx.user),
         fullAsked: areq.scopes.includes('full'), fullAllowed: full.allowed, fullWhy: full.why === 'member' ? d.scopeFullMember : d.scopeFullOff,
@@ -280,7 +286,12 @@ export function registerOAuthRoutes(router, { identify, multiUser = () => false 
     if (!areq || areq.exp <= Date.now() || String(form.csrf || '') !== areq.csrf) return gone();
     // 表单只该从授权页自己提交：带了 Origin 而且不是本站 → 拒（SameSite cookie 之外再挡一层）
     const origin = req.headers.origin;
-    if (origin && origin !== 'null' && origin !== requestOrigin(req)) return sendPage(res, 403, nonce, messagePage({ lang, nonce, head: d.errorHead, text: 'cross-origin form' }));
+    // no-referrer 的同源表单也可能带 null，此时由浏览器的 Fetch Metadata 确认来源。
+    const site = req.headers['sec-fetch-site'];
+    const localForm = !origin || origin === areq.issuer || (origin === 'null' && site === 'same-origin');
+    if (!localForm || site === 'cross-site' || requestOrigin(req) !== areq.issuer) {
+      return sendPage(res, 403, nonce, messagePage({ lang, nonce, head: d.errorHead, text: 'cross-origin form' }));
+    }
     const settings = connectorSettings();
     if (!settings.enabled) return gone();
     const view = viewOf(areq);
@@ -295,11 +306,14 @@ export function registerOAuthRoutes(router, { identify, multiUser = () => false 
       return redirect(errorRedirect(areq, 'access_denied', 'the user denied the request'));
     }
     if (action === 'allow') {
+      if (!areq.consent) return gone();
       const id = identify(req);
       if (!id || (id.kind !== 'admin' && id.kind !== 'user')) {
+        delete areq.consent;
         return sendPage(res, 200, nonce, askPage({ lang, nonce, req: areq.id, csrf: areq.csrf, client: view, multiUser: askMulti, fullAsked: areq.scopes.includes('full') }));
       }
       const ctx = contextFor(id);
+      if (areq.consent !== consentBinding(req, ctx.key, areq.id)) return gone();
       if (manual && ctx.key !== areq.client.owner) { areqs.delete(areq.id); return sendPage(res, 403, nonce, messagePage({ lang, nonce, head: d.errorHead, text: otherOwnerText(lang) })); }
       const full = fullFor(ctx.key, settings).allowed && areq.scopes.includes('full') && form.full === '1';
       areqs.delete(areq.id);
@@ -308,6 +322,7 @@ export function registerOAuthRoutes(router, { identify, multiUser = () => false 
       return redirect(to);
     }
     if (action === 'ask') {
+      if (areq.consent) return gone();
       if (!hourlyAllowed(askHits, ASK_PER_HOUR, req)) {
         return sendPage(res, 429, nonce, messagePage({ lang, nonce, head: d.errorHead, text: lang === 'en' ? 'Too many requests from this network. Try again later.' : '这个网络发出的确认请求太多了，稍后再试。' }));
       }

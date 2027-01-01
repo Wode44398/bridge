@@ -11,6 +11,7 @@ import { listUsers } from '@bridge/core/users.mjs';
 import { codexGenKey, stopGen } from '../agents/codex/gen.mjs';
 import { clearCooldown, forgetLimits } from '../pool/limits.mjs';
 import { checkApiKey } from '../pool/login.mjs';
+import { busy } from '../pool/hosts.mjs';
 import { cancelAllLogins, cancelLogin, loginStatus, startLogin } from './login.mjs';
 import { kindGate, paysSelf } from './pick.mjs';
 import { AGENT, dropSeats, seatHome, seatOf, seatOrphans, seatServer } from './seats.mjs';
@@ -82,7 +83,7 @@ registerOwnAdapter(AGENT, {
 ownEvents.on('change', ({ member, agent }) => {
   if (agent !== AGENT) return;
   const frozen = new Set(ownAccounts(member, AGENT).filter((a) => a.frozen).map((a) => a.id));
-  if (frozen.size) dropSeats((s) => s.member === member && frozen.has(s.accountId) && !seatServer(s).turns.size && !seatServer(s).holds?.size).catch(() => {});
+  if (frozen.size) dropSeats((s) => s.member === member && frozen.has(s.accountId) && !busy(seatServer(s))).catch(() => {});
 });
 
 export const LOST = {

@@ -2,7 +2,7 @@
 // 不起真 app-server；真进程那几条在 prompt.it.test.mjs。隔离用的环境变量要先于 bridge 的运行时模块设好，所以不能静态 import。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import os from 'node:os';
 import path from 'node:path';
@@ -160,7 +160,7 @@ test('换正文：不一样才卸下；有后台命令或子智能体在跑、�
   load('a'); terminals = [{ id: 't' }];
   await s.unloadIfStale(id, want('b'));
   assert.ok(s.loadedThreads.has(id) && !asked.includes('thread/unsubscribe'));
-  terminals = []; kids = [{ id: 'kid' }]; s.runningThreads.add('kid'); load('a');
+  terminals = []; kids = [{ id: 'kid', parentThreadId: id }]; s.runningThreads.add('kid'); load('a');
   await s.unloadIfStale(id, want('b'));
   assert.ok(s.loadedThreads.has(id));
   s.runningThreads.clear(); s.turns.set(id, {}); load('a');
@@ -192,6 +192,47 @@ async function call(method, sub, body, query = '') {
   await routes.get(method + ' /api/codex/prompt-presets' + sub)(req, res, new URL('http://x/' + (query ? '?' + query : '')));
   return { code, ...JSON.parse(out) };
 }
+
+test('旧版服务器的自定义指令原位读取，预设只控制是否包含，不迁移或改写原文', async (t) => {
+  const file = path.join(tmp, 'old-accounts.json'), instructions = '  原指令 α\n第二行 🖊  ';
+  const before = JSON.stringify({ v: 1, accounts: [], settings: { behavior: { instructions } } });
+  writeFileSync(file, before);
+  _setRegistryFileForTest(file);
+  t.after(() => _setRegistryFileForTest(path.join(tmp, 'pool', 'accounts.json')));
+  const setup = async (promptPreset) => {
+    const result = await threadSetup(ctx, { cwd: dirs.work, server, model: 'gpt-x', promptPreset });
+    result.onFailed?.();
+    return result.params.developerInstructions || '';
+  };
+  const original = await setup('default');
+  assert.equal(original.split(instructions.trim()).length, 2, '原指令只出现一次');
+  const p = createPreset(ctx, { name: '共用指令回归', append: '仅此预设' });
+  assert.ok((await setup(p.id)).includes(instructions.trim() + '\n\n仅此预设'));
+  updatePreset(ctx, p.id, { off: ['custom'] });
+  const off = await setup(p.id);
+  assert.ok(!off.includes('原指令') && off.includes('仅此预设'));
+  assert.ok(!(await setup('blank')).includes('原指令'));
+  updatePreset(ctx, p.id, { off: [] });
+  assert.ok((await setup(p.id)).includes(instructions.trim()));
+  removePreset(ctx, p.id);
+  _setRegistryFileForTest(file);
+  assert.ok((await setup('default')).includes(instructions.trim()));
+  assert.equal(readFileSync(file, 'utf8'), before);
+});
+
+test('选用列表区分自定义默认与改回原样，不下发指令正文', async (t) => {
+  t.after(() => removePreset(ctx, 'default'));
+  const pick = async () => (await call('GET', '/pick')).presets.find((p) => p.id === 'default');
+  assert.equal((await pick()).customized, false);
+  updatePreset(ctx, 'default', { append: '不应出现在选用列表中' });
+  const edited = await pick();
+  assert.equal(edited.customized, true);
+  assert.ok(!('append' in edited));
+  updatePreset(ctx, 'default', { append: '', off: ['custom'] });
+  assert.equal((await pick()).customized, true);
+  updatePreset(ctx, 'default', { off: [] });
+  assert.equal((await pick()).customized, false);
+});
 
 test('接口：老对话能换预设，别人的会话与不存在的不能；官方附加说明取不到时照样有预览', async (t) => {
   const s = getAppServer('local');

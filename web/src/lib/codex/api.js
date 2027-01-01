@@ -27,12 +27,17 @@ export const codexApi = {
   stop: (sessionId) => api.post('/api/codex/stop', sessionId ? { sessionId } : {}),
   /** 线程操作：fork / revert / compact / steer / rename / archive / unarchive / review / shell / migrate / queue/* / goal */
   op: (op, session, body = {}) => api.post('/api/codex/thread/' + op, { session, ...body }),
-  /** 派生的子智能体（只读）：名册、更早的轮、实时流的地址 */
+  /** 子智能体的操作始终以主会话为作用域，单独指定子线程及轮次。 */
   agents: (session) => api.get('/api/codex/subagents?session=' + enc(session)),
+  agentPending: (session) => api.get('/api/codex/subagents/pending?session=' + enc(session)),
+  stopAgent: (session, agent, expectedTurnId) => api.post('/api/codex/subagents/stop', { session, agent, expectedTurnId }),
+  resumeAgents: (session, agents, options) => api.post('/api/codex/subagents/resume', { ...options, session, agents }),
   agentTurns: (session, agent, cursor) => api.get(`/api/codex/subagents/turns?session=${enc(session)}&agent=${enc(agent)}&cursor=${enc(cursor)}`),
   agentStreamPath: (session, agent) => `/api/codex/subagents/stream?session=${enc(session)}&agent=${enc(agent)}`,
   queue: (session) => api.get('/api/codex/thread/queue?session=' + enc(session)),
   active: () => api.get('/api/codex/active'),
+  cancelRecovery: (sessionId, turnId, waitId) => api.post('/api/codex/recovery/cancel', { sessionId, turnId, waitId }),
+  toolsStatus: (session) => api.get('/api/codex/thread/tools/status?session=' + enc(session)),
   models: () => api.get('/api/codex/models'),
   pool: () => api.get('/api/codex/pool'),
   poolActive: (id) => api.post('/api/codex/pool/active', { id }),

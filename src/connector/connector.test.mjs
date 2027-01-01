@@ -33,6 +33,27 @@ const { mountConnector } = await import('./index.mjs');
 const { redirectMatches, validateRegistration, redirectUriAllowed } = await import('./oauth/clients.mjs');
 const { isSensitivePath, isSensitiveRemotePath } = await import('./mcp/sensitive.mjs');
 const { _resetApprovalsForTest } = await import('./approvals.mjs');
+const { resolveClient, _setCimdFetchForTest } = await import('./oauth/clients.mjs');
+
+test('客户端文档按实际字节计数，同地址只读一次，超限终止读取', async t => {
+  const url = 'https://192.0.2.1/client.json';
+  t.after(() => _setCimdFetchForTest(null));
+  let calls = 0;
+  _setCimdFetchForTest(async () => {
+    calls++;
+    return new Response(JSON.stringify({ client_id: url, redirect_uris: ['https://app.example/cb'] }).padEnd(65536));
+  });
+  const clients = await Promise.all([resolveClient(url), resolveClient(url)]);
+  assert.equal(clients[0].id, url);
+  assert.equal(calls, 1);
+  let stopped = false;
+  _setCimdFetchForTest(async () => new Response(new ReadableStream({
+    start(c) { c.enqueue(new Uint8Array(65536)); c.enqueue(new Uint8Array(1)); },
+    cancel() { stopped = true; },
+  })));
+  await assert.rejects(resolveClient(url), /太大/);
+  assert.equal(stopped, true);
+});
 
 const auth = createAuth(MASTER, false, { isAdminSession: users.isAdminSession });
 const identify = makeIdentify({ authOk: auth.authOk, getCookie: auth.getCookie, bearerToken: auth.bearerToken, queryToken: auth.queryToken });
@@ -130,6 +151,21 @@ test('授权页：回调地址对不上就地报错、不跳回；没有 PKCE �
   assert.equal(new URL(noPkce.headers.get('location')).searchParams.get('error'), 'invalid_request');
   const page = await fetch(authorizeUrl(id));
   assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+});
+
+test('授权表单与显示时的登录会话和来源一致，其他偏好 Cookie 不参与绑定', async () => {
+  const url = authorizeUrl(await register());
+  const cookie = 'bridge_auth=' + MASTER;
+  const page = await (await fetch(url, { headers: { cookie } })).text();
+  const anon = await (await fetch(url)).text();
+  const submit = (html, headers) => fetch(base + '/oauth/authorize', { method: 'POST', redirect: 'manual', headers,
+    body: new URLSearchParams({ req: field(html, 'req'), csrf: field(html, 'csrf'), action: 'allow' }) });
+  assert.equal((await submit(anon, { cookie, origin: base })).status, 400);
+  assert.equal((await submit(page, { cookie, origin: 'null' })).status, 403);
+  assert.equal((await submit(page, { cookie, origin: base, authorization: 'Bearer ' + MASTER })).status, 400);
+  assert.equal((await submit(page, { cookie: cookie + '; theme=dark', origin: base })).status, 303);
+  const again = await (await fetch(url, { headers: { cookie } })).text();
+  assert.equal((await submit(again, { cookie, origin: 'null', 'sec-fetch-site': 'same-origin' })).status, 303);
 });
 
 test('已登录确认 → 换令牌；PKCE 不对、授权码重放（同时撤掉那条授权）', async () => {

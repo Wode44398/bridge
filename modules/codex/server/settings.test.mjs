@@ -19,6 +19,11 @@ test('行为设置：只留认识的键与合法值，空值回到跟随 Codex',
   const b = cleanBehavior({ webSearch: 'live', reasoningSummary: 'bogus', verbosity: null, askUser: 'yes', networkAccess: true, extra: 1 });
   assert.deepEqual(b, { webSearch: 'live', verbosity: '', askUser: false, networkAccess: true });
   assert.equal(behaviorSettings().askWait, true, '提问后等待回答默认打开');
+  assert.equal(behaviorSettings().cacheExpiry, 'hint');
+  assert.equal(behaviorSettings().cacheMinutes, 'auto');
+  assert.deepEqual(cleanBehavior({ cacheExpiry: 'compact', cacheMinutes: '30' }), { cacheExpiry: 'compact', cacheMinutes: '30' });
+  assert.deepEqual(cleanBehavior({ cacheExpiry: '', cacheMinutes: null }), { cacheExpiry: 'hint', cacheMinutes: 'auto' });
+  assert.deepEqual(cleanBehavior({ cacheExpiry: ['compact'], cacheMinutes: '-1' }), {});
   assert.deepEqual(cleanBehavior({ askWait: false }), { askWait: false });
   assert.equal(cleanBehavior({ instructions: 'a\r\nb' }).instructions, 'a\nb');
   assert.equal(cleanBehavior({ instructions: 'x'.repeat(INSTRUCTIONS_MAX + 50) }).instructions.length, INSTRUCTIONS_MAX);
@@ -29,14 +34,14 @@ test('行为设置 → 线程参数：只覆盖设了的项，默认允许提问
   freshRegistry(t);
   const d = behaviorThreadParams();
   // 推理摘要的「自动」真按 auto 下发（Codex 模型目录的默认是 none，不下发就一个字的思考都不回）
-  assert.deepEqual(d.config, { model_reasoning_summary: 'auto' });
+  assert.deepEqual(d.config, { model_reasoning_summary: 'auto', 'agents.max_threads': 64 });
   assert.equal(reasoningSummaryOf(), 'auto');
   assert.equal(d.features.userInputInDefaultMode, true);
   assert.equal(d.instructions, '');
   accounts.setPoolSettings({ behavior: cleanBehavior({ webSearch: 'disabled', reasoningSummary: 'detailed', verbosity: 'low', networkAccess: true, askUser: false, instructions: '  用中文回答  ' }) });
   const p = behaviorThreadParams();
   assert.deepEqual(p.config, {
-    web_search: 'disabled', model_reasoning_summary: 'detailed', model_verbosity: 'low',
+    'agents.max_threads': 64, web_search: 'disabled', model_reasoning_summary: 'detailed', model_verbosity: 'low',
     sandbox_workspace_write: { network_access: true },
   });
   assert.equal(p.features.userInputInDefaultMode, false);
@@ -86,4 +91,20 @@ test('记忆设置不泄露其他配置，不接受任意键或隐式开关，�
     await assert.rejects(updateMemory(server, patch), { status: 400 });
   }
   await assert.rejects(updateMemory(server, { enabled: false }), { status: 409 });
+});
+
+test('子智能体并发上限：随包默认、手动覆盖、忽略非法值与跟随 Codex', (t) => {
+  freshRegistry(t);
+  const read = () => behaviorThreadParams().config['agents.max_threads'];
+  const save = (subagentLimit) => accounts.setPoolSettings({ behavior: cleanBehavior({ subagentLimit }) });
+  assert.equal(read(), 64);
+  save(1);
+  assert.equal(read(), 1);
+  save('12');
+  for (const bad of [0, 65, -2, '1.5', true, [5], 'bad', {}]) save(bad);
+  accounts.setPoolSettings({ behavior: cleanBehavior({ askWait: false }) });
+  assert.equal(read(), 12);
+  save('');
+  assert.equal(read(), undefined);
+  assert.equal(behaviorSettings().subagentLimit, '');
 });

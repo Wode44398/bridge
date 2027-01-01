@@ -825,7 +825,8 @@ export function registerSessionRoutes(router, { authOk, identify }) {
       const ext = path.extname(file).slice(1).toLowerCase();
       if (tier && (THUMB_EXT.has(ext) || THUMB_VIDEO_EXT.has(ext))) {
         try {
-          const thumb = await imageThumb(file, statSync(file), THUMB_VIDEO_EXT.has(ext), tier);
+          const thumb = await imageThumb(file, statSync(file), THUMB_VIDEO_EXT.has(ext), tier, res);
+          if (res.destroyed) return;
           if (thumb) {
             // 地址里没有版本号，产物会被同名覆盖：和原图一样每次按 ETag 回源校验
             streamFile(req, res, thumb, { contentType: 'image/webp', cacheControl: 'private, no-cache', validators: true });

@@ -9,7 +9,8 @@
 // 新步骤永远长在旧媒体与旧提问下方、紧挨最底下的前沿（Front）；跑完后每个工作段各自收成一行，
 // 它的媒体留在自己这一段下面，用户插话与中途助手消息永远留在主时间线上清晰可见。
 
-import { isWidgetRow, mediaKindOf, mediaFromText, mediaPaths } from './words.js';
+import { isWidgetRow, mediaPaths } from './words.js';
+import { mediaKindOf, mediaSegments } from './media.js';
 
 /** 单条工作记录行产出的内联可视化 / 媒体 / 生图列表（形状同 Turn 原来的 outs）。 */
 export function outsOfRow(r) {
@@ -31,10 +32,10 @@ export function outsOfRow(r) {
     }];
   }
   const mk = mediaKindOf(r);
-  if (mk) {
+  if (mk || r.kind === 'media') {
     const out = [];
-    const segs = mediaFromText(mk, r.text, r.args?.prompt || r.args?.text || '');
-    for (const seg of segs) out.push({ type: 'media', key: 'm:' + seg.id, seg });
+    const segs = mediaSegments(r);
+    for (const seg of segs) out.push({ type: 'media', key: 'm:' + seg.id.toLowerCase(), seg });
     // 认不出作品 id（写到了 outputPath 之类）：按回执里的文件路径从产物接口取
     if (!segs.length && r.status === 'ok') {
       for (const p of mediaPaths(r.text)) out.push({ type: 'file', key: 'f:' + r.id + p, path: p });
@@ -59,6 +60,7 @@ export const isBreakRow = (r) => r?.kind === 'steer' || r?.kind === 'mid';
 export function turnSegments(rows = [], { hide = null, keepEmptyWork = false } = {}) {
   const list = (Array.isArray(rows) ? rows : []).filter((r) => r && !(hide && hide.size && hide.has(r.id)));
   const segs = [];
+  const seenMedia = new Set();
   let cur = null;
 
   const flushWork = () => {
@@ -67,7 +69,8 @@ export function turnSegments(rows = [], { hide = null, keepEmptyWork = false } =
     const outs = [];
     for (const r of cur.rows) {
       for (const o of outsOfRow(r)) {
-        if (seen.has(o.key)) continue;
+        if (seen.has(o.key) || seenMedia.has(o.key)) continue;
+        if (o.type === 'media') seenMedia.add(o.key);
         seen.add(o.key);
         outs.push(o);
       }

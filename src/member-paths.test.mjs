@@ -45,9 +45,10 @@ test('壁纸清单里手写的 ../：删不到、也写不到自己目录之外'
 
 test('正常的壁纸照旧：上传、附深度图、换格式、列出、删除；坏条目不连累好的', async () => {
   list({ id: '../x', ext: 'jpg' }, null, { id: 7, ext: 'jpg' });
-  const { json } = await call('/api/wallpaper/upload', 'JPG', '?name=' + encodeURIComponent('山.JPG')); assert.equal(json.ok, true);
+  const { json } = await call('/api/wallpaper/upload', 'JPG', '?name=' + encodeURIComponent('山 100%+%20.JPG')); assert.equal(json.ok, true);
+  assert.equal(json.item.name, '山 100%+%20');
   const id = json.item.id;
-  for (const n of ['d.png', 'd.webp']) assert.equal((await call('/api/wallpaper/depth', 'D', `?id=${id}&name=${n}`)).json.ok, true);
+  for (const n of ['d.png', 'd 100%.webp']) assert.equal((await call('/api/wallpaper/depth', 'D', `?id=${id}&name=${encodeURIComponent(n)}`)).json.ok, true);
   assert.deepEqual(readdirSync(wp).filter((f) => f.startsWith(id)).sort(), [id + '.depth.webp', id + '.jpg']);
   assert.deepEqual((await call('/api/wallpaper/list')).json.items.map((x) => x.id), [id]);
   assert.equal((await call('/api/wallpaper/delete', JSON.stringify({ id }))).json.ok, true);

@@ -32,7 +32,7 @@ function load() {
 function save() {
   if (broken) { console.error('[codex] 会话归属台账读不出来，这次登记只在内存里、没写盘（修好 threads.json 后重启）'); return; }
   try { mkdirSync(path.dirname(ledgerFile()), { recursive: true }); } catch {}
-  writeGuarded(ledgerFile(), cache);
+  return writeGuarded(ledgerFile(), cache);
 }
 
 export function canImportThread(ctx, id) {
@@ -41,14 +41,25 @@ export function canImportThread(ctx, id) {
 }
 
 /** 登记（建线程、分叉、无头开出的新线程时调）。已有别人的记录不覆盖，返回 false。 */
-export function claimThread(ctx, id, accountId = null) {
+export function claimThread(ctx, id, accountId = null, toolUpgradeKey = '') {
   if (!ctx?.key || !ID_RE.test(String(id || ''))) return false;
   const t = load().threads;
   const cur = t[id];
   if (cur && cur.owner !== ctx.key) return false;
+  if (toolUpgradeKey && (cur || broken)) return false;
   t[id] = { ...(cur || {}), owner: ctx.key, accountId: accountId || cur?.accountId || null, at: cur?.at || Date.now() };
-  save();
+  if (toolUpgradeKey) t[id].toolUpgradeKey = toolUpgradeKey;
+  const saved = save();
+  if (toolUpgradeKey && !saved) { delete t[id]; return false; }
   return true;
+}
+
+// 幂等标记只记在新会话的台账里。不能按成员可写的 parentId 指向另一条会话。
+export function* toolUpgradesOf(ctx, accountId, key) {
+  if (!key) return;
+  for (const [id, r] of Object.entries(load().threads).reverse()) {
+    if (r?.toolUpgradeKey === key && r.owner === ctx.key && r.accountId === accountId && ownsThread(ctx, id)) yield id;
+  }
 }
 
 /** 这个会话是不是调用者的。 */

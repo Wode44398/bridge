@@ -35,7 +35,7 @@ const admin = () => { const dataDir = path.join(root, 'd' + ++n); mkdirSync(data
 const say = (ctx, o = {}) => { const r = D.dispatchContext(ctx, { account: 'cx-a', model: 'gpt-6.1-terra', ...o }); return { text: r.context?.['bridge.dispatch'].value || '', on: r.on }; };
 const picks = (text) => [...text.split('\n')[1].matchAll(/）(\S+?)(?: \+ (\w+))?[；。]/g)].map((m) => [m[1], m[2] || '']);
 
-test('默认：不管主线程是哪个型号，四档都派旗舰，强度按难度定；ultra 与 persistent 不给', () => {
+test('默认：按难度自动选择普通强度，不自动开启 Ultra 或 Persistent', () => {
   const { text, on } = say(admin());
   assert.equal(on, true);
   assert.deepEqual(picks(text), [['gpt-6.3-astra', 'max'], ['gpt-6.3-astra', 'high'], ['gpt-6.3-astra', 'low'], ['gpt-6.3-astra', 'low']]);
@@ -152,4 +152,31 @@ test('台账：只给属主看；重启后还写着在跑的算中断；父会�
   assert.equal(L.extAgent(me, 't2').status, 'stopped');
   assert.deepEqual(L.forgetAgentsOf(me, 'p'), ['t1', 't2']);
   assert.equal(L.extAgent(me, 't1'), null);
+});
+
+test('官方型号声明特殊模式和速度，四档分别持久化，派发与设置预览一致', () => {
+  const ctx = admin();
+  const id = 'gpt-6.3-astra';
+  _setCatalogForTest('cx-a', [{...model(id,true),serviceTiers:[{id:'priority'},{id:'ultrafast'}]}]);
+  const value = {model:id,effort:'persistent',speed:'ultrafast',ultra:true};
+  const strategy = {id:'s-00000000',overrides:{hard:value}};
+  P.saveStrategy(ctx, strategy, {scope:'codex'});
+  const preview = D.dispatchPreview(ctx, {pool:'flagship',strategy});
+  const row = preview.tiers.find(x=>x.key==='hard');
+  assert.equal(row.pick.effort,'persistent');
+  assert.equal(row.pick.speed,'ultrafast');
+  assert.equal(row.pick.ultra,true);
+  assert.equal(row.source,'override');
+  assert.equal(preview.options[0].canUltra,true);
+  assert.deepEqual(preview.options[0].speeds,['fast','ultrafast']);
+  const text=say(ctx,{external:true}).text;
+  assert.match(text,/run_batch/);
+  assert.match(text,/persistent/);
+  assert.match(text,/hard ultrafast \+ Ultra/);
+  assert.doesNotMatch(say(ctx).text,/run_batch/);
+  assert.throws(()=>P.saveStrategy(ctx,{...strategy,overrides:{top:{...value,speed:'wrong'}}},{scope:'codex'}),/速度/);
+  const {strategy:saved}=P.saveStrategy(ctx,{name:'shared-worker',overrides:{light:value}},{scope:'codex'});
+  assert.deepEqual(saved.overrides.light,value);
+  P.saveStrategy(ctx,{id:saved.id,note:'keep'},{scope:'claude'});
+  assert.deepEqual(P.policyFor(ctx,{scope:'codex'}).strategies.find(s=>s.id===saved.id).overrides.light,value);
 });

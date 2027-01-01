@@ -177,11 +177,11 @@ export class CdpViewMethods {
     }
   }
 
-  // 从页面里实测视口——resize 到底生效没有，以页面自己说的为准。
+  // 从页面里实测视口——resize 到底生效没有，以页面自己说的为准。sx / sy 是滚动量，截图的 clip 要用。
   async measure() {
     try {
       const m = await this.eval(
-        "(()=>({w:innerWidth,h:innerHeight,dpr:Math.round(devicePixelRatio*1000)/1000,touch:navigator.maxTouchPoints,coarse:matchMedia('(pointer:coarse)').matches,dark:matchMedia('(prefers-color-scheme: dark)').matches,meta:!!document.querySelector('meta[name=viewport i]'),mobileUa:/Mobile|Android/.test(navigator.userAgent)}))()",
+        "(()=>({w:innerWidth,h:innerHeight,sx:scrollX,sy:scrollY,dpr:Math.round(devicePixelRatio*1000)/1000,touch:navigator.maxTouchPoints,coarse:matchMedia('(pointer:coarse)').matches,dark:matchMedia('(prefers-color-scheme: dark)').matches,meta:!!document.querySelector('meta[name=viewport i]'),mobileUa:/Mobile|Android/.test(navigator.userAgent)}))()",
       );
       return m && typeof m === 'object' ? { ...m, at: Date.now() } : null;
     } catch { return null; }

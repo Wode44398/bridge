@@ -63,7 +63,17 @@ export function createRouter() {
       ...prefixes.map((p) => ({ methods: p.methods ? [...p.methods] : ['*'], path: p.prefix, prefix: true, src: p.src || '' })),
     ],
     dispatch: async (req, res) => {
-      const url = new URL(req.url, 'http://localhost');
+      // 无法解析的请求目标还没进入处理函数，不能让它变成无人接收的 rejected Promise。
+      // 错误对象可能带完整查询参数，不输出到日志。
+      let url;
+      try { url = new URL(req.url, 'http://localhost'); }
+      catch {
+        if (res.destroyed || res.writableEnded) return;
+        if (res.headersSent) return res.destroy();
+        res.writeHead(400, { 'Content-Type': 'text/plain' });
+        res.end('bad request');
+        return;
+      }
       try {
         for (const m of middleware) {
           const cont = await m.fn(req, res, url);

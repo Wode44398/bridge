@@ -87,6 +87,7 @@ export default {
   '会话绑定 GitHub PR：PR 卡、CI 状态、自动修复与代合并（需要本机登录了 gh），以及 Claude 的 pr 工具。':
     'Links sessions to GitHub PRs: the PR card, CI status, auto-fix and merging (needs gh signed in on this machine), plus Claude’s pr tool.',
   '保持唤醒': 'Keep awake',
+  'Claude 或 Codex 工作时阻止此电脑进入睡眠，可在设置 › 服务器 › 运行状况中调整。': 'Keeps this computer awake while Claude or Codex is working. Change this in Settings → Server → Health.',
   'Claude 干活时不让这台电脑睡眠（设置 › Claude › 这台电脑）。': 'Keeps this computer awake while Claude is working (Settings → Claude → This computer).',
   'Claude 工作时阻止此电脑进入睡眠（设置 › Claude › 此电脑）。': 'Keeps this computer awake while Claude is working (Settings → Claude → This computer).',
   'Claude 工作时阻止此电脑进入睡眠，在「设置 › 服务器 › 运行状况（旧版为『Claude › 此电脑』）」中设置。': 'Keeps this computer awake while Claude is working. Change it in Settings → Server → Health (“Claude → This computer” in the old settings).',

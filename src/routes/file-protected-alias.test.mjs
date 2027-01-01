@@ -75,6 +75,18 @@ function member(user, tier) {
 }
 const read = (root, rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
+test('成员的文件复制与复制到附件遵守相同的成员根，工作区内的项目引用仍可复制', async () => {
+  const { identity, root } = member('copy-guard', 'pro');
+  fs.symlinkSync(path.join(root, 'Notes'), path.join(root, 'linked'), 'junction');
+  fs.symlinkSync(process.env.VAULT_PATH, path.join(root, 'other'), 'junction');
+  fs.writeFileSync(path.join(process.env.VAULT_PATH, 'note.md'), 'note');
+  for (const fn of [core.handleCopy, core.handleToUpload]) {
+    assert.equal(await call(fn, identity, { path: 'linked/A.md', dest: 'mine' }), 200);
+    assert.equal(await call(fn, identity, { path: 'other/note.md', dest: 'mine' }), 403);
+  }
+  assert.equal(read(root, 'mine/A.md'), 'x');
+});
+
 for (const tier of ['pro', 'user']) {
   const label = tier === 'pro' ? '有命令行' : '没有命令行';
   test(`${label}的成员：大小写、短名、尾点、数据流写法改 .bridge 的各个入口都拒（保存 / 新建 / 建文件夹 / 删除 / 改名 / 移动 / 复制 / 上传 / 压缩）`, async () => {

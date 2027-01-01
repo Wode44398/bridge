@@ -167,3 +167,14 @@ test("U7 解析量：38K 字的回答按每批 150 字吐完——整段重渲�
   assert.ok(twoStage < text.length * 3, `两段式累计解析 ${twoStage} 字（原文 ${text.length} 字）`);
   assert.ok(whole / twoStage > 40, `少了 ${Math.round(whole / twoStage)} 倍`);
 });
+
+test("普通链接、PR 链接和强调可同时出现，流式和终态属性一致", () => {
+  const src = "**[查看](https://example.org/a?x=1&y=2)** 与 <pr-created>https://example.org/pull/3</pr-created>";
+  const html = renderMarkdown(src);
+  assert.equal(renderTail(src), html);
+  assert.equal((html.match(/<a href=/g) || []).length, 2);
+  assert.ok(html.includes('<strong><a href="https://example.org/a?x=1&amp;y=2"'));
+  assert.ok(html.includes('href="https://example.org/pull/3"'));
+  assert.ok(renderMarkdown("[**正文**](https://example.org/a**b**c)").includes('href="https://example.org/a**b**c"'));
+  assert.ok(renderMarkdown("[**正文**](https://example.org/)").includes("<strong>正文</strong>"));
+});

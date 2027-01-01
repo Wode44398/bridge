@@ -5,6 +5,7 @@
 import { startLogin, finishLogin, getLogin, cancelLogin, consumeLogin } from './oauth.mjs';
 import { hostId, getCred, putCred, credsOf } from './store.mjs';
 import { listPlanModels } from './accounts.mjs';
+import { planWindowView } from './capabilities.mjs';
 import { KIND } from './const.mjs';
 import { createHubChatgpt, addHubChatgptLine, hubServiceKind, getHubService, touchHubLine } from '../registry.mjs';
 
@@ -18,7 +19,7 @@ export function loginView(a) {
     status: a.status, authUrl: a.authUrl, redirectUri: a.redirectUri, expiresAt: a.expiresAt,
     ...(a.error ? { error: a.error, errorCode: a.errorCode || 'exchange' } : {}),
     ...(a.account ? { account: { ...a.account } } : {}),
-    ...(done && a.mode === 'new' && a.models ? { models: a.models } : {}),
+    ...(done && a.mode === 'new' && a.models ? { models: a.models.map(planWindowView) } : {}),
     ...(done && a.service ? { service: a.service } : {}),
   };
 }

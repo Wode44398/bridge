@@ -50,17 +50,8 @@ function safeEq(a, b) {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-// 真实来源 IP：cloudflared 隧道后 remoteAddress 恒为 127.0.0.1，优先取 CF/代理头。
-export function clientIp(req) {
-  return String(req.headers['cf-connecting-ip'] || (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket?.remoteAddress || '');
-}
-// 限流用的来源（无鉴权的兑换接口）：只有对端是本机 / 内网（本机 cloudflared、同一 Docker 网络里的隧道侧车或反代）时才认代理头；
-// 公网直连（VPS 上直接开着 8787）时代理头随便伪造，每次换一个值就能绕过按 IP 封禁，只认 socket 地址。同 routes/devices.mjs 的 trustedIp。
-const TRUST_PROXY_FROM = /^(::ffff:)?(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)|^::1$|^f[cd][0-9a-f]{2}:/i;
-export function rateIp(req) {
-  const sock = String(req.socket?.remoteAddress || '').trim();
-  return TRUST_PROXY_FROM.test(sock) ? (clientIp(req) || sock) : sock;
-}
+import { rateIp } from '../runtime/rate-ip.mjs';
+export { clientIp, rateIp } from '../runtime/rate-ip.mjs';
 
 // UA → 「Windows · Edge」这种给人看的一句话（手机确认卡上显示是谁在登录）。
 export function describeClient(ua = '') {
@@ -158,7 +149,7 @@ export function registerPairRoutes(router, {
   // ① 网页领票（无鉴权）。限流：总量 + 每 IP 未完成票数。
   router.on('POST', '/api/pair/new', async (req, res) => {
     prune();
-    const ip = clientIp(req);
+    const ip = rateIp(req);
     let mine = 0;
     for (const t of tickets.values()) if (t.ip === ip && !t.finishedAt) mine++;
     if (tickets.size >= MAX_TICKETS || mine >= PER_IP_PENDING) return json(res, 429, { error: '配对请求过多，请稍后重试' });
@@ -313,7 +304,7 @@ export function registerPairRoutes(router, {
   router.on('POST', '/api/pair/connect', async (req, res) => {
     const owner = presenter(req, res); if (!owner) return;
     const body = await parse(req);
-    const tk = connect.mint(owner, { ip: clientIp(req), ua: req.headers['user-agent'] || '', via: String(body.via || '').slice(0, 20) });
+    const tk = connect.mint(owner, { ip: rateIp(req), ua: req.headers['user-agent'] || '', via: String(body.via || '').slice(0, 20) });
     if (tk.error) return json(res, tk.status || 400, { error: tk.error });
     json(res, 200, ticketView(tk, owner, String(body.origin || '')));
   });

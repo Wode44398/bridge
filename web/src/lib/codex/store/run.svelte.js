@@ -9,7 +9,8 @@
 import { clearAsks, dropAsk, pushAsk } from './asks.js';
 import { startChat, resumeActive } from '../../sse.js';
 import { noteFsChange } from '../../fsSync.svelte.js';
-import { noteCodexAgentBrowser } from '../../dock.svelte.js';
+import { uiClientId } from '../../uiReport.js';
+import { handleWorkbenchEvent } from './workbench.js';
 import { busOn } from '../../bus.js';
 import { t, tr } from '../../i18n.js';
 import { codexApi } from '../api.js';
@@ -18,13 +19,12 @@ import { newTurn, applyEvent, keepAsked, userImages, liveHead, replayed, sameAsL
 import { haptic, processHaptic, resetProcessHaptic, chime } from '../feedback.js';
 import { reduced } from '../motion.js';
 import { ui } from '../../state.svelte.js';
-import { codex, NEW, threadOf, blankThread, lastTurn } from './state.svelte.js';
+import { codex, NEW, threadOf, blankThread, lastTurn, noteActivity, sessionMeta } from './state.svelte.js';
 import { draftContext } from '../context.svelte.js';
-import { PERMS, permOf, loadPool, loadUsage, loadModels, speedOf, powerOf, restoreSelection, modelGroups, findModel } from './catalog.svelte.js';
+import { PERMS, permOf, loadPool, loadUsage, loadModels, speedOf, powerOf, restoreSelection, modelGroups, findModel, poolDestination } from './catalog.svelte.js';
 import { refreshSessions, ctxOf, errText, loadThread } from './sessions.svelte.js';
 import { prewarmUsed } from './warm.js';
 import { noteRunEvent, requestSync, resync, syncRuns } from './sync.js';
-import { pickAccount } from '../thread/words.js';
 import { codexPresets } from '../promptPresets.svelte.js';
 import { newbornOf } from '../../collab/newborn.svelte.js';
 
@@ -124,13 +124,18 @@ function moveNewThread(th, sid) {
   // 侧栏先放一行（标题先用你的第一句），列表随后从服务端补齐
   if (!codex.sessions.some((s) => s.id === sid)) {
     const first = th.turns[0]?.user?.text || '';
-    codex.sessions = [{ id: sid, title: first.slice(0, 60), mtime: Date.now(), projectId: th.projectId, workspacePath: th.workspacePath, projectName: '' }, ...codex.sessions];
+    const row = { id: sid, title: first.slice(0, 60), projectId: th.projectId, workspacePath: th.workspacePath, projectName: '' };
+    const start = codex.liveRuns[sid]?.startedAt;
+    noteActivity(row, start || Date.now(), !start);
+    codex.sessions = [row, ...codex.sessions];
   }
   if (!th.title) th.title = (th.turns[0]?.user?.text || '').slice(0, 60);
 }
 
 function onEvent(th, r, ev) {
+  if (runs.get(th) !== r || r.pending) return;
   if (ev?.type === 'attach') {
+    r.attached = true;
     // 重连会把这一轮从头重放一遍：清掉已收的，保留你的话（或轮头转来卡）
     const old = r.turn;
     let user = old.user;
@@ -168,6 +173,7 @@ function onEvent(th, r, ev) {
     loadQueue(th);
     return;
   }
+  if (handleWorkbenchEvent(r, ev, watching(th))) return;
   if (r.turn.joining && ev?.type !== 'session') r.turn.joining = false;
   const hadAnswer = !!r.turn.answer;
   const out = applyEvent(r.turn, ev);
@@ -187,6 +193,7 @@ function onEvent(th, r, ev) {
     if (s.workspacePath) { th.workspacePath = s.workspacePath; th.projectId = 'projectless'; }
     moveNewThread(th, s.sessionId);
     if (s.accountId) th.accountId = s.accountId;
+    if (s.accountSince != null) th.accountSince = s.accountSince;
     // 认领的轮可能不带型号。重连还会重放同一轮，不能把之后收到的设置退回去。
     if (s.model && !r.selectionReceived) {
       r.selectionReceived = true;
@@ -196,8 +203,6 @@ function onEvent(th, r, ev) {
     }
     if (viewing(th)) loadUsage(th.accountId);
   }
-  if (out.row?.kind === 'tool' && /bridge[_-]?browser/i.test(out.row.ns) && out.row.args?.url) noteCodexAgentBrowser(out.row.args.url);
-  if (ev.type === 'tool' && ev.tool?.kind === 'mcp' && /bridge[_-]browser/i.test(String(ev.tool.server || ''))) noteCodexAgentBrowser(ev.tool.url || 'about:blank');
   if (out.haptic?.startsWith('tick:')) { if (watching(th)) processHaptic(out.haptic.slice(5)); }
   if (out.ask) {
     pushAsk(th, { ...out.ask, kind: out.ask.type === 'perm_request' ? 'perm' : 'question' });
@@ -214,7 +219,12 @@ function onEvent(th, r, ev) {
   if (out.ctx) th.ctx = ctxOf(out.ctx);
   if (out.queue && th.id) loadQueue(th);
   if (out.fs) noteFsChange(out.fs);
-  if (out.accountSwitch) { th.accountId = out.accountSwitch.to || th.accountId; loadPool(); }
+  if (out.accountSwitch) {
+    th.accountId = out.accountSwitch.to || th.accountId;
+    // 撞限额后可能改用另一档，同一轮接手账号的 session 也要收，保留另行配置的下一轮设置。
+    if (!r.configured) r.selectionReceived = false;
+    loadPool();
+  }
   if (ev.type === 'text') {
     if (hidden()) r.turn.shown = r.turn.answer.length;   // 看不见时不攒着：回到前台再从头放，要落后好一阵
     else schedule();
@@ -257,6 +267,8 @@ function settle(th, r) {
 }
 
 function handlersFor(th, r) {
+  r.canRunPhone = () => runs.get(th) === r && !r.pending && !r.stopping;
+  r.selected = () => viewing(th);
   return {
     onEvent: (ev) => onEvent(th, r, ev),
     onError: (e) => onEvent(th, r, { type: 'error', message: errText(e, t('连接失败，请重试')), status: e?.status || '', limit: e?.limit || null, ...(e?.code === 'RECONNECT_TIMEOUT' ? { lost: true } : {}) }),
@@ -277,7 +289,7 @@ function handlersFor(th, r) {
 function crossing(th, sel) {
   const m = th.id && sel?.picked && sel.picked === sel.model ? findModel(sel.model) : null;
   if (!m || m.hub === (th.accountId === 'hub')) return '';
-  return m.hub ? 'hub' : pickAccount(codex.pool, 'hub')?.id || '';
+  return m.hub ? 'hub' : poolDestination(m.id, speedOf(m));
 }
 async function cross(th, r, to) {
   const from = th.accountId || '';
@@ -321,6 +333,7 @@ function openTurn(msg, attachments, continues = '') {
   th.error = '';
   if (isNew) { th.projectId = codex.projectId || 'projectless'; codex._pendingNew = th; prewarmUsed(); }
   const turn = newTurn({ text: msg, attachments, live: true });
+  if (th.id) noteActivity(sessionMeta(th.id), turn.startedAt, true);
   th.turns.push(turn);
   const live = th.turns[th.turns.length - 1];     // 推进数组后拿回代理过的那份，之后改它界面才跟着动
   th.running = true;
@@ -334,6 +347,9 @@ function openTurn(msg, attachments, continues = '') {
     (th.last?.model ? th.last.model !== codex.model : !th.loaded);
   const base = {
     agent: 'codex',
+    // 手机文件工具只接受 App 发起的轮，不能只靠可能被裁剪的 WebView UA 猜测。
+    client: (typeof window !== 'undefined' && window.AndroidStore) ? 'apk' : 'web',
+    codexUiClient: uiClientId,
     // 接着跑：原话已经在 Codex 的历史里，不重发；这句只给还不认识 codexContinue 的服务端当消息用
     message: continues ? t('请从中断的地方继续。') : msg,
     codexContinue: continues || undefined,
@@ -341,7 +357,7 @@ function openTurn(msg, attachments, continues = '') {
     codexModel: inherit ? undefined : codex.model || undefined,
     codexEffort: inherit ? undefined : power.effort || undefined,
     codexUltra: inherit ? undefined : power.checked,
-    // 生效的速度档（'standard' / 'fast' / 'ultrafast'）：服务端按号池（fast → priority）/ 模型中心（型号名后缀）各自落地
+    // 与选择器显示一致。服务端按实际运行账号再核一次，切换账号后可用速度可能不同。
     codexServiceTier: inherit ? undefined : speedOf(),
     codexProjectId: isNew ? th.projectId : undefined,
     collabGroup: (isNew && newbornOf('codex')) || undefined,   // 在工作组里新建的
@@ -351,7 +367,7 @@ function openTurn(msg, attachments, continues = '') {
     ...(isNew && th.memoryDraft ? { codexMemory: { ...th.memoryDraft } } : {}),
     ...(codex.plan ? { codexMode: 'plan' } : {}),
   };
-  const r = { handle: null, turn: live, pending: null, budget: 0, lastAt: 0, sentSelection: th.pendingSelection };
+  const r = { handle: null, turn: live, pending: null, budget: 0, lastAt: 0, local: true, sentSelection: th.pendingSelection };
   runs.set(th, r);
   const settled = codexPresets.presetSettled(codex.sessionId), to = crossing(th, r.sentSelection);
   const ready = () => (settled || to ? (async () => { await settled; if (to && runs.get(th) === r && !r.pending) await cross(th, r, to); })() : null);
@@ -436,6 +452,7 @@ export function isRunning(th) {
 export async function stop(th = threadOf(codex.sessionId)) {
   const r = runs.get(th);
   if (!r) return;
+  r.stopping = true;
   // 屏幕上停在已经放出来的字，后面没放的不要了
   if (r.turn.shown >= 0) r.turn.answer = r.turn.answer.slice(0, r.turn.shown);
   haptic('click');
@@ -631,7 +648,17 @@ export function watchBus() {
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
   offBus = busOn((ev) => {
     // 每次连上总线都有这一条：断着的那段时间开跑、跑完的轮不会补推
-    if (ev?.type === 'hello') { resync(); return; }
+    if (ev?.type === 'hello') {
+      codex.pendingSessions = Object.fromEntries((Array.isArray(ev.pending) ? ev.pending : []).map(id => [id, true]));
+      resync();
+      return;
+    }
+    if (ev?.type === 'question' && ev.sessionId) {
+      if (ev.pending) codex.pendingSessions[ev.sessionId] = true;
+      else delete codex.pendingSessions[ev.sessionId];
+      return;
+    }
+    if (ev?.type === 'codex.recovery') { noteRunEvent(); requestSync(0); return; }
     if (ev?.type === 'codex.pool' && ev.pool) {
       codex.pool = ev.pool;
       // 额度卡还停在「读不到」，推来的快照里这个号已经有额度了（号刚起来）：补读一次
@@ -673,15 +700,30 @@ export function watchBus() {
         if ('model' in ev) last.model = ev.model || modelGroups().flatMap((g) => g.items).find((x) => x.isDefault && !x.hub)?.id || last.model;
         if ('effort' in ev) last.effort = ev.effort || findModel(last.model)?.defEffort || undefined;   // null = 这个模型的默认档
         if ('serviceTier' in ev) last.serviceTier = ev.serviceTier || undefined;
+        if (ev.accountId) {
+          th.accountId = ev.accountId;
+          th.accountSince = codex.pool?.pickedAt || 0;
+          if (codex.pool?.boxed) th.accountPinned = ev.accountId !== 'hub';
+          loadPool();
+        }
         if (changed) {
           th.last = last;
           th.pendingSelection = null;
           const run = runs.get(th);
-          if (run && last.model) run.selectionReceived = true;
+        if (run && last.model) run.configured = run.selectionReceived = true;
           restoreSelection(th);
         }
-        if (ev.accountId) { th.accountId = ev.accountId; loadPool(); }
         if (codex.sessionId === ev.sessionId && ev.accountId) loadUsage(ev.accountId);
+      }
+      return;
+    }
+    if (ev?.type === 'codex.activity' && ev.sessionId) {
+      noteRunEvent();
+      const live = codex.liveRuns[ev.sessionId];
+      if (!live) requestSync(0);
+      else if (live.startedAt === ev.startedAt && ev.lastMessageAt > (live.lastMessageAt || live.startedAt)) {
+        live.lastMessageAt = ev.lastMessageAt;
+        noteActivity(sessionMeta(ev.sessionId), ev.lastMessageAt);
       }
       return;
     }
@@ -689,6 +731,8 @@ export function watchBus() {
     noteRunEvent();
     if (ev.live) {
       codex.liveRuns = { ...codex.liveRuns, [ev.sessionId]: { startedAt: ev.startedAt || 0, userText: ev.userText || '' } };
+      // 别端新开的线程还不在本机列表，首轮结束前就要能看到。
+      if (!noteActivity(sessionMeta(ev.sessionId), ev.startedAt)) refreshSessions();
       // 正在看的线程或已经打开过的线程：接上看它跑
       const th = codex.threads[ev.sessionId];
       const run = th && runs.get(th);

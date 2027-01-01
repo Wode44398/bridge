@@ -7,7 +7,10 @@
   // 图片画廊（滑轨）：系统相册 / Windows 照片的手感。
   //   · 五槽滑轨（index±2）：相邻页常驻并已解码，翻页只平移滑轨——不重建、不淡入、不转圈
   //   · 触屏：1:1 跟手，松手按速度投影 + 弹簧吸附；捏合以双指中点为锚（越界阻尼、松手弹回）；放大后平移带惯性与橡皮筋，
-  //     顶到边缘继续横滑就交给翻页；双击按触点智能放大 / 还原；下拉关闭（x/y 跟手并缩小，按速度判定）；单击切沉浸（纯黑底）
+  //     顶到边缘继续横滑就交给翻页；双击按触点智能放大 / 还原；下拉关闭（按住的那一点粘在手指上并缩小，按速度判定）；
+  //     1 倍时捏小 = 关闭（背景跟着变淡，捏过三成松手收起，没到就弹回）；单击切沉浸（纯黑底）
+  //   · 手势状态机的三条纪律：① 最后一根手指离屏，手势一定清空（不留空壳）；② 滑轨回弹只剩尾巴时不算「在动」，
+  //     点按 / 双击 / 捏合照常认；③ 第一根手指没走多远第二根才落下，仍然算捏合
   //   · 电脑：滚轮 / Ctrl+滚轮 / 触控板捏合都以光标为锚缩放（挡掉整页缩放）；放大后左键拖动平移（抓手、惯性，1x 时拖动不做事）；
   //     底部居中浮条 + 缩略图条；+ - 0 1 R Shift+R ← → Home End F 快捷键；双击 / F 全屏；翻页瞬切（Windows 照片）
   //   · FLIP：描述符带 originRect 时从缩略图放大打开、缩回原位关闭；缩略图不在屏上就缩小淡出
@@ -131,8 +134,10 @@
   function onSettle() {
     const it = item;
     if (!it) return;
-    if (vk !== it.key) { stopView(); cv = { s: 1, x: 0, y: 0 }; vk = it.key; }
-    dis = null;
+    adoptView();
+    // 短横滑打断捏小回弹后，滑轨可能还落在原图，视图也要收回界内。
+    if (!gesture) settleView();
+    if (gesture?.mode !== 'dismiss' && !disAnim) dis = null;
     if (it.kind === 'video' && !nvUse(it)) playerKey = it.key;   // 卡片页不挂播放器，手势照旧归画廊
   }
   onMount(() => { untrack(onSettle); });
@@ -159,8 +164,8 @@
     if (flingRaf) cancelAnimationFrame(flingRaf); flingRaf = 0;
     if (wheelRaf) cancelAnimationFrame(wheelRaf); wheelRaf = 0; wt = null;
   }
-  function stopAll() {
-    railAnim?.cancel(); railAnim = null;
+  function stopAll(keepRail = false) {
+    if (!keepRail) { railAnim?.cancel(); railAnim = null; }
     stopView();
     disAnim?.cancel(); disAnim = null;
     if (flipAnim) { try { flipAnim.finish(); } catch {} flipAnim = null; }
@@ -169,6 +174,19 @@
     if (!gesture && !railAnim && !viewAnim && !flingRaf && !disAnim && !wheelRaf && !dragging) live = false;
   }
   const calmSoon = () => { clearTimeout(idleT); idleT = setTimeout(calm, 160); };
+  // 视图状态认领给当前条目：翻页后滑轨还没停稳（vk 还是上一张）就开始捏合 / 双击时，先把上一张的倍率放掉
+  function adoptView() {
+    const it = item;
+    if (it && vk !== it.key) { stopView(); cv = { s: 1, x: 0, y: 0 }; vk = it.key; }
+  }
+  // 停在半路的视图（点按打断了缩放补间 / 惯性）收回界内
+  function settleView() {
+    const g = curGeo;
+    if (!g || viewAnim || flingRaf || wheelRaf) return;
+    const s = clamp(cv.s, 1, g.maxS);
+    const c = s <= 1.0001 ? { s: 1, x: 0, y: 0 } : clampView({ s, x: cv.x, y: cv.y });
+    if (c.s !== cv.s || c.x !== cv.x || c.y !== cv.y) animateView(c);
+  }
   // 视图补间（双击、按钮、键盘、捏合回弹）：进度弹簧 0→1，s / x / y 线性插值；连续操作从目标值出发
   function animateView(to) {
     stopView();
@@ -244,6 +262,8 @@
   const pts = new Map();          // pointerId → { x, y }（相对舞台中心）
   let tapT = 0, lastTap = null, lastPtr = '';
   const SLOP = 8;                 // 起滑阈值（px）
+  const RAIL_NEAR = 32;           // 滑轨离落点不到这么多（px）就当它到了：回弹的尾巴有四百多毫秒，这段时间里点按 / 捏合照常认
+  const PINCH_GRACE = 48;         // 第一根手指走了不到这么远（px）第二根才落下：仍然算捏合（两指很少同一帧落下）
   const railMoving = () => Math.abs(pos - index) > 0.002;
   function local(e) {
     const r = rootEl.getBoundingClientRect();
@@ -253,22 +273,34 @@
     lastPtr = e.pointerType;
     if (viewer.closing || !rootEl) return;
     if (e.pointerType === 'mouse') { mouseDown(e); return; }
+    // 这是本轮第一根手指，表里却还记着别的：上一轮有抬手没送到（系统手势抢走、切到后台）。清掉，不然从此不认手势
+    if (e.isPrimary && (pts.size || gesture)) abortGesture();
     const p = local(e);
     pts.set(e.pointerId, p);
     if (!gesture) {
-      const wasMoving = !!railAnim || !!viewAnim || !!flingRaf || !!disAnim;
-      stopAll();
-      gesture = { mode: 'pending', id: e.pointerId, sx: p.x, sy: p.y, t0: performance.now(), p0: pos, v0: cv,
-        onBtn: !!e.target.closest?.('button'), vid: videoUp(), caught: wasMoving };
+      // 滑轨只剩回弹的尾巴：不去接它，让它自己走完——这一下照常算点按 / 捏合 / 起滑（翻页后马上双击、捏合都要认）
+      const near = !!railAnim && Math.abs(pos - railTarget) * (P || 1) < RAIL_NEAR;
+      const caught = (!!railAnim && !near) || !!viewAnim || !!flingRaf || !!disAnim;
+      stopAll(near);
+      if (!railMoving() || near) adoptView();
+      gesture = { mode: 'pending', id: e.pointerId, sx: p.x, sy: p.y, ox: p.x, oy: p.y, t0: performance.now(), p0: pos, v0: cv,
+        onBtn: !!e.target.closest?.('button'), vid: videoUp(), caught };
       resetTrack(p.x, p.y, e.timeStamp);
       live = true;
       return;
     }
-    if (pts.size === 2 && (gesture.mode === 'pending' || gesture.mode === 'pan') && isImg && curGeo && !gesture.vid && !railMoving()) startPinch(e);
+    if (pts.size === 2 && isImg && curGeo && !gesture.vid && canPinch(gesture)) startPinch();
+  }
+  // 第二根手指落下能不能转成捏合：还没起滑、放大后平移中都行；已经判成翻页 / 下拉的，第一根手指没走多远也行
+  function canPinch(g) {
+    if (g.mode === 'pending' || g.mode === 'pan') return true;
+    if (g.mode !== 'page' && g.mode !== 'dismiss') return false;
+    const p = pts.get(g.id);
+    return !!p && Math.hypot(p.x - g.ox, p.y - g.oy) < PINCH_GRACE;
   }
   function decide(dx, dy, e) {
     const g = gesture, horiz = Math.abs(dx) > Math.abs(dy);
-    if (railMoving()) g.mode = 'page';
+    if (railMoving() && !railAnim) g.mode = 'page';   // 手指接住了半路的滑轨
     else if (g.vid) {
       // 视频页：手势全归 VideoPlayer（点按显隐 / 双击跳转 / 长按 2x / 横滑拖进度 / 下滑关闭），画廊不接管；
       // 换文件走顶栏的上一个 / 下一个
@@ -277,6 +309,8 @@
     else if (horiz) g.mode = 'page';
     else g.mode = 'dismiss';
     if (g.mode === 'none') return;
+    if (g.mode === 'page' && dis && !disAnim) releaseDismiss(0, 0);
+    if (g.mode === 'page' && railAnim) { railAnim.cancel(); railAnim = null; }   // 尾巴还没走完就又横滑：从当前位置接着拖
     clearTimeout(tapT); lastTap = null;
     try { rootEl.setPointerCapture(e.pointerId); } catch {}
     // 起点只往手指方向挪 8px（扣掉起滑阈值，内容不跳）；第一下就移出很远（快划 / 事件合并）时其余位移照样算数
@@ -323,20 +357,28 @@
   }
   function dismissMove(dx, dy) {
     if (dy >= 0) {
-      dis = { x: dx, y: dy, k: Math.max(0.6, 1 - (dy / (H || 1)) * 0.4) };
+      // 以舞台中心为原点缩小，再补上 (1-k)·起点：按住的那一点始终粘在手指上，不会越拉越往中间溜
+      const g = gesture, k = Math.max(0.6, 1 - (dy / (H || 1)) * 0.4);
+      dis = { x: dx + (1 - k) * g.sx, y: dy + (1 - k) * g.sy, k };
       dp = Math.min(1, dy / ((H || 1) * 0.45));
     } else { dis = { x: dx * 0.5, y: -rb(-dy, H * 0.5), k: 1 }; dp = 0; }
     viewer.dragProgress(dp);
   }
-  function startPinch(e) {
+  function startPinch() {
     const g = gesture, [a, b] = [...pts.values()];
     clearTimeout(tapT); lastTap = null;
+    // 从翻页 / 下拉 / 接住的滑轨转过来：那边的位移各自弹回去，倍率从当前条目的视图起算
+    if (dis && !disAnim) releaseDismiss(0, 0);
+    if (railMoving() && !railAnim) springRail(index, 0);
+    adoptView(); stopView();
+    g.canClose = cv.s <= 1.02;   // 1 倍起手的捏合：捏小 = 关闭；放大态捏回来的只回到 1 倍
+    g.raw = cv.s;
+    pinchDim = g.canClose;
     g.mode = 'pinch';
     g.d0 = Math.hypot(a.x - b.x, a.y - b.y) || 1;
     g.m0 = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; g.m = g.m0;
-    g.v0 = cv; pos = index;
+    g.v0 = cv;
     for (const id of pts.keys()) { try { rootEl.setPointerCapture(id); } catch {} }
-    void e;
   }
   function pinchMove() {
     const g = gesture, geo = curGeo;
@@ -345,11 +387,28 @@
     const d = Math.hypot(a.x - b.x, a.y - b.y) || 1, m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
     g.m = m;
     const raw = (g.v0.s * d) / g.d0;
+    g.raw = raw;
     let s = raw;
-    if (raw < 1) s = 1 - rb(1 - raw, 1);
+    if (raw < 1) s = g.canClose ? Math.max(0.35, 1 - (1 - raw) * 0.85) : 1 - rb(1 - raw, 1);   // 能关闭的几乎跟手，不能的走橡皮筋
     else if (raw > geo.maxS) s = geo.maxS * (1 + rb(raw / geo.maxS - 1, 1));
     const k = s / g.v0.s;
     setView({ s, x: m.x - (g.m0.x - g.v0.x) * k, y: m.y - (g.m0.y - g.v0.y) * k });
+  }
+  // 捏小到 1 倍以下：背景跟着变淡（同下拉关闭）；松手弹回时跟着倍率一起回来
+  let pinchDim = false;
+  $effect(() => {
+    const s = cv.s;
+    untrack(() => {
+      if (!pinchDim) return;
+      if (s < 0.999) { dp = clamp((1 - s) / 0.4, 0, 1); viewer.dragProgress(dp); }
+      else if (!gesture || gesture.mode !== 'pinch') { pinchDim = false; dp = 0; viewer.dragProgress(0); }
+      else if (dp) { dp = 0; viewer.dragProgress(0); }
+    });
+  });
+  // 捏合结束：1 倍起手、捏过三成 → 关闭（图片从当前大小缩回缩略图）；否则收回界内
+  function endPinch(g) {
+    if (g.canClose && g.raw < 0.7 && !viewer.closing) { viewer.close(); return; }
+    settlePinch(g.m);
   }
   // 捏合松手：倍率钳回 [1, maxS]（以最后的中点为锚）、平移钳回界内
   function settlePinch(m) {
@@ -365,26 +424,30 @@
     if (!p) return;
     pts.delete(e.pointerId);
     if (!g) return;
-    const cancel = e.type === 'pointercancel';
     if (g.mode === 'pinch') {
       if (pts.size === 1) {
         const [id, q] = [...pts.entries()][0];
         const geo = curGeo;
         if (geo && cv.s >= 1 && cv.s <= geo.maxS) {
-          gesture = { mode: 'pan', id, sx: q.x, sy: q.y, t0: performance.now(), p0: pos, v0: cv };
+          gesture = { mode: 'pan', id, sx: q.x, sy: q.y, ox: q.x, oy: q.y, t0: performance.now(), p0: pos, v0: cv, fromPinch: true };
           resetTrack(q.x, q.y, e.timeStamp);
-        } else { settlePinch(g.m); g.mode = 'none'; g.id = id; }
-      } else if (pts.size === 0) { settlePinch(g.m); gesture = null; calm(); }
+        } else { g.mode = 'none'; g.id = id; endPinch(g); }
+      } else if (pts.size === 0) { gesture = null; endPinch(g); calm(); }
       return;
     }
-    if (e.pointerId !== g.id) return;
-    if (!cancel) { const q = local(e); p.x = q.x; p.y = q.y; }
-    const { vx, vy } = cancel ? { vx: 0, vy: 0 } : upVel(p.x, p.y, e.timeStamp);
-    const dx = p.x - g.sx, dy = p.y - g.sy;
+    // 不是主指（翻页 / 下拉途中碰了一下的另一根手指）：最后一根离屏时把手势收掉，别留一个空壳挡住后面所有的手势
+    if (e.pointerId !== g.id) { if (!pts.size) { gesture = null; calm(); } return; }
+    const q = local(e);
+    let { vx, vy } = upVel(q.x, q.y, e.timeStamp);
+    // 捏合收尾：两指一前一后离屏，后离的那根只按了几十毫秒，它的速度是抖动——不拿去甩
+    if (g.fromPinch && performance.now() - g.t0 < 140) { vx = 0; vy = 0; }
+    const dx = q.x - g.sx, dy = q.y - g.sy;
     gesture = pts.size ? { mode: 'none', id: -1 } : null;
     if (g.mode === 'pending') {
-      if (railMoving()) springRail(index, 0);
-      else if (!cancel && !g.caught) onTap(p, g);
+      if (railMoving() && !railAnim) springRail(index, 0);
+      if (dis && !disAnim) releaseDismiss(0, 0);
+      settleView();
+      onTap(q, g);
     } else if (g.mode === 'page') releasePage(vx, dx);
     else if (g.mode === 'pan') { if (railMoving()) releasePage(vx, dx); else fling(vx, vy); }
     else if (g.mode === 'dismiss') releaseDismiss(dy, vy);
@@ -418,26 +481,47 @@
     if (g.onBtn || g.vid || viewer.closing) return;
     const now = performance.now();
     if (now - g.t0 > 500) return;   // 按久了不算点按
-    if (lastTap && now - lastTap.t < 280 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 30) {
+    if (lastTap && now - lastTap.t < 300 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 40) {
       clearTimeout(tapT); lastTap = null;
       doubleTap(p);
       return;
     }
     lastTap = { t: now, x: p.x, y: p.y };
     clearTimeout(tapT);
-    tapT = setTimeout(() => { lastTap = null; viewer.chrome.toggle(); }, 280);
+    // 这一下是「按住正在动的东西」（半路的滑轨、惯性、缩放补间）：不切沉浸，但照样算双击的第一下
+    const stop = g.caught;
+    tapT = setTimeout(() => { lastTap = null; if (!stop) viewer.chrome.toggle(); }, 300);
   }
-  // 双击：已放大 → 还原；否则按触点放大——图比屏扁 / 窄得多时放到铺满（最多 4 倍），否则 2.5 倍
+  // 双击：已放大 → 还原；否则按触点放大——图比屏扁 / 窄得多（长截图、全景）时放到铺满屏幕，否则 2.5 倍
   function doubleTap(p) {
     const geo = curGeo;
     if (!isImg || !geo) return;
-    if (zoomed) { animateView({ s: 1, x: 0, y: 0 }); return; }
+    adoptView();
+    if (cv.s > 1.001) { animateView({ s: 1, x: 0, y: 0 }); return; }
     const cover = Math.max(W / geo.bw, H / geo.bh);
-    let s = cover >= 1.5 ? Math.min(cover, 4) : 2.5;
-    s = Math.min(s, geo.maxS);
+    const s = Math.min(cover >= 1.5 ? cover : 2.5, geo.maxS);
     if (s <= 1.01) return;
     animateView(clampView({ s, x: p.x * (1 - s), y: p.y * (1 - s) }));
   }
+
+  // 切到后台 / 窗口失焦：按着的手指不会再有抬手事件，手势当场作废、各自弹回去
+  function abortGesture() {
+    clearTimeout(tapT); lastTap = null;
+    if (!gesture && !pts.size && !md) return;
+    const g = gesture;
+    pts.clear(); gesture = null;
+    if (md) { md = null; dragging = false; }
+    if (g?.mode === 'pinch') settlePinch(g.m); else settleView();   // 被打断的捏合只弹回，不当成「捏小关闭」
+    if (railMoving() && !railAnim) springRail(index, 0);
+    if (dis && !disAnim) releaseDismiss(0, 0);
+    calm();
+  }
+  onMount(() => {
+    const onVis = () => { if (document.hidden) abortGesture(); };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('blur', abortGesture);
+    return () => { document.removeEventListener('visibilitychange', onVis); window.removeEventListener('blur', abortGesture); };
+  });
 
   // —— 电脑：左键拖动平移 ——
   let md = null;
@@ -477,7 +561,8 @@
   });
   function onWheel(e) {
     if (e.ctrlKey) e.preventDefault();
-    if (!rootEl || !rootEl.contains(e.target) || viewer.closing) return;
+    if (!rootEl || viewer.closing) return;
+    if (!rootEl.contains(e.target) && !e.target.closest?.('.vw-arrow')) return;   // 指针停在左右箭头钮上也算（点完箭头不挪鼠标直接滚）
     if (!isImg || !curGeo) return;
     e.preventDefault();
     const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1;
@@ -574,11 +659,13 @@
   }
 
   // —— 原图头部（尺寸 / EXIF / 动图）：电脑当前页一律取（百分比与「实际大小」要真尺寸）；
-  // 触屏只在可能是动图（webp / png）、打开文件信息或放大时取，不和预载器抢流量 ——
+  // 触屏只在可能是动图（webp / png）、细长图（长截图 / 全景：双击要放到铺满，倍率上限得按真尺寸算）、
+  // 打开文件信息或放大时取，不和预载器抢流量 ——
   let metaRec = $state.raw(null);
   const curMeta = $derived(metaRec && item && metaRec.key === item.key ? metaRec.m : null);
   const needMeta = $derived(!!item && isImg && item.ext !== 'svg' && readyKey === item.key
-    && (fine || /^(webp|png|apng|avif)$/i.test(item.ext || '') || viewer.infoOpen || zoomed));
+    && (fine || /^(webp|png|apng|avif)$/i.test(item.ext || '') || viewer.infoOpen || zoomed
+      || (!!curGeo && Math.max(W / curGeo.bw, H / curGeo.bh) >= 1.5)));
   $effect(() => {
     if (!needMeta) return;
     const it = item;
@@ -856,7 +943,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="ig" bind:this={rootEl} class:ig-grab={fine && pannable} class:ig-grabbing={dragging} class:ig-idle={fine && !viewer.chrome.visible && !dragging}
-  onpointerdown={onDown} onpointermove={onMove} onpointerup={onUp} onpointercancel={onUp} ondblclick={onDbl}
+  onpointerdown={onDown} onpointermove={onMove} onpointerup={onUp} onpointercancel={abortGesture} ondblclick={onDbl}
   ondragstart={(e) => e.preventDefault()} oncontextmenu={(e) => { if (!fine) e.preventDefault(); }}>
   <div class="ig-black" bind:this={blackEl} style:opacity={black}></div>
   <div class="ig-rail" style:transform={`translate3d(${-pos * P}px,0,0)`}>

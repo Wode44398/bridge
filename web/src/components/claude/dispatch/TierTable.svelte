@@ -26,7 +26,7 @@
   // follow：dimensio 跟随 Claude 的策略（只读）——指定没生效的那一档，说的是「Claude 那边指定的模型在 dimensio 里用不了」；
   //   overrideName 给那边写法（opus / custom:…）的模型起名字。emptyText：排不出落点时的那句话（不给用默认的）。
   let {
-    shell = 'desk', tiers = [], candidates = [], unrated = [], primary = [], canEdit = false, allowTP = true, pending = false,
+    shell = 'desk', tiers = [], options = [], candidates = [], unrated = [], primary = [], canEdit = false, allowTP = true, pending = false,
     onoverride, onModal = () => {}, store = claudeDispatch, follow = false, overrideName = null, emptyText = '',
   } = $props();
   const S = untrack(() => store);
@@ -39,9 +39,11 @@
   // 点开拉条面板能选的档：面板按模型菜单里的 id 取档位表，认不出 id（别名对不上现在的主列表）就没得选
   const effortList = (pid) => (pid ? effortTable(pid) : []);
   // dimensio：一个型号能选的档 = 候选里它有的那几档（按思考档的先后排），头上一项「默认」（'' = 用型号默认）
-  const DIM_ORDER = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+  const DIM_ORDER = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'persistent'];
   function dimEfforts(model) {
     // 没评分的不在候选里，能选的档由预览另给（Codex / Antigravity）
+    const supported = options.find(c => c.model === model);
+    if (S.scope === 'codex' && supported) return ['', ...supported.efforts.filter(Boolean)];
     const set = new Set([...candidates.filter((c) => c.model === model && c.effort).map((c) => c.effort), ...(unrated.find((c) => c.model === model)?.efforts || [])]);
     return ['', ...[...set].sort((a, b) => DIM_ORDER.indexOf(a) - DIM_ORDER.indexOf(b))];
   }
@@ -52,7 +54,7 @@
     const pid = dim ? x.pick.model : toPickerId(x.pick.model, primary);
     const model = x.pick.label || modelName(x.pick.model);
     // 推理强度的叫法：片上、行下「普通子 agent」那一句都走 dpLabels.effortLabel（和拉条面板同一张档位表；dimensio 用它自己的叫法）
-    const effort = effortLabel(x.pick.model, x.pick.effort, S);
+    const effort = x.pick.effort === 'persistent' ? 'Persistent' : effortLabel(x.pick.model, x.pick.effort, S);
     const notes = [];
     if (follow && x.overrideSkipped) {
       notes.push(x.override
@@ -116,9 +118,21 @@
     tick().then(() => { try { el?.focus({ preventScroll: true }); } catch {} });
   }
   // dimensio 的两个小菜单：型号按候选去重（排在前面的是候选里先出现的），档位见 dimEfforts；正在用的那项标「当前」
+  const speedName = v => ({ fast: 'Fast', ultrafast: 'Ultrafast', standard: 'Standard' })[v] || t('速度跟随偏好');
   const dimMenu = $derived.by(() => {
     if (!dim || !pop || !popRow) return null;
     const key = pop.key, cur = popRow.pick;
+    if (pop.kind === 'speed') {
+      const option = options.find(c => c.model === cur.model);
+      const row = popRow;
+      return {
+        title: row.meta.title + ' · ' + t('速度'),
+        items: ['', 'standard', ...(option?.speeds || [])].map(speed => ({
+          label: speedName(speed), sub: speed === (row.override?.speed || '') ? t('当前') : '',
+          onclick: () => setMode(row, { speed }),
+        })),
+      };
+    }
     if (pop.kind === 'model') {
       const seen = new Map();
       for (const c of S.scope === 'dimensio' ? candidates : [...candidates, ...unrated]) if (c && c.model && !seen.has(c.model)) seen.set(c.model, c);
@@ -133,7 +147,7 @@
     return {
       title: t('{tier}档的推理强度', { tier: popRow.meta.title }),
       items: dimEfforts(cur.model).map((e) => ({
-        label: S.effortName(cur.model, e), sub: e === (cur.effort || '') && popRow.hasOverride ? t('当前') : '',
+        label: e === 'persistent' ? 'Persistent' : S.effortName(cur.model, e), sub: e === (cur.effort || '') && popRow.hasOverride ? t('当前') : '',
         onclick: () => pickEffort(key, e),
       })),
     };
@@ -143,7 +157,9 @@
     if (!row || !model) return;
     // 换了型号：原来那档在新型号的候选里没有就清空（= 用它的默认）
     const keep = dimEfforts(model).includes(row.pick.effort || '') ? row.pick.effort || '' : '';
-    onoverride?.(key, { model, effort: keep });
+    const next = options.find(c => c.model === model);
+    onoverride?.(key, { model, effort: keep, ultra: next?.canUltra && row.override?.ultra,
+      speed: row.override?.speed === 'standard' || next?.speeds?.includes(row.override?.speed) ? row.override?.speed : '' });
   }
   function pickModel(key, id) {
     const row = rows.find((r) => r.key === key);
@@ -155,7 +171,11 @@
   function pickEffort(key, effort) {
     const row = rows.find((r) => r.key === key);
     if (!row) return;
-    onoverride?.(key, { model: row.pick.model, effort: effort || '' });
+    onoverride?.(key, { ...row.override, model: row.pick.model, effort: effort || '' });
+  }
+  function setMode(row, change) {
+    const prev = row.override?.model === row.pick.model ? row.override : {};
+    onoverride?.(row.key, { model: row.pick.model, effort: row.pick.effort || '', ...prev, ...change });
   }
 </script>
 
@@ -172,6 +192,7 @@
       <span class="tt-src">{t('来源')}</span>
     </div>
     {#each rows as r (r.key)}
+      {@const opt = options.find(c => c.model === r.pick.model)}
       <div class="tt-row" role="group" aria-label={r.meta.title}>
         <span class="tt-tier">
           <span class="tt-sw" style:background={r.meta.color} aria-hidden="true"></span>
@@ -218,8 +239,26 @@
           {/if}
         </span>
 
-        {#if r.notes.length}
-          <span class="tt-notes">{#each r.notes as n, i (i)}<span>{n}</span>{/each}</span>
+        {#if r.notes.length || (S.scope === 'codex' && opt)}
+          <div class="tt-notes">
+            {#if S.scope === 'codex' && opt}
+              {@const ov = r.override?.model === r.pick.model ? r.override : null}
+              <div class="tt-modes">
+                {#if opt.speeds?.length || ov?.speed}
+                  <button class="tt-chip speed" type="button" disabled={!canEdit} aria-haspopup="menu"
+                    aria-expanded={pop?.key === r.key && pop.kind === 'speed'} aria-label={r.meta.title + ' · ' + t('速度')} onclick={e => openPop(e, r.key, 'speed')}>
+                    {speedName(ov?.speed)}{@render caret()}
+                  </button>
+                {/if}
+                {#if opt.canUltra}
+                  <button class="tt-chip ultra" type="button" disabled={!canEdit} aria-pressed={!!ov?.ultra} aria-label={r.meta.title + ' · Ultra'} onclick={() => setMode(r, { ultra: !ov?.ultra })}>
+                    <svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" fill="none" aria-hidden="true"><path d="M2 8h4m0 0 4-5h4M6 8l4 5h4M6 8h8"/></svg>Ultra
+                  </button>
+                {/if}
+              </div>
+            {/if}
+            {#each r.notes as n, i (i)}<span>{n}</span>{/each}
+          </div>
         {/if}
       </div>
     {/each}
@@ -276,6 +315,11 @@
   .tt-ct { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tt-caret { flex: none; width: 9px; height: 6px; fill: none; stroke: var(--dp-ink3); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 
+  .tt-modes { display:flex; align-items:center; gap:8px; padding-block:2px; }
+  .tt-modes:empty { display:none; }
+  .tt-chip.ultra[aria-pressed=true] { background:var(--dp-ink); color:var(--dp-bg); }
+  .tt-chip.ultra[aria-pressed=false] { color:var(--dp-ink2); }
+  .tt-chip:disabled { cursor:default; }
   .tt-nums { display: flex; align-items: baseline; justify-content: flex-end; min-width: 0; font-size: var(--dp-fs-c); font-variant-numeric: tabular-nums; color: var(--dp-ink2); }
   .tt-ii { flex: 0 0 52px; text-align: right; white-space: nowrap; }
   .tt-cost { flex: 0 0 80px; text-align: right; white-space: nowrap; }
@@ -308,6 +352,11 @@
         375 宽时模型片只剩五十来像素写字，「Opus 5.5」被截成「Opu…」，而同一行右边明明空着。
         现在最后一列只按「来源」自己的宽，数字多出来的宽度落在中间那一列上，两枚片一直能用到「来源」跟前。
         还放不下（长名字的第三方模型、带「自定义 + 回到图谱」的行）：推理强度片先换到下一行，模型名一行都放不下才省略。 */
+  @container dp (min-width: 760px) {
+    .tt-notes:has(.tt-modes) { grid-column: 2 / -1; padding-left: 0; }
+    .tt-modes .tt-chip.speed { flex: 0 0 176px; }
+    .tt-modes .tt-chip.ultra { flex: 0 0 112px; }
+  }
   @container dp (max-width: 759px) {
     .tt-head { display: none; }
     .tt-row { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "tier nums nums" "chips chips src" "notes notes notes"; row-gap: 9px; padding-top: 12px; padding-bottom: 12px; }

@@ -36,6 +36,7 @@
   import { foreignRowDnd } from '../../../lib/sessionRef.svelte.js';   // 别家的行（工作组块里的、挂在父会话下面的）：只当拖源（拖进输入栏＝引用那段对话）
   import { hub } from '../../../lib/collab/hub.svelte.js';
   import { peerFamily } from '../../../lib/sessionFamily.svelte.js';
+  import { groupOf } from '../../../lib/collab/pages.svelte.js';
   // 工作组（全 agent 协作第二批）：协作空间里的项目行右侧「和谁共用」、会话列表里的工作组块。摆法在 lib/claudePage/sessionTree.svelte.js
   import SideGroups from '../../collab/inpage/SideGroups.svelte';
   import SpaceBadge from '../../collab/inpage/SpaceBadge.svelte';
@@ -53,7 +54,7 @@
   // 块里本页的会话：长按 / 右键在那一点打开侧栏现有的会话菜单（收藏、重命名、归档、删除……）
   function menuFromBlock(target, at) {
     if (!target || !target.mine || !target.sessionId) return;
-    // 规划者那条会话还没翻到（不在已取的列表里）：头行仍然出组菜单
+    // 这条会话还没翻到（不在已取的列表里）：仍然出组菜单
     const known = pc.sessions.some((s) => s.id === target.sessionId);
     if (!known && !(target.gid && groupHeadItems('claude', target.gid, createIn()).length)) return;
     const x = at?.x ?? 0, y = at?.y ?? 0;
@@ -63,18 +64,17 @@
   // 手指原地按住再松手 = 块交来的那张菜单。
   // 别家的行（target.mine 为假，比如块里的一条 Antigravity 会话）：只当拖源——拖进本页输入栏 / 松在本页另一条会话上
   // ＝引用那段对话（落点在 ClaudePage 的 claudeDrop / sessionDrop 与落点层、sideDnd 的 onRowDrop）。别把它的 id 当成 Claude 的会话去配本页的拖法。
-  // 挂在 Claude 会话名下的，右键 / 手指原地松手出「移出会话树」（同 peerRow）；规划者那一行（组块的头）出组菜单；挂在别家会话名下的不出菜单
+  // 挂在 Claude 会话名下的，右键 / 手指原地松手出「移出会话树」（同 peerRow）加组的几项，其余的只出组的几项
   function dndFromBlock(target) {
     if (!target?.sessionId) return null;
     if (!target.mine) {
-      if (target.gid) {
-        const at = (f) => { if (groupHeadItems('claude', target.gid, createIn()).length) openMenu(f, 'group', target.gid); };
-        const d = foreignRowDnd(target, { mouse: pc.mouseDnd, onMenu: (f) => at({ clientX: f.x, clientY: f.y }) });
-        return d ? { ...d, oncontextmenu: (e) => { if (groupHeadItems('claude', target.gid, createIn()).length) rowCtx(e, 'group', target.gid); } } : d;
-      }
       const linked = peerFamily.links.some((l) => l.child === target.sessionId && l.agent === target.agent);
-      const d = foreignRowDnd(target, { mouse: pc.mouseDnd, onMenu: linked ? (f) => openMenu({ clientX: f.x, clientY: f.y }, 'peer', target.sessionId) : null });
-      return d && linked ? { ...d, oncontextmenu: (e) => rowCtx(e, 'peer', target.sessionId) } : d;
+      const menu = (open) => {
+        if (linked) open('peer', target.sessionId);
+        else if (groupHeadItems('claude', target.gid, createIn()).length) open('group', target.gid);
+      };
+      const d = foreignRowDnd(target, { mouse: pc.mouseDnd, onMenu: (f) => menu((kind, id) => openMenu({ clientX: f.x, clientY: f.y }, kind, id)) });
+      return d && { ...d, oncontextmenu: (e) => menu((kind, id) => rowCtx(e, kind, id)) };
     }
     const s = pc.sessions.find((x) => x.id === target.sessionId) || { id: target.sessionId, title: target.title || '', projectId: null };
     return {
@@ -206,6 +206,13 @@
         <span class="d-title" use:fadeOverflow><span class="d-scroll">{p.title || t('无标题')}</span></span>
       </button>
     </div>
+  {/snippet}
+
+  <!-- 工作组的几项（新建组内会话、暂停 / 继续全组）：本页没有自己菜单的行用 -->
+  {#snippet headItems(gid)}
+    {#each groupHeadItems('claude', gid, createIn()) as it (it.key)}
+      <button role="menuitem" disabled={it.busy} onclick={() => { closeMenu(); it.run(); }}><span class="ic plg-ic" aria-hidden="true">{@html it.svg}</span><span class="plg-lab">{it.label}</span></button>
+    {/each}
   {/snippet}
 
   {#snippet archRow(s)}
@@ -412,7 +419,7 @@
       title={t('设置与账户')}>
       <span class="av" class:img={!!pc.meAvatar}>{#if pc.meAvatar}<img src={pc.meAvatar} alt="" draggable="false" />{:else}{pc.meInitial}{/if}</span>
       <span class="d-me-n">{pc.meName}{#if pc.meRole}<span class="d-me-r">{` · ${pc.meRole}`}</span>{/if}</span>
-      {#if pc.single && updateInfo.available}<span class="d-me-dot" title={t('有新版本')}></span>{/if}
+      {#if updateInfo.available}<span class="d-me-dot" title={t('有新版本')}></span>{/if}
       <span class="d-me-chev" aria-hidden="true">&#xe027;</span>
     </button>
   </div>
@@ -469,10 +476,10 @@
         <button role="menuitem" onclick={() => doUnarchive(pc.menuFor.id)}><span class="ic mi">&#xe008;</span>{t('取消归档')}</button>
         <button class="danger" role="menuitem" data-mm-stay={pc.delConfirm ? undefined : ''} onclick={() => (pc.delConfirm ? doDelete(pc.menuFor.id) : (pc.delConfirm = true))}><span class="ic mi">&#xe101;</span>{pc.delConfirm ? tc('claude', '确认删除') : t('删除')}</button>
       {:else if pc.menuFor.kind === 'group'}
-        {#each groupHeadItems('claude', pc.menuFor.id, createIn()) as it (it.key)}
-          <button role="menuitem" disabled={it.busy} onclick={() => { closeMenu(); it.run(); }}><span class="ic plg-ic" aria-hidden="true">{@html it.svg}</span><span class="plg-lab">{it.label}</span></button>
-        {/each}
+        {@render headItems(pc.menuFor.id)}
       {:else if pc.menuFor.kind === 'peer'}
+        {@const pg = groupOf(peerFamily.links.find((l) => l.child === pc.menuFor.id)?.agent || '', pc.menuFor.id)}
+        {#if pg}{@render headItems(pg.id)}{/if}
         <button role="menuitem" onclick={() => doRemovePeer(pc.menuFor.id)}><span class="ic plg-ic" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M13 12.5H8a2.8 2.8 0 0 1-2.8-2.8V3.5M2.7 6l2.5-2.5L7.7 6"/></svg></span><span class="plg-lab">{t('移出会话树')}</span></button>
       {:else}
         <button role="menuitem" onclick={() => doRenameProject(menuProject())}><span class="ic mi">&#xe064;</span>{t('重命名')}</button>

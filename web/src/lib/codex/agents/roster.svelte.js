@@ -2,8 +2,10 @@
 // 主线程上每来一次子智能体的活动就重读；还有在进行的，隔几秒读一次（它们可能比主线程这一轮跑得久，那时没有活动可等）。
 
 import { codexApi } from '../api.js';
+import { codex } from '../store/state.svelte.js';
 import { errText } from '../store/sessions.svelte.js';
 import { agentActive } from './view.js';
+import { sampleUsage } from './workflow.js';
 
 const POLL_MS = 4000;
 const EMPTY = Object.freeze({ list: [], loaded: false, error: '' });
@@ -22,7 +24,10 @@ export function loadRoster(sid) {
   if (inflight.has(sid)) { again.add(sid); return inflight.get(sid); }
   rosters[sid] ||= { list: [], loaded: false, error: '' };
   const job = codexApi.agents(sid).then(
-    (r) => Object.assign(rosters[sid], { list: r?.agents || [], loaded: true, error: '' }),
+    (r) => {
+      const list = r?.agents || [];
+      Object.assign(rosters[sid], { list, subagentLimit: r?.subagentLimit ?? null, ...sampleUsage(rosters[sid], list, Date.now()), loaded: true, error: '' });
+    },
     (e) => { rosters[sid].error = errText(e); },
   ).finally(() => {
     inflight.delete(sid);
@@ -42,13 +47,16 @@ export function followRoster({ sid, pulse, open }) {
   $effect(() => {
     const id = sid();
     if (!id || !(pulse() || open())) return;
+    // 切换账号后，即使所有任务都已结束，原账号上可续跑的范围也会改变。
+    void codex.threads[id]?.accountId;
     // 活动常常几条连着来，攒一下
     const timer = setTimeout(() => loadRoster(id), 250);
     return () => clearTimeout(timer);
   });
   $effect(() => {
     const id = sid();
-    if (!id || !activeCount(id)) return;
+    const roster = rosterOf(id);
+    if (!id || !(activeCount(id) || ((open() || pulse()) && (roster.error || roster.list.some(a => a.status === 'unknown'))))) return;
     const timer = setInterval(() => { if (!document.hidden) loadRoster(id); }, POLL_MS);
     return () => clearInterval(timer);
   });

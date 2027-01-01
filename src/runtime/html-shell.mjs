@@ -12,6 +12,12 @@ import { DISTRO, distroHeadTag, brandHtml, brandManifest } from '../config/distr
 const APP_DIR = path.join(PROGRAM_ROOT, 'public', 'app');
 const DISTRO_MARK = 'window.__DISTRO__=';
 
+// 仅由主应用静态响应调用。分享、插件和预览各自决定嵌入策略，多份 CSP 同时生效，避免覆盖已有策略。
+export function setStaticHeaders(res, contentType) {
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  if (contentType.startsWith('text/html')) res.appendHeader('Content-Security-Policy', "frame-ancestors 'self'");
+}
+
 /** 一段 HTML 的 </head> 前插标签（没有 </head> 原样返回）。 */
 export function injectHead(html, tags) {
   const i = html.indexOf('</head>');
@@ -59,6 +65,7 @@ export function registerHtmlShell(router, { appDir = APP_DIR } = {}) {
       // 这三个壳本来走 /app/ 静态（可能被压缩）：这里直接读出来插好再发，no-cache 每次都拿到当前发行版声明。
       let html;
       try { html = await readFile(path.join(appDir, p.slice(5)), 'utf8'); } catch { return; }   // 读不到交回静态路由（404 照旧）
+      setStaticHeaders(res, 'text/html');
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
       res.end(shellHtml(html));
       return false;
@@ -67,6 +74,7 @@ export function registerHtmlShell(router, { appDir = APP_DIR } = {}) {
     if (p === '/app/manifest.webmanifest' && DISTRO.brand !== 'The Bridge') {
       let text;
       try { text = await readFile(path.join(appDir, 'manifest.webmanifest'), 'utf8'); } catch { return; }
+      setStaticHeaders(res, 'application/manifest+json');
       res.writeHead(200, { 'Content-Type': 'application/manifest+json; charset=utf-8', 'Cache-Control': 'no-cache' });
       res.end(brandManifest(text));
       return false;

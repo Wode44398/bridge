@@ -3,7 +3,7 @@
 // 现在只用默认实例 'local'（本机 ~/.codex，与桌面版共用）；号池按账号 id 另建实例。
 
 import { normalizeRateLimits } from '../codex-usage.mjs';
-import { messageOf } from './client.mjs';
+import { hasWork, messageOf } from './client.mjs';
 import { CodexAppServer } from './turn.mjs';
 
 export const LOCAL_ID = 'local';
@@ -42,7 +42,7 @@ export async function removeAppServer(id, { graceful = true } = {}) {
 /** 同步摘下某个实例（下一次 getAppServer 就按新参数起一个新的），旧进程在后台优雅停掉。只在它空闲时用。 */
 export function retireAppServer(id) {
   const server = instances.get(id);
-  if (!server) return false;
+  if (!server || server.starting || hasWork(server)) return false;
   instances.delete(id);
   server.stop({ graceful: true }).catch(() => {});
   return true;

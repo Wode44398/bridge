@@ -5,7 +5,7 @@
 // 问一次服务端，按它说的补上，不靠每个事件都收到。
 
 import { codexApi } from '../api.js';
-import { codex, lastTurn } from './state.svelte.js';
+import { codex, lastTurn, noteActivity, sessionMeta } from './state.svelte.js';
 import { attach, isRunning } from './run.svelte.js';   // 互相引用：只在调用时取，加载顺序无碍
 import { loadThread, refreshSessions } from './sessions.svelte.js';
 
@@ -14,6 +14,18 @@ let timer = 0, due = 0, flight = null, queued = false, rev = 0, tries = 0;
 
 /** 在跑的轮变了（总线的 codex.run）：此刻正在路上的对账结果可能已经旧了。 */
 export function noteRunEvent() { rev++; }
+
+// 手动取消只处理点击时的那一次等待。新一轮已经开始或又遇到中断时，以服务端为准。
+export async function cancelRecovery(item) {
+  if (!item?.sessionId || !item.turnId) return;
+  const result = await codexApi.cancelRecovery(item.sessionId, item.turnId, item.waitId);
+  const latest = codex.recoveries[item.sessionId];
+  if (result?.cancelled && latest?.turnId === item.turnId && latest.waitId === item.waitId) {
+    delete codex.recoveries[item.sessionId];
+  }
+  noteRunEvent();
+  requestSync(0);
+}
 
 /** 稍后对一次账；挨在一起的几次合成一次，按最早的那次来。 */
 export function requestSync(delay = 300) {
@@ -40,7 +52,11 @@ async function once(all) {
     for (let n = 0; n < 3; n++) {
       const at = rev, a = await codexApi.active();
       runs = Array.isArray(a?.runs) ? a.runs : a?.active && a.sessionId ? [a] : [];
-      if (at === rev) break;
+      if (at === rev) {
+        const jobs = Array.isArray(a?.recoveries) ? a.recoveries : [];
+        codex.recoveries = Object.fromEntries(jobs.filter(x => x?.sessionId && x.turnId).map(x => [x.sessionId, x]));
+        break;
+      }
     }
   } catch {
     if (tries < RETRY.length) requestSync(RETRY[tries++]);
@@ -48,13 +64,16 @@ async function once(all) {
   }
   tries = 0;
   runs = runs.filter((x) => x.sessionId);
-  codex.liveRuns = Object.fromEntries(runs.map((x) => [x.sessionId, { startedAt: x.startedAt || 0, userText: x.userText || '' }]));
+  codex.liveRuns = Object.fromEntries(runs.map((x) => [x.sessionId, { startedAt: x.startedAt || 0, lastMessageAt: x.lastMessageAt || x.startedAt, userText: x.userText || '' }]));
+  let missing = false;
   for (const run of runs) {
+    if (!noteActivity(sessionMeta(run.sessionId), run.lastMessageAt || run.startedAt)) missing = true;
     const th = codex.threads[run.sessionId];
     if (isRunning(th) || !(th || all || codex.view === 'inbox')) continue;
     if (finished(th, run)) requestSync(3000);
     else attach(run.sessionId, run.userText || '', run.startedAt || 0);
   }
+  if (missing && codex.booted) refreshSessions();
 }
 
 // 终态已经收到、服务端那边还在收尾（落记录、交代协作）的一小会儿，在跑表里仍有它：同一轮不再接一遍，稍后再看。
@@ -77,7 +96,7 @@ const has = (turn, id) => !turn.lost && (turn.id === id || turn.lastId === id ||
  */
 export function catchUp() {
   for (const s of codex.sessions) {
-    const id = s.latest?.turnId, th = codex.threads[s.id];
+    const id = s.latest?.nativeId || s.latest?.turnId, th = codex.threads[s.id];
     if (!id || !th?.turns.length || th.loading || th.missed === id || th.turns.some((x) => has(x, id))) continue;
     th.missed = id;
     if (codex.sessionId === s.id) loadThread(s.id).then(() => { if (th.error) th.missed = ''; });

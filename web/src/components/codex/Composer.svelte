@@ -41,17 +41,19 @@
   import { noAccountView } from '../../lib/noAccount.js';
   import { canOpenSettingsFromChat, openSettingsFromChat } from '../../lib/settingsNav.svelte.js';
   import {
-    codex, current, send, sendVoice, stop, steer, enqueue, answerAsk, findModel, effortLabel, speedOf, powerOf, projectOf,
+    codex, current, send, sendVoice, stop, steer, answerAsk, findModel, effortLabel, speedOf, powerOf, projectOf,
     newThread, forkThread, compactThread, errText, isAdmin, prewarm, openThread, refreshSessions,
   } from '../../lib/codex/store.svelte.js';
   import { codexApi } from '../../lib/codex/api.js';
+  import { answerChild, askFor, followAgentRequests } from '../../lib/codex/agents/requests.svelte.js';
   import { codexPrefs } from '../../lib/codex/prefs.svelte.js';
   import { createPrediction } from '../../lib/codex/composer/prediction.svelte.js';
   import { cxPop, togglePop, openPop, closePop } from '../../lib/codex/ui.svelte.js';
   import { anim, EASE, reduced, roll } from '../../lib/codex/motion.js';
   import { chipMarquee } from '../../lib/chipMarquee.js';
   import { speedSvg } from '../../lib/speedTier.js';
-  import { draft, addFiles, readyAtts, uploading, whenUploaded, clearAtts, removeAtt, addAttachments, sendShape, registerComposer } from '../../lib/codex/composer/atts.svelte.js';
+  import { currentDraft, addFiles, addAttachments, registerComposer } from '../../lib/codex/composer/atts.svelte.js';
+  import { submitDraft } from '../../lib/codex/composer/submit.js';
   import { sendState, keyAction, placeholderKind, slashMatches, bangCommand } from '../../lib/codex/composer/logic.js';
   import { riseIn, lineOut } from '../../lib/codex/composer/fx.js';
 
@@ -87,19 +89,22 @@
   let collabChip = $state(null);
 
   /* ---------------- 状态 ---------------- */
-  let text = $state('');
+  const draft = $derived(currentDraft());
+  const text = $derived(draft.text);
   let opLine = $state('');          // 斜杠命令 / !命令 正在做什么（锚在输入栏上沿，不弹通知）
   let localErr = $state('');
   let delivery = $state('step');
   let queueStack = $state(null);
   const deliveryLabel = $derived(delivery === 'interrupt' ? t('立即中断并发送') : delivery === 'queue' ? t('完成后发送') : t('择机插入'));
-  let pendingSend = $state(false);  // 附件还在传：等传完自己发
+  const pendingSend = $derived(draft.pending);
   let dropHot = $state(false);
   let mode = $state('input');        // input | ask（.comp 当前显示哪一面）
   let wrapMode = $state('input');    // 托盘跟着收（收回时晚一拍再出来）
   let shownAsk = $state(null);       // 面板上画的那张卡（收起时要留着它演退场）
 
   const thread = $derived(current());
+  followAgentRequests(() => thread.id);
+  const nextAsk = $derived(askFor(thread));
   const busy = $derived(!!thread.running);
   const inThread = $derived(!!codex.sessionId);
   const proj = $derived(projectOf(inThread ? thread.projectId : codex.projectId));
@@ -139,7 +144,7 @@
   let composing = $state(false);
   const prediction = createPrediction(() => {
     if (!codexPrefs.promptSuggestions || !inThread || busy || !latest?.predictable || latest.status !== 'done' ||
-        thread.id !== codex.sessionId || thread.queue?.length || thread.ask || thread.error ||
+        thread.id !== codex.sessionId || thread.queue?.length || nextAsk || thread.error ||
         codex.view !== 'threads' || ui.screen !== 'chatgpt' || ui.settingsOpen || codex.plan ||
         text || composing || draft.atts.length || mode !== 'input' || stripOn || recOn || pendingSend || opLine) return null;
     return { sessionId: thread.id, turnId: latest.id };
@@ -201,16 +206,21 @@
   $effect(() => { void text; autosize(); });
 
   function clearText() {
-    text = '';
+    draft.text = '';
     if (input) input.value = '';
     autosize();
   }
 
   function insertText(s) {
-    if (!input) { text += s; return; }
+    if (!input) { draft.text += s; return; }
     const a = input.selectionStart ?? text.length, b = input.selectionEnd ?? text.length;
-    text = text.slice(0, a) + s + text.slice(b);
-    tick().then(() => { input.focus({ preventScroll: true }); input.selectionStart = input.selectionEnd = a + s.length; });
+    const owner = draft;
+    owner.text = text.slice(0, a) + s + text.slice(b);
+    tick().then(() => {
+      if (draft !== owner || !input) return;
+      input.focus({ preventScroll: true });
+      input.selectionStart = input.selectionEnd = a + s.length;
+    });
   }
 
   function focusInput() {
@@ -285,9 +295,12 @@
   });
 
   async function runOp(label, fn) {
+    const owner = draft;
     opLine = label;
     localErr = '';
-    try { await fn(); } catch (e) { localErr = errText(e, t('操作失败')); } finally { if (opLine === label) opLine = ''; }
+    try { await fn(); }
+    catch (e) { if (owner === draft) localErr = errText(e, t('操作失败')); }
+    finally { if (owner === draft && opLine === label) opLine = ''; }
   }
 
   function runSlash(i) {
@@ -419,54 +432,29 @@
 
   async function submit(kind) {
     if (cxPop.id === 'slash') closePop('slash');
-    if (pendingSend) return;
+    if (pendingSend || mode !== 'input' || nextAsk) return;
     localErr = '';
     if (!busy && bang !== null) { runShell(bang); return; }
-    const owner = thread;
-    const run = busy ? thread.turns.at(-1) : null;
-    if (uploading()) {
-      pendingSend = true;
-      try { await whenUploaded(); } finally { pendingSend = false; }
-      // 上传期间可能切换了会话或已开始另一轮，不能把附件送到新目标。
-      if (owner !== thread || (busy && thread.turns.at(-1) !== run)) return;
-    }
-    const body = text.trim();
-    const atts = readyAtts();
-    if (atts.length !== draft.atts.length) { localErr = t('上传失败'); return; }
-    if (!body && !atts.length) return;
-    if (busy) {
-      const choice = kind === 'queue' ? 'queue' : delivery;
-      if (choice !== 'queue') sendKey?.steerFly();
-      pendingSend = true;
-      try {
-        const ok = await enqueue(body, { attachments: sendShape(atts), delivery: choice });
-        if (!ok) {
-          if (owner === thread && !thread.error) localErr = t('排队失败');
-          return;
-        }
-        // 回执到达时，用户可能已经开始写下一条。
-        if (owner === thread) {
-          if (text.trim() === body) clearText();
-          delivery = 'step';
-        }
-        for (const a of atts) removeAtt(a.id);
-      } finally { pendingSend = false; }
-      return;
-    }
-    const isNew = !codex.sessionId;
-    if (isNew) dispatch('cx-launch', { from: sendKey?.rect?.() || null });
-    sendKey?.launch();
-    const ok = send(body, { attachments: sendShape(atts) });
-    if (!ok) return;
-    clearText();
-    clearAtts();
+    const owner = draft;
+    const error = await submitDraft({
+      delivery: kind === 'queue' ? 'queue' : delivery,
+      steerFly: () => sendKey?.steerFly(),
+      onQueued: () => { delivery = 'step'; },
+      launch() {
+        if (!codex.sessionId) dispatch('cx-launch', { from: sendKey?.rect?.() || null });
+        sendKey?.launch();
+      },
+    });
+    if (error && draft === owner) localErr = error;
   }
 
-  function restoreQueued(q) {
-    text = [text, q.text].filter(Boolean).join('\n');
-    addAttachments(q.attachments);
+  function restoreQueued(q, owner) {
+    owner.text = [owner.text, q.text].filter(Boolean).join('\n');
+    addAttachments(q.attachments, owner);
+    owner.flush();
+    if (owner !== draft) return;
     delivery = q.delivery === 'step' ? 'step' : 'queue';
-    tick().then(() => { autosize(); focusInput(); });
+    tick().then(() => { if (owner === draft) { autosize(); focusInput(); } });
   }
 
   function onKey(e) {
@@ -499,7 +487,11 @@
     if (a === 'dismiss') { e.stopPropagation(); dismissSuggestion(); return; }
     if (a === 'plan') { togglePlan(); return; }
     // 键盘发的也按一下键：先收，再推出去
-    sendKey ? sendKey.press(() => submit(a)) : submit(a);
+    const owner = draft, view = draft.view, revision = draft.revision;
+    if (!sendKey) submit(a);
+    else sendKey.press(() => {
+      if (draft === owner && owner.view === view && owner.revision === revision && input) submit(a);
+    });
   }
 
   function onSendKey(state) {
@@ -554,7 +546,7 @@
   let ghosts = [];
 
   $effect(() => {
-    const a = thread.ask;
+    const a = nextAsk;
     const qid = a?.qid || '';
     untrack(() => {
       if (qid === (shownAsk?.qid || '')) { if (a) shownAsk = a; return; }
@@ -584,6 +576,7 @@
     comp.getAnimations().forEach((a) => a.cancel());
     dropGhosts();
     const src = fromAsk ? askEl : face;
+    const scrollTop = src.scrollTop;
     const ghost = src.cloneNode(true);
     ghost.removeAttribute('id');
     ghost.setAttribute('aria-hidden', 'true');
@@ -598,6 +591,7 @@
     await tick();
     const h1 = comp.offsetHeight;
     comp.appendChild(ghost);
+    ghost.scrollTop = scrollTop;
     ghosts.push(ghost);
     const rm = () => { ghost.remove(); ghosts = ghosts.filter((g) => g !== ghost); };
 
@@ -621,12 +615,15 @@
   }
 
   async function onAnswer(payload, idx, extra = {}) {
-    const th = thread;
+    const th = thread, owner = draft;
+    const ask = nextAsk;
+    if (!ask || ask.qid !== shownAsk?.qid) return '';
     lastPicked = idx;
-    const e = await answerAsk(th, payload);
+    const e = await (ask.child ? answerChild(ask, payload) : answerAsk(th, payload));
+    if (th !== thread || owner !== draft) return e;
     if (e) { lastPicked = -1; return e; }
     // 拒绝时写了理由：拒绝之后把这句当插话送进这一轮（这一轮已经停了就当一句新话发）
-    if (extra.steer) {
+    if (extra.steer && !ask.child && !ask.agent) {
       if (th.running) await steer(extra.steer);
       else send(extra.steer);
     }
@@ -659,13 +656,15 @@
 
   // 换线程 / 选了项目：出错行与操作行是之前的，清掉；桌面上光标回到输入框
   $effect(() => {
+    void draft;
     void codex.sessionId;
     void codex.projectId;
     untrack(() => {
       localErr = '';
       opLine = '';
       delivery = 'step';
-      if (recOn) voiceCancel();
+      voiceCancel();
+      composing = false;
       if (!touch) tick().then(focusInput);
     });
   });
@@ -687,7 +686,7 @@
   }
   function onModel(e) { e.stopPropagation(); togglePop('picker', e.currentTarget); }
   function onSlashFromPlus() {
-    text = '/';
+    draft.text = '/';
     tick().then(() => { input?.focus({ preventScroll: true }); autosize(); });
   }
 </script>
@@ -740,11 +739,11 @@
             <button type="button" disabled={pendingSend} aria-pressed={delivery === 'interrupt'} onclick={() => delivery = 'interrupt'}>{t('立即中断')}</button>
           </div>
         {/if}
-        <ComposerAtts onremove={focusInput} />
+        {#key draft}<ComposerAtts onremove={focusInput} />{/key}
         <div class="comp-field" class:vx={stripOn} class:predicting={!!suggestion}>
           <textarea
             bind:this={input}
-            bind:value={text}
+            bind:value={draft.text}
             class="comp-input"
             data-sel-composer
             rows="1"
@@ -802,13 +801,18 @@
             aria-expanded={cxPop.id === 'picker' ? 'true' : 'false'}
             onclick={onModel}
           ><span class="fast" aria-hidden="true">{#if speedTier !== 'standard'}{@html speedSvg(speedTier)}{/if}</span><span class="nm-mq" use:chipMarquee><span class="roll" bind:this={nameEl}></span></span><span class="eff roll" data-effort={power.checked ? 'ultra' : power.effort || undefined} bind:this={effEl}></span><Icon name="chev" class="cv" /></button>
-          <SendKey bind:this={sendKey} {st} {deliveryLabel} touch={touch || narrow} rec={recOn} armed={recArmed} onpress={onSendKey} onqueue={() => submit('queue')}
-            onholdstart={onHoldStart} onholdmove={onHoldMove} onholdend={onHoldEnd} />
+          {#key draft}
+            <SendKey bind:this={sendKey} {st} {deliveryLabel} touch={touch || narrow} rec={recOn} armed={recArmed} onpress={onSendKey} onqueue={() => submit('queue')}
+              onholdstart={onHoldStart} onholdmove={onHoldMove} onholdend={onHoldEnd} />
+          {/key}
         </div>
       </div>
       <div class="comp-ask" bind:this={askEl}>
         {#if shownAsk}
-          <AskPanel bind:this={askPanel} ask={shownAsk} active={mode === 'ask'} admin={isAdmin()} root={thread.workspacePath || proj?.path || ''} onanswer={onAnswer} />
+          <!-- 别处可能在按下与松开之间答掉上一张卡，下一张不能沿用原来的按钮。 -->
+          {#key shownAsk.qid}
+            <AskPanel bind:this={askPanel} ask={shownAsk} active={mode === 'ask'} admin={isAdmin()} root={thread.workspacePath || proj?.path || ''} onanswer={onAnswer} />
+          {/key}
         {/if}
       </div>
     </div>
@@ -820,7 +824,9 @@
   </div>
 </div>
 
-<PlusMenu touch={touch || narrow} onfiles={(files) => { addFiles(files); focusInput(); }} onslash={onSlashFromPlus} />
+{#key draft}
+  <PlusMenu touch={touch || narrow} onfiles={(files) => { addFiles(files); focusInput(); }} onslash={onSlashFromPlus} />
+{/key}
 {#if cxPop.id === 'memories' && isAdmin()}
   {#key codex.sessionId}<MemoryMenu session={codex.sessionId} {thread} />{/key}
 {/if}

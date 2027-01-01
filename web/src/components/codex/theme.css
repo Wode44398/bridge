@@ -4,6 +4,7 @@
    手机布局用容器查询（.cx-host 是名为 cx 的容器），和桌面同一份 DOM。 */
 
 .cx-host { position: fixed; inset: 0; z-index: 40; container: cx / inline-size; }
+.cx-host.cx-compact { container-name: cx cx-drawer; }
 
 
 /* 令牌同时给 .cx-skin：手机上工作区挂在 .cx 外面，里面的 Codex 专属卡（agents/AgentsPanel）靠它拿到同一套 */
@@ -305,9 +306,7 @@
   background: linear-gradient(var(--edge-color) 10%, color-mix(in srgb, var(--edge-color) 90%, transparent) 38%,
     color-mix(in srgb, var(--edge-color) 15%, transparent) 82%, transparent);
 }
-@container cx (width > 640px) {
-  :where(.cx-host) .sd-new::after { right: 1px; }
-}
+:where(.cx-host:not(.cx-compact)) .sd-new::after { right: 1px; }
 :where(.cx-host) .top-open { display: none; }
 :where(.cx-host) .cx[data-side="closed"]:not([data-layout="wco"]) .top-open { display: grid; }
 :where(.cx-host) .top-new { display: none; }
@@ -825,7 +824,7 @@
 :where(.cx-host) .st-line .spin circle { stroke: var(--fg2); }
 
 /* ---------- 审批：输入栏原地变成决定面板；选项竖着排，键盘 ↑↓ / 1–4 / 回车 ---------- */
-:where(.cx-host) .comp-ask { display: none; padding: 14px 12px 10px; }
+:where(.cx-host) .comp-ask { display: none; padding: 14px 12px 10px; max-height: 70dvh; overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
 :where(.cx-host) .comp[data-mode="ask"] .comp-face { display: none; }
 :where(.cx-host) .comp[data-mode="ask"] .comp-ask { display: block; }
 :where(.cx-host) .ask-hd { display: flex; align-items: center; gap: 10px; margin: 0 4px 12px; }
@@ -843,12 +842,12 @@
 :where(.cx-host) .ask-why .mono { font-size: 12.5px; }
 :where(.cx-host) .ask-list { position: relative; display: flex; flex-direction: column; gap: 2px; }
 :where(.cx-host) .ask-hl { position: absolute; z-index: 0; left: 0; right: 0; top: 0; height: 38px; --r: 11px; background: var(--fill3); pointer-events: none; transition: transform var(--d-3) var(--ease-out), height var(--d-3) var(--ease-out), opacity var(--d-2); }
-:where(.cx-host) .aopt { position: relative; z-index: 1; min-height: 38px; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 8px; border-radius: 11px; font-size: 13.5px; color: var(--fg); transition: opacity var(--d-3), transform calc(var(--k) * 160ms) var(--ease-out); }
+:where(.cx-host) .aopt { position: relative; z-index: 1; min-height: 38px; display: flex; align-items: center; gap: 10px; padding: 7px 10px 7px 8px; border-radius: 11px; font-size: 13.5px; color: var(--fg); transition: opacity var(--d-3), transform calc(var(--k) * 160ms) var(--ease-out); }
 :where(.cx-host) .aopt kbd { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 7px; background: var(--fill3); color: var(--fg2); font: 500 12px/1 var(--font); transition: background-color var(--d-2), color var(--d-2); }
 :where(.cx-host) .aopt.cur kbd { background: var(--btn); color: var(--btn-fg); }
-:where(.cx-host) .aopt .l { flex: none; white-space: nowrap; }
+:where(.cx-host) .aopt .opt-text { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; line-height: 1.45; white-space: normal; overflow-wrap: anywhere; }
 :where(.cx-host) .aopt .l code { font: 12.5px var(--mono); padding: 2px 6px; margin-left: 2px; border-radius: 6px; background: var(--fill3); }
-:where(.cx-host) .aopt .d { flex: 1; min-width: 0; color: var(--fg3); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:where(.cx-host) .aopt .d { color: var(--fg3); font-size: 12.5px; }
 :where(.cx-host) .aopt .ent { flex: none; color: var(--fg3); font-size: 12px; opacity: 0; transition: opacity var(--d-2); }
 :where(.cx-host) .aopt.cur .ent { opacity: 1; }
 :where(.cx-host) .aopt.press { transform: scale(.985); }
@@ -1070,7 +1069,7 @@
 :where(.cx-host) .cx-scrim { position: absolute; inset: 0; z-index: 40; background: rgb(0 0 0 / .32); opacity: 0; pointer-events: none; transition: opacity var(--d-4) var(--ease-out); }
 
 /* ===================================================================== 手机（同一份 DOM，容器查询） */
-@container cx (max-width: 640px) {
+@container cx-drawer (min-width: 0px) {
   :where(.cx-host) .cx { --rail-w: 0px; --sheet-top: 0px; --sheet-r: 0px; --drawer-x: -380px; padding-top: 0; padding-bottom: 0; --co-chip-px: 7px; }
   :where(.cx-host) .cx-sheet { grid-column: 1 / -1; box-shadow: none; border-radius: 0; }
   /* 抽屉 = 窄栏 + 线程列表，杂项照样不和列表混在一起 */
@@ -1104,7 +1103,7 @@
   :where(.cx-host) .comp-bar .mbtn { order: 3; }
   :where(.cx-host) .comp-bar .send { order: 4; }
   :where(.cx-host) .aopt { min-height: 44px; }
-  :where(.cx-host) .aopt .d, :where(.cx-host) .aopt .ent { display: none; }
+  :where(.cx-host) .aopt .perm-desc, :where(.cx-host) .aopt .ent { display: none; }
   :where(.cx-host) .ask-hl { height: 44px; }
   :where(.cx-host) .deny-box > div { margin-left: 0; }
   :where(.cx-host) .picker, :where(.cx-host) .usage-pop { width: auto; left: 8px !important; right: 8px !important; }

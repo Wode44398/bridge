@@ -30,7 +30,7 @@ export function memberBay(mine) {
   const long = left(mine.week, l.weekTurns); return { long, short: long > 0 ? left(mine.today, l.dayTurns) : 0 };
 }
 /**
- * 没在用的几种：合拢成一柄，note 写明差什么（念给读屏）。回 null：在用，数字另算
+ * 没在用的几种：扇面缺着、只留扇柄，note 写明差什么（念给读屏）。回 null：在用，数字另算
  * @param {{ runnable?: boolean, switch?: boolean, authed?: boolean } | null} a @param {string} id @param {{ installed?: boolean, builtin?: boolean, pending?: any } | null} [mod]
  * @returns {Bay | null}
  */

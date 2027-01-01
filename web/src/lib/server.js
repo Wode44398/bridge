@@ -42,6 +42,7 @@
 import { storeGet, storeSet } from './store.js';
 import { withShare } from './share.js';
 import { pickLine } from './lines.js';
+import { automaticOrigin, lanCandidates } from './connectPayload.js';
 
 const KEY = 'bridge-server';
 const LAN_KEY = 'bridge-server-lan';
@@ -49,7 +50,7 @@ const BOOK_KEY = 'bridge-server-book';
 const HELLO_PREFIX = 'bridge-hello:v2:';
 
 let base = storeGet(KEY) || '';
-let lanBase = storeGet(LAN_KEY) || '';
+let lanBase = automaticOrigin(storeGet(LAN_KEY) || '');
 let lanAlive = false;     // 探活通过才走 LAN；任何失败立刻回隧道
 let onMode = null;        // 模式变化回调（App 用它更新 ui.connMode 给设置页显示）
 const baseListeners = new Set();   // base 被自动改写时通知（设置页刷新显示的地址）
@@ -365,7 +366,7 @@ export function adoptServerAddress(a) {
   if (a.pub && a.pub.x && a.pub.y) book.pub = { kty: 'EC', crv: 'P-256', x: String(a.pub.x), y: String(a.pub.y) };
   if (a.fp) book.fp = String(a.fp);
   if (a.kind) book.kind = String(a.kind);
-  if (Array.isArray(a.lan)) book.lan = a.lan.map(cleanOrigin).filter(Boolean).slice(0, 6);
+  if (Array.isArray(a.lan)) book.lan = a.lan.map(automaticOrigin).filter(Boolean).slice(0, 6);
   const prevAlt = (book.alt || []).join('|');
   if (Array.isArray(a.alt)) book.alt = a.alt.map(cleanOrigin).filter((o) => o && !isPrivateOrigin(o)).slice(0, 4);
   if (Array.isArray(a.recent)) for (const r of a.recent.slice(0, 6).reverse()) { const o = cleanOrigin(r); if (o && !isTemporaryOrigin(o)) book.recent = pushRecent(book.recent, o); }
@@ -763,7 +764,7 @@ export function noteServerUnreachable() { lastFail = { kind: 'net', status: 0 };
 // 临时地址只试服务器最近给的那一个（旧的临时域名不会再回来，白试还拖慢恢复）。
 function candidates(skip) {
   const out = [];
-  const add = (o, lan = false) => { const c = cleanOrigin(o); if (c && !skip.includes(c) && !out.some((x) => x.o === c)) out.push({ o: c, lan }); };
+  const add = (o, lan = false) => { const c = lan ? automaticOrigin(o) : cleanOrigin(o); if (c && !skip.includes(c) && !out.some((x) => x.o === c)) out.push({ o: c, lan }); };
   if (book.next) add(book.next);
   if (book.publicOrigin) add(book.publicOrigin);
   for (const o of book.alt || []) add(o);
@@ -856,16 +857,14 @@ export function startLanAutoSwitch(fetchLanInfo) {
     //    （此刻在外，回家后例行探活会激活）。学习失败（非 admin/断网）用上次存的。
     try {
       const d = await fetchLanInfo();
-      const ips = (d && Array.isArray(d.ips)) ? d.ips : [];
-      const port = d && d.port;
-      for (const ip of ips) {
-        const cand = 'http://' + ip + ':' + port;
+      const origins = lanCandidates(d?.ips, d?.port);
+      for (const cand of origins) {
         if (await verifyOrigin(cand, 1200)) {
           lanBase = cand; storeSet(LAN_KEY, cand); setLanAlive(true);
           return;
         }
       }
-      if (!lanBase && ips.length) { lanBase = 'http://' + ips[0] + ':' + port; storeSet(LAN_KEY, lanBase); }
+      if (!lanBase && origins.length) { lanBase = origins[0]; storeSet(LAN_KEY, lanBase); }
     } catch {}
     probeLan();
   })();

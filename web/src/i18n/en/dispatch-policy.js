@@ -2,6 +2,8 @@
 // 子页正文 components/claude/dispatch/**、状态模块 lib/dispatchPolicy.svelte.js、性价比图 PlanChart 的文案也汇总在这里）
 // （键 = 中文原文，见 lib/i18n.js）。同一句中文在别的文件里的英文必须与这里一致（i18n-check 查冲突）
 export default {
+  '速度跟随偏好': 'Use speed preference',
+  '速度': 'Speed',
   // —— 入口行与子页外壳（Settings.svelte / SettingsDesktop.svelte）——
   '子 agent 调用策略': 'Subagent dispatch policy',
   '按策略调用': 'Dispatch by policy',

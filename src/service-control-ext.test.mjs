@@ -13,6 +13,20 @@ process.env.BRIDGE_APK_FEED = '';
 process.env.BRIDGE_SUPERVISED = 'desktop';
 
 const sc = await import('./runtime/service-control.mjs');
+test('Codex 子线程在父轮结束后仍阻止空闲重启，重复释放不多扣', async () => {
+  const { liveRunsSnapshot } = await import('./runtime/live-runs-file.mjs');
+  const { holdKeepAwake } = await import('./runtime/keep-awake.mjs');
+  const off = holdKeepAwake('codex');
+  try {
+    assert.equal(sc.serviceInfo().liveTurns, 1);
+    assert.equal(liveRunsSnapshot().byAgent.codex, 1);
+    sc.requestRestart('idle', { exit: () => assert.fail('不能中断子线程') });
+    await flush();
+    assert.equal(sc.restartState().pending, true);
+  } finally { sc.requestRestart('cancel'); off(); off(); }
+  assert.equal(sc.serviceInfo().liveTurns, 0);
+  assert.equal(liveRunsSnapshot().byAgent.codex, 0);
+});
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
 
 test('gen 表空、dimensio 还有轮：挂起等它跑完；取消后探针回来也不动手', async () => {

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "commit": "fda1b925160ffe20a2dd3404d162434dd0fd4dc0",
+  "commit": "cdecf23778e0e2eaa450854da7659246b385c878",
   "files": {
     "web/src/visuals/assets/icons/workspace.png": "8c5b79e540afa594dee7e089d7649ff95f3d33e88f5eb2422c1c5a03056dab1c",
     "web/src/visuals/assets/mascot/claude-小人-举旗.svg": "08235c2cff5779633adbe2d23ca6fa5817de8989afd0431abdfd2b8247518e63",
@@ -161,6 +161,8 @@
     "web/src/visuals/wallpapers/moonbridge-light.jpg": "1e10e194c3b2951d5891049a5a4770a5483d1fcd0f191b0c54f3773ada156d2a",
     "web/src/visuals/wallpapers/moondust-dark.jpg": "6e29870ded49cb2302d595df599a4559b8f79067980aa4cfc067079211988e40",
     "web/src/visuals/wallpapers/moondust-light.jpg": "2d3cdb3a3189eddec8d846bf17e00c1ef1a21e5fe9a7da9e2a321de54a31b059",
+    "web/src/visuals/wallpapers/moonwalk-dark.jpg": "d20343a4d595acc74469d221da73009b3ecbddae6fbd4ea35b585a1e41a30cbe",
+    "web/src/visuals/wallpapers/moonwalk-light.jpg": "946506d10b0f9f6adfc07ff0e1209b794c1e2905c8a5c38b01e37241ec2a4a28",
     "web/src/visuals/wallpapers/xiandu-dark.jpg": "06b6de6e372f101a7a519b21abc18a2fbc527a9cd04fe96d899c48407fe6ac38",
     "web/src/visuals/wallpapers/xiandu-light.jpg": "3efad3a5c9d2bbc5504765a30b43592554d470f1df6fac452c564990d1890aa5",
     "client/desktop/visuals/client/fonts/OFL-Inter.txt": "5b9321a4298cfeb6b34354164a1c3afc3db114569984c502b9b35d988fd58c57",

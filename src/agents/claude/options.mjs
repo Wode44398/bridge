@@ -75,7 +75,7 @@ export function buildQueryOptions(run) {
       ...(browserOn ? { browser: makeBrowserMcp({ getGen: run.getGen, getSession: () => ownSid || '', ws: ctx.cwd, owner: scopeOf(ctx), roots: ctx.sandbox ? [ctx.cwd, ctx.media, ctx.homeRoot].filter(Boolean) : null }) } : {}),
       // 共享终端（右侧「终端」面板同一 PTY）+ 工作区协同（视图感知/预览下发/截图/草稿）。
       ...(termOn ? { terminal: makeTerminalMcp({ getGen: run.getGen, ws: poolRef(ctx, ctx.cwd) }) } : {}),
-      ...(wsToolsOn ? { workspace: makeWorkspaceMcp({ getGen: run.getGen, ws: ctx.cwd, ctxKey: ctx.key }) } : {}),
+      ...(wsToolsOn ? { workspace: makeWorkspaceMcp({ ctx, getGen: run.getGen, ws: ctx.cwd, ctxKey: ctx.key }) } : {}),
       // bridge 本身：项目手册 + 操作（与外部 agent 的 /agent/v1 同一张操作表；身份就是这一轮的身份）。
       ...(bridgeOn ? { bridge: makeBridgeMcp({ ctx, getGen: run.getGen }) } : {}),
       // 统一搜索 MCP（模型中心 › 搜索资源 设为外置 MCP 模式时挂上，并禁用原生 WebSearch）
@@ -156,7 +156,7 @@ export function buildQueryOptions(run) {
     // 停进程闸全员挂、排最后（runtime/kill-guard.mjs）：拦按端口 / 共用进程名停进程，子 agent 的调用同样经过；只回 deny 或放行，不回 allow
     hooks: mergeHooks({
       PreToolUse: [
-        ...(ctx.sandbox ? [{ hooks: [makeSandboxPreToolUse(ctx, mem && mem.on && mem.fenceRoots.length ? { extraRoots: mem.fenceRoots } : {})] }] : []),
+        ...(ctx.sandbox ? [{ hooks: [makeSandboxPreToolUse(ctx, { home: engineEnv?.HOME || engineEnv?.USERPROFILE, extraRoots: mem?.on ? mem.fenceRoots : undefined })] }] : []),
         ...(projectShape ? [{ matcher: 'Bash', hooks: [makeCoordinatorShellHook()] }] : []),
         // 工作组的严格模式（collab-strict-hook.mjs）：只在会话在协作空间里时挂（条件同协作说明，不额外冷起）；空间外不挂
         ...(collabOn && !snap ? [{ hooks: [makeCollabStrictHook({ ctx, getGen: run.getGen, project: !!projectShape })] }] : []),

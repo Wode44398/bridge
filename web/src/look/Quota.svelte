@@ -49,7 +49,7 @@
       shape.y -= Math.sin(Math.PI * win(p, .02 + late * .05, .88 + late * .06)) * [14, 10][k];
       const v = lerp(s ? b.short : b.long, clamp(at(c).v.v), win(p, .3, .92)), melt = win(p, .04, .4);
       // 只有一项的（Codex 只有每周）两片落到同一处：第二片的底先淡掉，叠着才不会比别的深
-      under = { id: 'fan' + s, c, shape, m: b.m, v, o: 1, pale: lerp(b.pale, .1, melt) * (one && s ? 1 - win(p, .1, .7) : 1), z: 1 - melt, rib: { len: b.rA - b.g / 2 - b.r0, gap: b.g, o: lerp(b.pale, 1, b.ink) } }; out.push(under);
+      under = { id: 'fan' + s, c, shape, m: b.m, v, o: 1, pale: .1 * (one && s ? 1 - win(p, .1, .7) : 1), z: 1 - melt, rib: { len: b.rA - b.g / 2 - b.r0, gap: b.g, o: lerp(b.pale, 1, b.ink), hot: b.asks } }; out.push(under);
     }
     bars.forEach((c, i) => {
       if (under && lands.includes(i)) return;
@@ -73,7 +73,7 @@
     {#each leaves as l (l.id)}<g opacity={l.o}>
       <path d={draw(l.shape, l.m, 1)} class="lk-fk" opacity={l.pale} />
       {#if l.v > .003}<path d={draw(l.shape, l.m, l.v)} class="lk-fk" class:hot={hot(l)} />{/if}
-      {#if l.z > .01}<path d={rib(l.shape, l.m, l.rib.len, l.rib.gap, l.z)} class="lk-fk" class:hot={hot(l)} opacity={l.rib.o} />{/if}
+      {#if l.z > .01}<path d={rib(l.shape, l.m, l.rib.len, l.rib.gap, l.z)} class="lk-fk" class:hot={l.rib.hot || hot(l)} opacity={l.rib.o} />{/if}
     </g>{/each}
     {#if line}<path d="M0 {Y}H{W}" class="lk-wl" />{/if}
   </svg>

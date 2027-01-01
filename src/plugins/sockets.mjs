@@ -109,7 +109,11 @@ export function attachPluginSockets(server, { isActive }) {
     const m = PATH_RE.exec(url.pathname);
     if (!m) { if (url.pathname.startsWith('/api/plugin/')) socket.destroy(); return; }
     const [, pluginId, name] = m;
-    const deny = (code, text) => socket.end(`HTTP/1.1 ${code} ${text}\r\nConnection: close\r\n\r\n`);
+    const deny = (code, text) => {
+      // 升级未获准时不会进入 WebSocket 的连接生命周期，拒绝响应也要处理客户端提前离开。
+      socket.once('error', () => socket.destroy());
+      socket.end(`HTTP/1.1 ${code} ${text}\r\nConnection: close\r\n\r\n`);
+    };
     const ep = endpoints.get(pluginId)?.get(name);
     if (!ep || !isActive(pluginId)) return deny(404, 'Not Found');
     const t = takeTicket(url.searchParams.get('t'), pluginId, name);

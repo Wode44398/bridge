@@ -4,7 +4,7 @@ import path from "node:path";
 import type { Tool, ToolContext, ToolRunResult } from "../types.ts";
 import { fail, lenientVerify, verifyIgnored } from "../types.ts";
 import { parseShell } from "../shell-words.ts";
-import { tenantMode } from "../../tenant.ts";
+import { tenantMode, tenantShell } from "../../tenant.ts";
 import { assessParsed, destructiveView, readOnlyCommand, ruleSubjects, shellTouches, stablePrefixes } from "../shell-policy.ts";
 import { jobState } from "./state.ts";
 import { childEnv, shell } from "./env.ts";
@@ -152,6 +152,8 @@ export const bashTool: Tool = {
     },
   },
   async run(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolRunResult> {
+    // 内部调用不一定经过工具清单，执行前仍要按当前账号判断。
+    if (!tenantShell()) return fail("blocked", "this account has no command line");
     const owner = ctx.ownerId ?? "";
     if (args.jobs === true && !String(args.command ?? "").trim()) return jobsResult(owner);
     const pollId = args.poll ? String(args.poll) : "";

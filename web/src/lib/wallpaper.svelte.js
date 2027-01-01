@@ -1,5 +1,5 @@
 // 主页明暗双系统壁纸（设置页·壁纸分区的数据层）。
-// 2026-12-03 起有了「明暗通用」的壁纸（dual：月桥、弦渡、月桥的悬浊液版本月尘）：一张壁纸管两个主题，两个槽都放它时主页换明暗不换壁纸，
+// 「明暗通用」的壁纸（dual：月桥、弦渡、月桥的悬浊液版本月尘、走月）：一张壁纸管两个主题，两个槽都放它时主页换明暗不换壁纸，
 // 由它自己把黄昏 / 黎明演一遍（宿主那一半在 lib/dualWallpaper.js）。选它 = 两个槽一起占；之后给某个槽单独换别的，另一个槽照旧留着它。
 // 主页的「明/暗」= ui.glassMode 'B'/'A'（静态风景 vs flux 的既有双方案）；本模块给两个
 // 系统各挂一个可选壁纸槽（wp.light / wp.dark），内置库 + 用户上传壁纸。选择持久化 localStorage。
@@ -21,6 +21,8 @@ import dustLight from '../visuals/wallpapers/moondust-light.jpg';
 import dustDark from '../visuals/wallpapers/moondust-dark.jpg';
 import xianduLight from '../visuals/wallpapers/xiandu-light.jpg';
 import xianduDark from '../visuals/wallpapers/xiandu-dark.jpg';
+import walkLight from '../visuals/wallpapers/moonwalk-light.jpg';
+import walkDark from '../visuals/wallpapers/moonwalk-dark.jpg';
 
 const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
@@ -45,9 +47,13 @@ export const WPLIB = {
   xiandu: { name: t('弦渡'), dyn: true, dual: true, native3d: true, sys: 'both', page: 'wallpaper/xiandu.html?v=5',
     thumb: { light: xianduLight, dark: xianduDark },
     css: { light: 'linear-gradient(180deg, #c8c2ba 0%, #ded4c6 55%, #e4dacb 100%)', dark: 'linear-gradient(180deg, #050403 0%, #0f0c09 55%, #151009 100%)' } },
+  // 时钟决定原轨上的位置；手动推开只影响本机。动态层无法启动时露出同一主题的沙丘定格。
+  moonwalk: { name: t('走月'), dyn: true, dual: true, native3d: true, sys: 'both', page: 'wallpaper/moonwalk.html?v=3',
+    thumb: { light: walkLight, dark: walkDark },
+    css: { light: `#c9ccd0 url("${walkLight}") center / cover no-repeat`, dark: `#0c0f14 url("${walkDark}") center / cover no-repeat` } },
 };
 // 2026-11-03 起流光换成轻量引擎（wallpaper/drift.js），iOS 也照常提供——之前因 WASM 流体在 WebKit 上又卡又费电而排除。
-const BUILTIN = { light: ['dolomites'], dark: ['flux'], spatial: ['dolomites'], dual: ['moonbridge', 'xiandu', 'moondust'] };
+const BUILTIN = { light: ['dolomites'], dark: ['flux'], spatial: ['dolomites'], dual: ['moonbridge', 'xiandu', 'moondust', 'moonwalk'] };
 // 默认壁纸（没选过、或选的那张不在了）：12-04 起两个主题都是明暗通用的月尘，以前是 dolomites / 流光
 const FALLBACK = { light: 'moondust', dark: 'moondust' };
 

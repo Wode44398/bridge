@@ -60,7 +60,7 @@
   import DragLayer from './components/DragLayer.svelte';
   import { initNav } from './lib/nav.js';
   import NavScope from './components/NavScope.svelte';   // 分页作用域：里面登记的返回层只在那一屏上算数
-  import { autoCheckUpdate } from './lib/appUpdate.js';
+  import { checkAndOffer, initUpdatePrompt } from './lib/updatePrompt.svelte.js';
   import { updateInfo } from './lib/updateStore.svelte.js';   // serverRestart：服务器为重启 / 装更新正在下线（S1-5），离线条据此不报「电脑没应答」
   import { startAddressHeal } from './lib/serverAddress.js';
   import { fleetNap, startFleetWake, wakeInstance, openPortal } from './lib/fleetWake.svelte.js';   // 平台托管的实例睡着时叫醒它；自己部署的用不到
@@ -68,6 +68,7 @@
   import { parsePairPayload } from './lib/pair.js';
   import LoginDialog from './components/LoginDialog.svelte';
   import Toast from './components/Toast.svelte';
+  import UpdateCard from './components/UpdateCard.svelte';
   import PaletteHost from './components/palette/PaletteHost.svelte';   // 命令面板（Ctrl+K）：全站一个，任何页面都能呼出
   import NoticeBanner from './components/NoticeBanner.svelte';
   import ConnectorAsk from './components/connector/ConnectorAsk.svelte';   // bridge 连接器的批准卡片（连接请求、会改东西的工具调用）
@@ -373,7 +374,8 @@
     // 恢复消息流：有在跑的轮 → 先补历史再接直播；否则自动加载上次会话（含杀后台
     // 期间完成的结果）。离线时自动回落本地缓存。
     try { await restoreOnBoot(); } catch {}
-    autoCheckUpdate();   // apk 壳：发现新版即后台静默下载（fire-and-forget，不阻塞 boot）
+    initUpdatePrompt();
+    checkAndOffer();   // apk 壳：发现新版即后台静默下载并弹更新卡（fire-and-forget，不阻塞 boot）
     // 桌面壳：点了「跑完了 / 在等你回答」的系统通知 → 直接跳到那一轮。
     // 手机/网页没有 window.BridgeDesktop，这里恒不挂载，行为完全不变。
     try {
@@ -690,6 +692,9 @@
 
 <!-- 轻量 toast（lib/toast.svelte.js）：全程常驻，底部居中一条，不拦点击 -->
 <Toast />
+
+<!-- 安卓 App 的更新卡（lib/updatePrompt.svelte.js） -->
+<UpdateCard />
 
 <!-- 会话消息通知的前台横幅（lib/notices.svelte.js）：别的会话在问你 / 跑完了 / 出错了，从顶部滑下一张卡 -->
 <NoticeBanner />

@@ -13,7 +13,26 @@ export const hostOf = (o) => { try { return new URL(o).hostname.replace(/^\[|\]$
 /** 局域网 / 本机地址（这类地址没有证书，要走 http）。与桌面连接页的 isPrivateHost 同一口径。 */
 export function isPrivateHost(h) {
   const host = String(h || '').replace(/^\[|\]$/g, '').toLowerCase();
-  return host === 'localhost' || host === '::1' || /^127\./.test(host) || PRIVATE_V4.test(host) || /\.local$/.test(host);
+  if (host === 'localhost' || host === '::1' || /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.local$/.test(host)) return true;
+  const parts = host.split('.');
+  return parts.length === 4 && parts.every(x => /^(?:0|[1-9]\d{0,2})$/.test(x) && Number(x) <= 255)
+    && (/^127\./.test(host) || PRIVATE_V4.test(host));
+}
+
+// 自动学习和扫码没有手动确认目标的步骤，明文只允许完整的局域网地址。
+export function automaticOrigin(value) {
+  try {
+    const u = new URL(value);
+    if (u.username || u.password || u.port === '0' || u.pathname !== '/' || u.search || u.hash) return '';
+    if (u.protocol === 'https:' || (u.protocol === 'http:' && isPrivateHost(u.hostname))) return u.origin;
+  } catch {}
+  return '';
+}
+
+export function lanCandidates(ips, port) {
+  if (!Array.isArray(ips) || !/^[1-9]\d{0,4}$/.test(String(port)) || Number(port) > 65535) return [];
+  return ips.filter(ip => typeof ip === 'string' && isPrivateHost(ip))
+    .map(ip => automaticOrigin('http://' + ip + ':' + port)).filter(Boolean);
 }
 
 // 从一段话里抠网址（用户常把助手回复的整句话粘过来，如 Muse 报的「你的地址是 https://xxx.trycloudflare.com，……」）；中英文标点都当结尾
@@ -47,6 +66,7 @@ export function parseConnectPayload(text) {
   let u;
   try { u = new URL(String(text || '').trim()); } catch { return null; }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+  if (u.username || u.password || !automaticOrigin(u.origin)) return null;
   const c = u.searchParams.get('connect') || '';
   const i = c.indexOf('.');
   if (i <= 0) return null;
@@ -54,7 +74,7 @@ export function parseConnectPayload(text) {
   if (!ID_RE.test(id) || !SECRET_RE.test(secret)) return null;
   const lan = String(u.searchParams.get('lan') || '').split(',').map((h) => h.trim())
     .filter((h) => /^[\d.]+:\d{2,5}$/.test(h) && isPrivateHost(h.replace(/:\d+$/, '')))
-    .slice(0, 3).map((h) => 'http://' + h);
+    .map((h) => automaticOrigin('http://' + h)).filter(Boolean).slice(0, 3);
   const sid = u.searchParams.get('sid') || '';
   return { origin: u.origin, id, secret, lan, sid: SID_RE.test(sid) ? sid : '' };
 }

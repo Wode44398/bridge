@@ -8,12 +8,13 @@
 import { CAPABILITIES } from '@bridge/core/config/capabilities.mjs';
 import { agentAutoTier, agentLadder, agentPolicy, agentPreview, noteLines, tierLine } from '@bridge/core/runtime/dispatch-agents.mjs';
 import { boxed } from '@bridge/core/runtime/member-box.mjs';
+import { poolSpeeds } from './models/speed.mjs';
 import { cachedModels } from './models/catalog.mjs';
 import { modelServiceUrl } from '@bridge/core/runtime/claude-providers.mjs';
 import { hubCatalog, hubServices, serviceTag } from './hub/provider.mjs';
-import { NOT_FOR_AGENTS } from './ext-agents/run.mjs';
+import { NOT_FOR_AGENTS } from './ext-agents/route.mjs';
 import { activeAccountId, listAccounts } from './pool/accounts.mjs';
-import { reachable } from './pool/router.mjs';
+import { reachable, smartRouting } from './pool/router.mjs';
 import { pickCodex } from './member/pick.mjs';
 import { seatOf } from './member/seats.mjs';
 import { seatChoices } from './member/view.mjs';
@@ -25,12 +26,13 @@ const vkey = () => { try { return listAccounts().some((a) => a.kind !== 'apikey'
 const official = (list, lead = '') => {
   const v = vkey();
   return list.filter((m) => !m.hidden).map((m) => ({
-    model: m.model, label: m.displayName, provider: 'OpenAI', efforts: efforts(m.supportedReasoningEfforts.map((e) => e.effort)), flagship: lead ? m.model === lead : m.isDefault, vkey: v,
+    model: m.model, label: m.displayName, provider: 'OpenAI', codex: true, efforts: m.supportedReasoningEfforts.map(e => e.effort).filter(e => e && e !== 'ultra'),
+    speeds: poolSpeeds(m.serviceTiers), canUltra: m.supportedReasoningEfforts.some(e => e.effort === 'ultra'), flagship: lead ? m.model === lead : m.isDefault, vkey: v,
   }));
 };
 /** 目录一个都没拉到时的静态表：最强的排在最前（表里的缺省型号是日常用的那个，不是它） */
 const builtin = () => (CAPABILITIES.codex.models || []).map((m, i) => ({
-  model: m.id, label: m.name || m.id, provider: 'OpenAI', efforts: efforts(m.efforts || []), flagship: !i, vkey: vkey(),
+  model: m.id, label: m.name || m.id, provider: 'OpenAI', codex: true, efforts: (m.efforts || []).filter(e => e !== 'ultra'), speeds: m.speeds || [], canUltra: m.efforts?.includes('ultra'), flagship: !i, vkey: vkey(),
 }));
 const inPool = (list, pool) => (pool === 'flagship' ? [list.find((m) => m.flagship) || list[0]].filter(Boolean) : list);
 
@@ -38,7 +40,7 @@ const inPool = (list, pool) => (pool === 'flagship' ? [list.find((m) => m.flagsh
 function hubModels(ctx, main = '') {
   const urls = new Map(hubServices(ctx).map((s) => [serviceTag(s), modelServiceUrl(s)]));
   return hubCatalog(ctx).flatMap((s) => s.models.filter((m) => !m.local || m.loaded || m.id === main).map((m) => ({
-    model: m.id, label: m.label, rateAs: m.model, provider: s.name, efforts: efforts(m.efforts || []), flagship: m.id === main, local: m.local, contextWindow: m.contextWindow, baseUrl: urls.get(s.service),
+    model: m.id, label: m.label, rateAs: m.model, provider: s.name, codex: true, speeds: m.speeds || [], efforts: efforts(m.efforts || []), flagship: m.id === main, local: m.local, contextWindow: m.contextWindow, baseUrl: urls.get(s.service),
   })));
 }
 
@@ -50,13 +52,18 @@ function catalogs(ctx) {
 /** 设置页与 auto:<档> 用：各号目录并起来的型号。各号的默认型号可能不同（免费号的低一档），旗舰以排最前的那个号为准 */
 const models = (ctx) => (pool) => {
   const lists = catalogs(ctx), all = new Map();
-  for (const m of lists.flat()) if (!all.has(m.model)) all.set(m.model, m);
+  for (const m of lists.flat()) {
+    const prior = all.get(m.model);
+    if (!prior) all.set(m.model, m);
+    else if (smartRouting(ctx)) all.set(m.model, { ...prior, serviceTiers: [...prior.serviceTiers, ...m.serviceTiers] });
+  }
   const mine = inPool(lists.length ? official([...all.values()], lists[0].find((m) => m.isDefault)?.model) : builtin(), pool);
   return pool === 'hub' && ctx?.kind === 'admin' ? [...mine, ...hubModels(ctx)] : mine;
 };
-/** 一轮对话里真正派得了的：派出去的和主线程在同一个进程，只认那个号自己的目录；模型中心的会话只能派模型中心的，没有旗舰一说，不换型号 */
+/** 原生委派只能用本号；独立委派在智能分派下可用其他可达账号。 */
 function modelsOfTurn(ctx, { account, hub, model, external }) {
   if (!hub) return (pool) => {
+    if (external && smartRouting(ctx) && cachedModels(account)?.length) return models(ctx)(pool);
     const mine = inPool(official(cachedModels(account) || []), pool);
     return mine.length && pool === 'hub' && external ? [...mine, ...hubModels(ctx)] : mine;
   };
@@ -67,6 +74,7 @@ function modelsOfTurn(ctx, { account, hub, model, external }) {
 const HEAD = '[子智能体调度] 用户明确要求：用 spawn_agent 派子智能体时，按子任务难度显式指定 model 和 reasoning_effort，不沿用当前会话的设置——工具说明里「只在用户明确要求时才设」的条件已满足。'
   + '同时把 fork_turns 设为 "none"（带完整历史时不接受指定），任务说明里写全所需背景。这里只规定派的时候怎么选，不要求多派。';
 const EXTERNAL = '· 写成「h…/…」的型号在模型中心，spawn_agent 派不了：改用 bridge_agents.run_agent，model 与 reasoning_effort 照写，message 写全背景（它看不到对话）。它答完才返回，要同时派几个就并行调用。用户点名模型中心的型号时也走它，model 可以直接写型号名。';
+const BATCH = '· 多项独立任务请一次调用 bridge_agents.run_batch，传公共 message 加 count（{i} 从 1 计）或 tasks 差异列表，不要逐项往返。tier 按上面顺序填 top/hard/normal/light。速度、独立 Ultra 也走此工具，单项可用 count=1。可按用户明确偏好逐项指定 speed=standard/fast/ultrafast、ultra 和 reasoning_effort。无加速要求时沿用档位。批量任务只看所给说明；要完整历史仍用原生 spawn_agent。勿与原生任务同时抢占名额。旧线程如缺少该工具，用 bridge.call 的 codex.tools.describe 和 codex.tools.call。';
 const OFF = '先前关于子智能体按难度指定 model 与 reasoning_effort 的要求已取消，按 Codex 默认方式派子智能体。';
 
 /**
@@ -80,9 +88,26 @@ export function dispatchContext(ctx, { account, hub = false, model = '', told = 
     const p = muted ? null : agentPolicy(ctx, 'codex');
     if (!p?.subagent) return told ? say(OFF, false) : { context: null, on: false };
     const { tiers } = agentLadder(modelsOfTurn(ctx, { account, hub, model, external })(p.pool), p.strategy);
-    if (tiers.length) return say([HEAD, '· ' + tierLine(tiers, (c) => c.model + (c.effort ? ` + ${c.effort}` : '')), ...(!hub && external && p.pool === 'hub' ? [EXTERNAL] : []), ...noteLines(p.strategy)].join('\n'), true);
+    if (tiers.length) {
+      const lines = [HEAD, '· ' + tierLine(tiers, c => c.model + (c.effort ? ' + ' + c.effort : ''))];
+      if (!hub && external) {
+        lines.push(BATCH);
+        for (const { key, pick } of tiers) {
+          const options = [pick.speed, pick.ultra && 'Ultra'].filter(Boolean);
+          if (options.length) lines.push('· ' + key + ' ' + options.join(' + '));
+        }
+        if (p.pool === 'hub') lines.push(EXTERNAL);
+      }
+      return say([...lines, ...noteLines(p.strategy)].join('\n'), true);
+    }
   } catch (e) { console.warn('[codex] 子智能体调用策略没算出来：', e?.message || e); }
   return { context: null, on: told };
+}
+
+export function dispatchPick(ctx, account, tier) {
+  const p = agentPolicy(ctx, 'codex');
+  if (!p.subagent) return null;
+  return agentLadder(modelsOfTurn(ctx, { account, external: true })(p.pool), p.strategy).tiers.find(t => t.key === tier)?.pick || null;
 }
 
 export const codexAutoTier = (ctx, tier) => agentAutoTier(ctx, 'codex', models(ctx), tier);

@@ -85,7 +85,7 @@ export async function prewarmNewThread(ctx, { cwd, model = null, approval = null
     const { model: m } = clampTurn(route.key, { model: wantModel, effort: CODEX_EFFORT_DEFAULT, serviceTier: null });
     const setup = await threadSetup(ctx, { cwd, server: route.server, tooling: null, resume: false, viaHub: false, model: m, promptPreset });
     const threadId = await route.server.loadThread(null, { cwd, sandbox: policy.sandbox, approvalPolicy: policy.approvalPolicy, model: m, thread: setup });
-    return { threadId, tooling: setup.tooling, body: setup.preset?.key ?? null, compact: setup.compactLimit ?? null };
+    return { threadId, tooling: setup.tooling, body: setup.preset?.key ?? null, subagentLimit: setup.subagentLimit, compact: setup.compactLimit ?? null };
   })().catch((e) => {
     console.log('[codex] 新对话的备用线程没建成：', e?.message || e);
     if (spares.get(key) === entry) spares.delete(key);
@@ -111,8 +111,10 @@ export async function takeSpare(ctx, { accountId, server, cwd, model = null, pro
   const r = await e.job.catch(() => null);
   if (!r) return null;
   // 正文与压缩线随型号变，打字时又换了型号、挪了压缩点：空线程没落过盘，卸下就载不回来，只能不要
+  const behavior = behaviorSettings();
   const stale = (!!use && r.body !== bodyKey(presetBody(use, { model, home: server.home }).text))
-    || r.compact !== compactLimitFor(behaviorSettings().compactFrac, model, { home: server.home });
+    || r.subagentLimit !== (Number(behavior.subagentLimit) || null)
+    || r.compact !== compactLimitFor(behavior.compactFrac, model, { home: server.home });
   if (stale || e.server !== server || !fresh(e) || !server.loadedThreads.has(r.threadId) || server.turns.has(r.threadId)) { discard(e); return null; }
   const mark = { supersede() {} };
   server.holds?.set(r.threadId, mark);

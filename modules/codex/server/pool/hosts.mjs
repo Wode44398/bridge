@@ -4,6 +4,7 @@
 // （app-server 收 stdin EOF 不等进行中的令牌刷新就退出，所以只在没有在跑的轮、没有挂起的请求时停）。
 
 import { getAppServer, removeAppServer, listAppServers } from '../runtime/instances.mjs';
+import { hasWork } from '../runtime/client.mjs';
 import { LOCAL_ID, getAccount, noteAccountInfo, poolSettings, activeAccountId } from './accounts.mjs';
 import { homeOf } from './homes.mjs';
 
@@ -104,7 +105,7 @@ export function hostStatus(id) {
 }
 
 export function busy(server) {
-  return !!server && (server.turns.size > 0 || server.holds?.size > 0 || server.serverRequests.size > 0 || !!server.starting);
+  return hasWork(server) || !!server?.starting;
 }
 
 /** 停掉并移出某个号的进程（停用、冻结、删号用）。有活在跑就不动，返回 false。forGood：号要删了，停成以后不再给它起进程。 */

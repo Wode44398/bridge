@@ -27,11 +27,13 @@
     from = document.activeElement;
     const me = box, root = me.closest('.look'); panel = root.querySelector('.panel');
     root.append(me);
+    // 预览空白处命中外壳，不能直接穿透到主页按钮；让交互壁纸只认外壳本身。
+    root.setAttribute('data-wallpaper-preview', '');
     ui.wpStage = true;   // 先把底露出来再淡：主页的壁纸当场补一帧
     gone = fade(1, 0); show.set(1, { delay: 120 });
     box.querySelector('button')?.focus({ preventScroll: true });
     const off = openLayer(lk, leave);
-    return () => { off(); gone?.cancel(); me.remove(); if (stage.on) leaveStage(); };   // 挪过位置的，自己摘掉
+    return () => { root.removeAttribute('data-wallpaper-preview'); off(); gone?.cancel(); me.remove(); if (stage.on) leaveStage(); };   // 挪过位置的，自己摘掉
   });
   function tab(e) {
     if (e.key !== 'Tab') return;

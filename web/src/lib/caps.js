@@ -10,7 +10,8 @@ import { CAPABILITIES, claudeDefaultEffort } from '../../../src/config/capabilit
 export async function loadCaps() {
   if (typeof window !== 'undefined' && window.__CAPS__) return window.__CAPS__;
   try { return await api.capabilities(); }
-  catch { return CAPABILITIES; }
+  // 本地目录只能兜底模型列表，不能据此推断连接的是支持安全重放的新服务器。
+  catch { return { ...CAPABILITIES, uploadReplay: false }; }
 }
 
 // 「没选模型」这一档显示/高亮哪个：一律读后端 capabilities 的 defaults.model（单一真相），

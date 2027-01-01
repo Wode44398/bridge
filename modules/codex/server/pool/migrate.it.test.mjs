@@ -16,6 +16,8 @@ import { runCodexChat } from '../agents/codex.mjs';
 import * as codexHist from '../codex-history.mjs';
 import { listTurns, queueAdd, revert } from '../threads/ops.mjs';
 import { threadAccount } from '../ownership.mjs';
+import { modelsFor, forgetCatalog } from '../models/catalog.mjs';
+import { wakeSpeedCatalogs } from './wake.mjs';
 import { onCodexTurnEnd } from '../tools/turn-hooks.mjs';
 import { busTap } from '@bridge/core/runtime/bus.mjs';
 
@@ -102,6 +104,55 @@ function fakeRes() {
   res.end = (body) => { res.writableEnded = true; if (body) res.body = body; };
   return res;
 }
+
+test('智能分派按速度选号：Plus 上已有会话改用 Ultrafast 时迁往 Pro，新会话直接选 Pro', { skip, timeout: 120_000 }, async (t) => {
+  const answer = () => ({ items: [mockText('ok')] });
+  const { dir, work, mocks, ids, home } = await twoAccounts(t, { 'cx-mig-a': answer, 'cx-mig-b': answer });
+  const [plus, pro] = ids, model = 'gpt-6.2-sol';
+  accounts.updateAccount('local', { disabled: true });
+  accounts.setActive(plus);
+  accounts.setRouterSettings({ enabled: true, strategy: 'smart' });
+  t.after(() => ids.forEach(forgetCatalog));
+  for (const id of ids) {
+    const speeds = id === plus ? ['fast'] : ['fast', 'ultrafast'];
+    const file = path.join(home(id), 'catalog.json'), cfg = path.join(home(id), 'config.toml');
+    writeFileSync(file, JSON.stringify({ models: [{
+      slug: model, display_name: model, description: '', default_reasoning_level: 'medium',
+      supported_reasoning_levels: [{ effort: 'medium', description: '' }], shell_type: 'shell_command',
+      visibility: 'list', supported_in_api: true, priority: 1, base_instructions: 'Test',
+      supports_reasoning_summaries: false, support_verbosity: false, truncation_policy: { mode: 'tokens', limit: 10000 },
+      supports_parallel_tool_calls: false, context_window: 100000, experimental_supported_tools: [],
+      additional_speed_tiers: speeds, service_tiers: speeds.map(s => ({ id: s === 'fast' ? 'priority' : s, name: s, description: '' })),
+    }] }));
+    writeFileSync(cfg, `model_catalog_json = '${file}'\n` + readFileSync(cfg, 'utf8'));
+  }
+  const ctx = { kind: 'admin', key: 'speed-it', shell: false, cwd: work, codexHist: path.join(dir, 'hist') };
+  await hostOf(plus).ensureStarted();
+  await modelsFor(plus, { force: true });
+  const waking = wakeSpeedCatalogs(ctx);
+  assert.deepEqual(waking.ids, [pro]);
+  await waking.done;
+  async function send(message, codexServiceTier, sessionId) {
+    const res = fakeRes();
+    await runCodexChat({}, res, { message, sessionId, codexModel: model, codexEffort: 'medium', codexServiceTier,
+      codexProject: { id: 'p1', name: 'p', path: work }, attachments: [], attachmentMeta: [], ctx });
+    assert.ok(res.events.some(e => e.type === 'done'), JSON.stringify(res.events.filter(e => e.type === 'error')));
+    return res.events.find(e => e.type === 'session');
+  }
+  const first = await send('first-on-plus', 'fast');
+  assert.equal(first.accountId, plus);
+  forgetCatalog(plus);
+  const moved = await send('continue-on-pro', 'ultrafast', first.sessionId);
+  assert.equal(moved.sessionId, first.sessionId);
+  assert.equal(moved.accountId, pro);
+  assert.equal(moved.serviceTier, 'ultrafast');
+  const requests = id => mocks[id].posts().filter(p => p.body?.model === model);
+  assert.ok(inputText(requests(pro)[0]?.body).includes('first-on-plus'), '已迁移的请求含上一轮的消息');
+  const fresh = await send('new-on-pro', 'ultrafast');
+  assert.equal(fresh.accountId, pro);
+  assert.deepEqual(requests(plus).map(p => p.body.service_tier), ['priority']);
+  assert.deepEqual(requests(pro).map(p => p.body.service_tier), ['ultrafast', 'ultrafast']);
+});
 
 test('撞线自动换号：A 报额度用尽 → 冷却 A、会话迁到 B 重跑，sidecar 记 B', { skip, timeout: 180_000 }, async (t) => {
   const { dir, work } = await twoAccounts(t, {

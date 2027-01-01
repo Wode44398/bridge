@@ -7,7 +7,7 @@ import { pathsFromText, pathsFromTool } from './agents/codex.mjs';
 import { genEmit } from '@bridge/core/runtime/gen.mjs';
 import { toolEvent } from './runtime/turn.mjs';
 
-test('Astra model/Ultra and Fast reach App Server; disabling Fast overrides an inherited tier', async () => {
+test('turn/start 按轮传递 Fast、Ultrafast 和显式标准速度', async () => {
   const server = new CodexAppServer();
   const starts = [];
   server.ensureStarted = async () => {};
@@ -23,10 +23,13 @@ test('Astra model/Ultra and Fast reach App Server; disabling Fast overrides an i
   };
   try {
     const first = await server.runTurn({ message: 'first', model: 'gpt-6-astra', effort: 'ultra', serviceTier: 'priority' });
+    const sol = await server.runTurn({ message: 'sol', threadId: first.threadId, model: 'gpt-6.2-sol', effort: 'max', serviceTier: 'ultrafast' });
+    assert.equal(sol.status, 'completed');
     const second = await server.runTurn({ message: 'second', threadId: first.threadId, model: 'gpt-6-astra', effort: 'medium' });
     assert.equal(second.status, 'completed');
     assert.deepEqual(starts.map(({ threadId, model, effort, serviceTierForTurn }) => ({ threadId, model, effort, serviceTierForTurn })), [
       { threadId: 'astra-thread', model: 'gpt-6-astra', effort: 'ultra', serviceTierForTurn: 'priority' },
+      { threadId: 'astra-thread', model: 'gpt-6.2-sol', effort: 'max', serviceTierForTurn: 'ultrafast' },
       { threadId: 'astra-thread', model: 'gpt-6-astra', effort: 'medium', serviceTierForTurn: 'default' },
     ]);
   } finally { server.shutdown(); }

@@ -23,8 +23,8 @@ import { codexSearchPolicy } from '@bridge/core/runtime/model-hub/search/index.m
  */
 export async function threadSetup(ctx, { cwd, projectId, server, tooling = null, resume = false, viaHub = false, threadId = null, memoryDraft = null, model = null, promptPreset = null, forkOf = null, fresh = !threadId && !forkOf }) {
   const projectless = projectId === PROJECTLESS;
-  const t = await tools.threadTooling(projectless ? { ...ctx, projectless } : ctx, { cwd, server, tooling, resume, viaHub });
-  t.memory = await memoryForThread(ctx, server, threadId, viaHub, memoryDraft);
+  const t = await tools.threadTooling(projectless ? { ...ctx, projectless } : ctx, { cwd, server, tooling, resume, viaHub, threadId: fresh ? null : threadId });
+  t.memory = await memoryForThread(ctx, server, threadId || (!resume && forkOf) || null, viaHub, memoryDraft);
   // 跨账号迁入时，新进程在 resume 后才有这条线程的记录。
   if (threadId && t.memory.managed) t.beforeTurn = () => syncGeneration(server, threadId, t.memory);
   const b = behaviorThreadParams();
@@ -39,7 +39,8 @@ export async function threadSetup(ctx, { cwd, projectId, server, tooling = null,
     suppress_unstable_features_warning: true,
     features: { ...(cfg.features || {}), ...approvals.homeFeatures(b.features), memories: t.memory.enabled },
   };
-  // 自动压缩线：只在线程载进进程时收，改过的由 runtime/turn.mjs unloadIfStale 卸下再载
+  // 这两项只在线程载入时生效，变更后由 unloadIfStale 在空闲时卸下再载。
+  t.subagentLimit = b.config['agents.max_threads'] ?? null;
   t.compactLimit = compactLimitFor(b.compactFrac, model, { home: server?.home });
   if (t.compactLimit) t.params.config.model_auto_compact_token_limit = t.compactLimit;
   if (disableNativeSearch) t.blocks.push([['search', '## 联网搜索\n当前会话已启用模型中心统一搜索接管：请直接使用 bridge_search.web_search 执行联网查询。']]);

@@ -20,6 +20,7 @@ const { readThreadMeta } = await import('../codex-history.mjs');
 const { deleteCodexThread } = await import('../threads/delete.mjs');
 const { listTurns } = await import('../threads/ops.mjs');
 const subagents = await import('../subagents/index.mjs');
+const { stopAgent, resumeAgents } = await import('../subagents/control.mjs');
 const { extAgent, extAgentsOf } = await import('./ledger.mjs');
 const { HUB_ID, hubCatalog, _setHubBaseForTest } = await import('../hub/provider.mjs');
 const { registerCodexHubRoutes } = await import('../hub/router.mjs');
@@ -30,8 +31,9 @@ const { toolFromItem } = await import('../../../../web/src/lib/codex/turns.js');
 
 const skip = process.env.BRIDGE_CODEX_IT === '1' ? false : '需要 BRIDGE_CODEX_IT=1 与本机 Codex';
 const ID = 'cx-ext-a', work = path.join(dir, 'work');
-const ctx = { kind: 'admin', key: 'admin-ext-it', shell: true, cwd: work, dataDir: dir, codexHist: path.join(dir, 'hist') };
+const ctx = { kind: 'admin', key: 'admin-ext-it', allowCodex: true, shell: true, cwd: work, dataDir: dir, codexHist: path.join(dir, 'hist'), codexProjects: path.join(dir, 'projects.json') };
 mkdirSync(work, { recursive: true });
+writeFileSync(ctx.codexProjects, JSON.stringify({ projects: [{ id: 'p1', path: work }] }));
 
 function fakeRes() {
   const res = new EventEmitter();
@@ -176,8 +178,31 @@ test('派到模型中心：明文任务、并进名册与转录、接着用、�
   const pair = start({ message: '开始一对', sessionId: null, codexApproval: 'untrusted' });
   const asks = await until(() => { const all = pair.res.events.filter((e) => e.type === 'perm_request'); return all.length === 2 && all; }, '两张卡');
   assert.deepEqual(asks.map((e) => e.agent).sort(), ['pair', 'pair_2']);
-  for (const e of asks) pendingQuestions.get(e.qid).settle({ decision: 'once' });
+  const pairSession = pair.res.events.find(e => e.type === 'session').sessionId;
+  const pairList = async () => (await subagents.listAgents(ctx, { session: pairSession })).agents;
+  const one = (await pairList()).find(a => a.path === '/root/' + asks[0].agent);
+  assert.equal(one.status, 'waiting');
+  assert.ok(one.canStop && one.turnId);
+  const args = { session: pairSession, agent: one.id, expectedTurnId: one.turnId };
+  await assert.rejects(stopAgent(ctx, { ...args, session }), { status: 404 });
+  await assert.rejects(stopAgent(ctx, { ...args, expectedTurnId: 'other' }), { code: 'agent-changed' });
+  assert.ok(pendingQuestions.has(asks[0].qid));
+  await stopAgent(ctx, args);
+  await until(() => !pendingQuestions.has(asks[0].qid), '单独收回被停止的审批');
+  assert.ok(pendingQuestions.has(asks[1].qid), '另一项仍可作答');
+  pendingQuestions.get(asks[1].qid).settle({ decision: 'once' });
   await pair.done;
+  assert.ok(pair.res.events.some(e => e.type === 'done'), '父轮照常完成');
+  const endedPair = await pairList();
+  assert.deepEqual(endedPair.map(a => a.status).sort(), ['done', 'stopped']);
+  assert.equal(endedPair.find(a => a.id === one.id).canResume, true);
+  root = (b) => outputs(b).length >= 3 ? { items: [mockText('完成汇总')] } : call({ agent_id: one.id, message: '接着完成未完成的部分' });
+  agent = () => ({ items: [mockText('已续跑')] });
+  const resumed = await resumeAgents(ctx, { session: pairSession, agents: endedPair }, { human: true });
+  assert.deepEqual(resumed.resumed, [one.id]);
+  await until(() => extAgent(ctx, one.id).status === 'done' && !getAppServer(ID).activeTurnId(pairSession), '续跑原线程并交回父轮');
+  assert.equal((await pairList()).length, 2, '没有另派新线程');
+  assert.match(JSON.stringify(seen.at(-1).input), /echo pair.*接着完成未完成的部分/s);
 
   // 主对话的进程没了：派出去的跟着停，不留在后台继续改文件；接着删会话，它的记录也删得掉
   agent = () => ({ items: [mockText('晚了')], delayMs: 3_000 });

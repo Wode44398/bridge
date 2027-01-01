@@ -14,6 +14,7 @@ import { findRollouts, migrateThread } from '../pool/migrate.mjs';
 import { loggedIn } from '../pool/router.mjs';
 import { kindGate, pickCodex, settlePick } from './pick.mjs';
 import { AGENT, seatOf, seatServer } from './seats.mjs';
+import { requireWorkflowAccount } from '../subagents/checkpoint.mjs';
 
 const err = (status, message, code) => Object.assign(new Error(message), { status, code });
 
@@ -82,7 +83,7 @@ const recorded = (seat, id) => ['sessions', 'archived_sessions'].some((d) => fin
  *   该用的那一边，back 是自动换走以后那一边又能用了，别的都算 chose；
  *   没得用就抛，原因给人看
  */
-export async function placeTurn(ctx, { threadId = null, fromId = null, model = null, billed = false } = {}) {
+export async function placeTurn(ctx, { threadId = null, fromId = null, model = null, billed = false, workflowAccount = null } = {}) {
   const p = pickCodex(ctx, { model, billed }), { cur, stay } = standing(ctx, threadId, fromId, p);
   if (stay) {
     if (!seatServer(cur).loadedThreads.has(threadId) && !recorded(cur, threadId)) await migrateThread({ ctx, threadId, fromId, toId: fromId, seed: true, stripReasoning: false });
@@ -90,6 +91,7 @@ export async function placeTurn(ctx, { threadId = null, fromId = null, model = n
   }
   if (p.side === 'none') throw err(409, `${p.title}。${p.message}`, 'no-account');
   if (!p.accountId) throw err(503, '服务器的 Codex 账号暂不可用，所有账号均处于冷却、停用、冻结或未登录状态', 'none-available');
+  requireWorkflowAccount(workflowAccount, p.accountId);
   const told = { pick: p, reason: p.reason, crossed: p.moved ? p.side : '' };
   if (!threadId) { settlePick(p); return { route: routeOf(seatOf(ctx, p.accountId), p.side), from: p.from?.id || '', ...told }; }
 

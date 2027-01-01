@@ -4,6 +4,7 @@
 // scale≠1 时，渲染端会临时套一层设备指标覆盖来出图；截图途中链路断了（客户端重启、扩展重连、会话被回收），
 // 这层覆盖就留在页面上：页面缩在窗口左上角、四周空着，CDP 的 clear / 重设都撤不掉，只有刷新或改窗口大小才好
 // （2026-11-03 Edge 156 实测）。所以那条路上按原尺寸截（scale 1 打断了也不留痕），再在这里缩。
+// 桌面壳的离屏页面不能带 clip 截（见 cdp/page.mjs 的 capture），也是截整屏、在这里裁和缩。
 //
 // 只认截图出来的那几种：8 位、无隔行、灰度 / RGB / 灰度+α / RGBA。缩放按面积平均（缩小时最清楚，不会出摩尔纹）。
 import { deflateSync, inflateSync } from 'node:zlib';
@@ -96,19 +97,24 @@ export function encodePng({ width, height, channels, data }) {
   return Buffer.concat([SIG, chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw, { level: 6 })), chunk('IEND', Buffer.alloc(0))]);
 }
 
-/** 按面积平均缩小到 width×height（只缩不放；目标不小于原图就原样返回）。 */
-export function scalePng(buf, width, height) {
+/** 按面积平均缩小到 width×height（只缩不放；目标不小于原图就原样返回）。crop = 只取原图里这一块 { x, y, width, height }（原图像素，可带小数）。 */
+export function scalePng(buf, width, height, crop = null) {
   const img = decodePng(buf);
-  const W = Math.max(1, Math.round(width)), H = Math.max(1, Math.round(height || img.height * W / img.width));
-  if (W >= img.width && H >= img.height) return buf;
+  if (crop) {
+    const x = Math.min(img.width - 1, Math.max(0, crop.x)), y = Math.min(img.height - 1, Math.max(0, crop.y));
+    crop = { x, y, width: Math.max(1, Math.min(img.width - x, crop.width)), height: Math.max(1, Math.min(img.height - y, crop.height)) };
+  }
+  const from = crop || { x: 0, y: 0, width: img.width, height: img.height };
+  const W = Math.max(1, Math.round(width)), H = Math.max(1, Math.round(height || from.height * W / from.width));
+  if (W >= img.width && H >= img.height) return buf;   // 裁过的块比原图小，走不到这里
   const { channels: ch, data } = img;
-  const sx = img.width / W, sy = img.height / H;
+  const sx = from.width / W, sy = from.height / H;
   const out = new Uint8Array(W * H * ch);
   const acc = new Float64Array(ch);
   for (let y = 0; y < H; y++) {
-    const y0 = y * sy, y1 = y0 + sy;
+    const y0 = from.y + y * sy, y1 = y0 + sy;
     for (let x = 0; x < W; x++) {
-      const x0 = x * sx, x1 = x0 + sx;
+      const x0 = from.x + x * sx, x1 = x0 + sx;
       acc.fill(0);
       let area = 0;
       for (let yy = Math.floor(y0); yy < Math.min(img.height, Math.ceil(y1)); yy++) {

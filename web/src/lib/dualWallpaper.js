@@ -1,5 +1,5 @@
-// 明暗通用壁纸（一张管两个主题：月桥、弦渡、月尘）在宿主这边的那一半。Home.svelte 与 DesktopHome.svelte 共用。
-// 壁纸页的接口见 public/wallpaper/moonbridge.js / moondust.js / xiandu.js 开头；它和流光一样是一个 iframe，流光那套（取帧、降帧、开机推镜）照旧适用，
+// 明暗通用壁纸（一张管两个主题：月桥、弦渡、月尘、走月）在宿主这边的那一半。Home.svelte 与 DesktopHome.svelte 共用。
+// 壁纸页的接口见 public/wallpaper/moonbridge.js / moondust.js / xiandu.js / moonwalk.js 开头；它和流光一样是一个 iframe，流光那套（取帧、降帧、开机推镜）照旧适用，
 // 这里只管它多出来的几件事：挂上时是明是暗、换主题时让它自己演、视差的输入、跟着时间变化时把天色摆到位。
 //
 // 换主题的编排（两个主题槽都是它时）：

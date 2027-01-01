@@ -3,6 +3,8 @@
 // 否则断线重放要把几 MB 的图片再推一遍。
 // 例外：内嵌图表的 show_widget 要整段 widget_code 才画得出来（同 Claude 页从工具参数取），原样给。
 
+import { displayToolCall } from '../tools/updates.mjs';
+
 const ARG_MAX = 400;
 const TEXT_MAX = 1200;
 const WIDGET_MAX = 400_000;
@@ -43,7 +45,8 @@ export function resultText(contentItems) {
   return s.length > TEXT_MAX ? s.slice(0, TEXT_MAX) + '…' : s;
 }
 
-export function bridgeToolEvent(item) {
+export function bridgeToolEvent(raw) {
+  const item = displayToolCall(raw);
   const done = item.status === 'completed' || item.status === 'failed';
   return {
     kind: 'bridge_tool', id: item.id, status: item.status,

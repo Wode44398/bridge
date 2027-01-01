@@ -208,6 +208,12 @@ export const RULES = [
     command: () => ({ cwd: 'harness', argv: ['node', 'web/scripts/svelte-baseline.ts'] }),
   },
   {
+    id: 'svelte-leak', title: 'Svelte 销毁后不留派生值', tier: 'quick', kind: 'once',
+    // 只换依赖版本时「相关单测」认不出来（它按源码目录找），而换版本正是最该跑的时候
+    include: ['web/package.json', 'web/package-lock.json', 'harness/web/package.json', 'harness/web/package-lock.json'],
+    command: () => ({ argv: ['node', '--test', 'web/src/lib/svelteLeak.test.js'] }),
+  },
+  {
     id: 'web-build', title: '前端构建（临时目录）', tier: 'quick', kind: 'once', full: true,
     include: ['web/src/**', 'harness/web/src/**', 'web/vite.config.js', 'web/package.json', 'web/index.html', 'web/quick.html',
       'web/scripts/module-chunks.mjs', 'web/scripts/pdfjs-assets.mjs'],

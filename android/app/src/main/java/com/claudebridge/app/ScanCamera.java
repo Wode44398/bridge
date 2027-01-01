@@ -2,7 +2,6 @@ package com.claudebridge.app;
 
 import android.app.Activity;
 import android.graphics.Bitmap;
-import android.graphics.Color;
 import android.graphics.ImageFormat;
 import android.graphics.Matrix;
 import android.graphics.Rect;
@@ -65,6 +64,7 @@ import java.util.Map;
 final class ScanCamera implements TextureView.SurfaceTextureListener {
     private final Activity act;
     private final WebView web;
+    private final WebBackdrop backdrop;
     private final CameraManager cm;
     private TextureView tv;
     private HandlerThread camT, decT;
@@ -95,9 +95,10 @@ final class ScanCamera implements TextureView.SurfaceTextureListener {
     private final QRCodeReader qr = new QRCodeReader();
     private final Map<DecodeHintType, Object> hints = new EnumMap<>(DecodeHintType.class);
 
-    ScanCamera(Activity act, WebView web) {
+    ScanCamera(Activity act, WebView web, WebBackdrop backdrop) {
         this.act = act;
         this.web = web;
+        this.backdrop = backdrop;
         this.cm = (CameraManager) act.getSystemService(Activity.CAMERA_SERVICE);
         hints.put(DecodeHintType.TRY_HARDER, Boolean.TRUE);
         hints.put(DecodeHintType.CHARACTER_SET, "UTF-8");
@@ -127,11 +128,13 @@ final class ScanCamera implements TextureView.SurfaceTextureListener {
             if (tv == null) {
                 tv = new TextureView(act);
                 tv.setSurfaceTextureListener(this);
-                ViewGroup root = act.findViewById(android.R.id.content);
-                root.addView(tv, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                // 壁纸的 SurfaceView 会在窗口上打洞，预览必须排在它之后、网页取景框之前。
+                ViewGroup parent = (ViewGroup) web.getParent();
+                parent.addView(tv, parent.indexOfChild(web),
+                        new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             }
             tv.setVisibility(View.VISIBLE);
-            web.setBackgroundColor(Color.TRANSPARENT);
+            backdrop.setCameraVisible(true);
             if (tv.isAvailable()) {
                 viewW = tv.getWidth(); viewH = tv.getHeight();
                 final String id = wantCam;
@@ -146,7 +149,7 @@ final class ScanCamera implements TextureView.SurfaceTextureListener {
         if (cam != null) cam.post(this::closeInternal);
         act.runOnUiThread(() -> {
             if (tv != null) tv.setVisibility(View.GONE);
-            web.setBackgroundColor(0xFF0A0A0A);
+            backdrop.setCameraVisible(false);
         });
     }
 

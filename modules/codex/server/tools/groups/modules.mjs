@@ -12,8 +12,8 @@ const DESC = {
 
 const safeKey = (k) => /^[A-Za-z][A-Za-z0-9_-]{0,30}$/.test(k);
 
-function serversOf(ctx, getGen) {
-  try { return moduleClaudeMcp(ctx, { getGen }) || {}; } catch { return {}; }
+function serversOf(ctx, getGen, callId) {
+  try { return moduleClaudeMcp(ctx, { getGen, agent: 'codex', callId }) || {}; } catch { return {}; }
 }
 
 /** 这个身份此刻从扩展拿得到的组（按服务键）。 */
@@ -27,6 +27,6 @@ export function moduleGroups(ctx) {
     callable: key === 'media'
       ? (_c, _gen, tool) => (MEDIA_KIND[tool] ? agentMediaDeny('codex', MEDIA_KIND[tool]) || '' : '')
       : null,
-    build: ({ ctx: c, getGen }) => serversOf(c, getGen)[key],
+    build: ({ ctx: c, getGen, callId }) => serversOf(c, getGen, callId)[key],
   }));
 }

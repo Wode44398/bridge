@@ -134,12 +134,23 @@ function legacyNote(ctx) {
 // 存盘内容：宽松（坏的字段回默认，不抛）；写入的补丁：严格（不合规抛 400，见下面的 parse*）
 
 function looseFloor(v) { return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100 ? round1(v) : null; }
+// 共享预设里只给 Codex 的覆盖项带速度与并行偏好，其他分页不继承这些字段。
+function codexOptions(v, scope, strict = false) {
+  if (scope !== 'codex') return {};
+  const out = {};
+  if (['standard', 'fast', 'ultrafast'].includes(v.speed)) out.speed = v.speed;
+  else if (strict && v.speed != null && v.speed !== '' && v.speed !== 'auto') throw fail('无效的子智能体速度');
+  if (v.ultra === true) out.ultra = true;
+  else if (strict && v.ultra != null && v.ultra !== false) throw fail('无效的 Ultra 选项');
+  return out;
+}
+
 function looseOverride(v, scope = 'claude') {
   if (!isObj(v) || typeof v.model !== 'string') return null;
   const model = v.model.trim();
   if (!model || model.length > MODEL_MAX || !modelOk(model, scope)) return null;
   const effort = typeof v.effort === 'string' ? v.effort.trim() : '';
-  return { model, effort: effort === '' || TIER_ID_RE.test(effort) ? effort : '' };
+  return { model, ...codexOptions(v, scope), effort: effort === '' || TIER_ID_RE.test(effort) ? effort : '' };
 }
 
 function looseOverrides(v, scope) {
@@ -342,7 +353,7 @@ function parseOverride(k, v, scope = 'claude') {
   if (v.effort != null && typeof v.effort !== 'string') throw fail(`「${k}」档的推理强度要是字符串（'' = 不指定）`);
   const effort = typeof v.effort === 'string' ? v.effort.trim() : '';
   if (effort && !TIER_ID_RE.test(effort)) throw fail(`「${k}」档的推理强度「${clip(effort, 30)}」无效`);
-  return { model, effort };
+  return { model, effort, ...codexOptions(v, scope, true) };
 }
 function mergeTiers(cur, patch, what, parse) {
   if (patch === undefined) return cur;

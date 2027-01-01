@@ -14,7 +14,9 @@
   import { accLabel, planLabel, visibleCodexAccounts, whoseLabel } from '../../lib/codex/settings-logic.js';
   import { fmtTok, quotaRows } from '../../lib/codex/picker/format.js';
   import { compaction, startCompact, clearCompaction } from '../../lib/codex/picker/compact.svelte.js';
-  import { compactBasisOf, compactPref, loadCompactPref, refreshDraftContext, saveCompactPref, shownContext } from '../../lib/codex/context.svelte.js';
+  import { cacheClock, compactBasisOf, compactPref, loadCompactPref, refreshDraftContext, saveCompactPref, sessionPreview, shownContext } from '../../lib/codex/context.svelte.js';
+  import { contextRows } from '../../lib/codex/context-usage.js';
+  import { fmtCompact } from '../../lib/ctxUsage.js';
   import { compactHint, knobView, lowestAt } from '../../lib/compactPoint.js';
   import CompactKnob from '../CompactKnob.svelte';
   import Popover from './Popover.svelte';
@@ -23,6 +25,12 @@
   const open = $derived(cxPop.id === 'usage');
   const thread = $derived(current());
   const ctx = $derived(shownContext());
+  const clock = cacheClock();
+  const cache = $derived(clock());
+  const parts = $derived(contextRows(ctx, sessionPreview()));
+  const labels = $derived({ instructions: t('系统与项目说明'), tools: t('工具'), skills: t('技能'), memory: t('记忆'),
+    messages: t('消息与工具结果'), unattributed: t('未分类') });
+  let expanded = $state(false);
   const pct = $derived(ctx ? Math.round(ctx.pct) : 0);
   const mine = $derived(!!thread.id && compaction.id === thread.id);
   const phase = $derived(mine ? compaction.phase : '');
@@ -47,8 +55,10 @@
 
   // 打开就刷新一次额度（这条线程所属的号）
   $effect(() => {
-    if (open) untrack(() => { loadUsage(); if (codex.sessionId) loadCompactPref(); else refreshDraftContext(true); });
+    if (open) untrack(() => loadUsage());
+    else expanded = false;
   });
+  $effect(() => { loadCompactPref(); });
   $effect(() => { refreshDraftContext(); });   // 新对话换项目、型号、预设时跟着重取
 
   // 卡片收起后，「已压缩」不再留着
@@ -117,6 +127,7 @@
 </script>
 
 <Popover id="usage" side="top" align="end" gap={12} class="usage-pop" role="dialog" label={t('上下文与额度')}>
+  <div class="up-scroll">
   <div class="up-sec">
     <div class="up-hd">
       <b>{t('上下文')}</b>
@@ -134,11 +145,42 @@
     {#if ctx}
       <div class="up-meter">
         <div class="up-bar">
-          <i bind:this={barEl} style="--w:{pct}%" use:grow={40}></i>
+          <i bind:this={barEl} class:split={parts.length > 0} style="--w:{ctx.pct}%" use:grow={40}>
+            {#each parts as p (p.key)}
+              <span class={p.key} style:flex-grow={p.tokens}></span>
+            {/each}
+          </i>
           <i class="ghost" bind:this={ghostEl}></i>
         </div>
         {#if knob.on && compactPref.can}<CompactKnob view={knob} dragging={drag != null} ondrag={(f) => (drag = f)} oncommit={(f) => { drag = null; saveCompactPref(f); }} />{/if}
       </div>
+      {#if parts.length}
+        <button class="up-toggle" type="button" aria-expanded={expanded} onclick={() => expanded = !expanded}>
+          <span>{t('分类占用（估算）')}</span>
+          <Icon name="chev" />
+        </button>
+        {#if expanded}
+          <div class="up-parts">
+            {#each parts as p (p.key)}
+              <div>
+                <span class={p.key}></span>
+                <span>{labels[p.key]}</span>
+                <span title={String(p.tokens)}>{fmtCompact(p.tokens)}</span>
+                {#if ctx.total}<span>{(100 * p.tokens / ctx.total).toFixed(1)}%</span>{/if}
+              </div>
+            {/each}
+            {#if ctx.total && ctx.total > ctx.used}
+              <div><span class="free"></span><span>{t('可用空间')}</span><span>{fmtCompact(ctx.total - ctx.used)}</span><span>{(100 - ctx.pct).toFixed(1)}%</span></div>
+            {/if}
+          </div>
+        {/if}
+      {/if}
+      {#if !ctx.draft && (ctx.cachedInputTokens != null || cache)}
+        <div class="up-cache">
+          {#if ctx.cachedInputTokens != null}<span>{t('上次输入命中缓存 {n}', { n: fmtCompact(ctx.cachedInputTokens) })}</span>{/if}
+          {#if cache && phase !== 'busy'}<span>{cache.text}</span>{/if}
+        </div>
+      {/if}
       {#if hint && !phase}<p class="up-note up-line" class:last={!thread.id || ctx.draft}>{hint}</p>{/if}
       {#if phase === 'err'}
         <p class="up-note err">{compaction.error || t('压缩失败，请稍后重试')}</p>
@@ -196,10 +238,30 @@
       {#if usage.stale}<p class="up-stale">{t('以上为上次获取的数据，可能不是最新。')}</p>{/if}
     {/if}
   </div>
+  </div>
 </Popover>
 
 <style>
   .up-hd .sub { min-width: 0; }
+  .up-scroll { max-height: max(120px, var(--avail)); overflow-y: auto; overscroll-behavior: contain; }
+  .up-scroll .up-bar .split { display: flex; overflow: hidden; background: transparent; }
+  .split span + span { box-shadow: inset 1px 0 var(--menu); }
+  .instructions { background: #3579bd; }
+  .tools { background: #9a74c2; }
+  .skills { background: #c58f39; }
+  .memory { background: #bc6284; }
+  .messages { background: #268f79; }
+  .unattributed { background: var(--fg3); }
+  .free { background: var(--fill3); }
+  .up-toggle { display: flex; align-items: center; gap: 4px; width: 100%; color: var(--fg2); font-size: 12px; min-height: 30px; margin: -5px 0 4px; }
+  .up-toggle :global(svg) { width: 14px; height: 14px; transition: transform var(--d-2); }
+  .up-toggle[aria-expanded="true"] :global(svg) { transform: rotate(180deg); }
+  .up-parts { margin-bottom: 10px; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .up-parts > div { display: grid; grid-template-columns: 9px minmax(0, 1fr) auto auto; gap: 7px; align-items: center; padding: 2px 0; }
+  .up-parts span:first-child { width: 9px; height: 9px; border-radius: 2px; }
+  .up-parts span:nth-child(3), .up-cache { color: var(--fg3); }
+  .up-parts span:nth-child(4) { text-align: right; min-width: 42px; }
+  .up-cache { display: flex; gap: 3px 10px; flex-wrap: wrap; font-size: 12px; margin-bottom: 8px; }
   /* 压缩点滑块压在条上：条高 6px，上下多留一点给手柄 */
   .up-meter { position: relative; margin: 12px 0 10px; --ck-bar: 6px; --ck-card: var(--menu); --ck-dim: var(--fg3); --ck-on: var(--fg); }
   .up-meter .up-bar { margin: 0; }

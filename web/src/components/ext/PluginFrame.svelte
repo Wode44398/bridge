@@ -505,7 +505,7 @@
       mode: f.mode === 'r' ? 'r' : 'rw',
     };
   };
-  const ctxNow = () => (context ? { sessionId: context.sessionId || null, cwd: context.cwd || null, agent: context.agent === 'dimensio' ? 'dimensio' : 'claude', file: fileOf(context.file) } : null);
+  const ctxNow = () => (context ? { sessionId: context.sessionId || null, cwd: context.cwd || null, agent: ['codex', 'dimensio'].includes(context.agent) ? context.agent : 'claude', file: fileOf(context.file) } : null);
   let sentCtx = '';
   $effect(() => {
     const c = ctxNow();

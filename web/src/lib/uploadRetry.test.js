@@ -169,3 +169,24 @@ test('uploadBlobSequential：多分段第 2 段网络失败时换新 id 从第 0
   );
   assert.equal(attempts413, 1);
 });
+
+test('确认支持重放才复用原 id：大文件仅重试失败段，末段已发完丢回执也按原起点重试', async () => {
+  const calls = [];
+  let ids = 0;
+  const result = await uploadBlobSequential({
+    blob: fakeBlob(UPLOAD_CHUNK * 5 + 17),
+    replay: true,
+    makeId: () => 'test' + (++ids),
+    sleep: async () => {},
+    sendPiece: async ({ id, base, last, piece, onChunkProgress }) => {
+      calls.push(base);
+      assert.equal(id, 'test1');
+      onChunkProgress(piece.size);
+      if (calls.length === 2) throw Object.assign(new Error('network error'), { code: 'network' });
+      if (last && calls.length === 7) throw Object.assign(new Error('timeout'), { status: 504 });
+      return last ? { name: 'test.bin' } : { ok: true };
+    },
+  });
+  assert.equal(result.name, 'test.bin');
+  assert.deepEqual(calls, [0, 1, 1, 2, 3, 4, 5, 5].map((n) => n * UPLOAD_CHUNK));
+});

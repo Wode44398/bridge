@@ -2,7 +2,7 @@
 // 工具本身四家共用一份（@bridge/core/mcp/session-tools/：verbs.mjs + 不出卡片的 start-direct.mjs），这里只接 Codex 的宿主：
 // 发起方是谁、这一轮是不是转来的、工作目录与标题、审批层要先问用户的调用。
 // 汇报、消息、回执由内核的收件箱攒着，唤醒时交给 Codex 的协作驱动（../../collab.mjs：在跑插话、空闲无头开一轮）。
-// 动态工具随线程冻结：老线程的清单里没有后加的工具或参数，调进来按缺省处理（start_session 不带 agent 就开 Claude 会话）。
+// 老线程的原生清单仍可按原参数调用，未指定 agent 时沿用 Claude 会话。
 
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
@@ -33,7 +33,7 @@ onCodexUserTurn((ctx, gen) => {
 // 收工：汇报给父会话、结案调用、发回执、收件箱里有东西就送过来。Codex 的状态 → 内核的三种
 const STATUS = { completed: 'done', interrupted: 'stopped' };
 // 撞了限额、换个号马上接着跑的（gen.goesOn，agents/codex/adopt.mjs）还没完：由接着跑的那一轮来报；没跑起来的它再补报
-onCodexTurnEnd((ctx, gen, info) => { if (!gen?.goesOn) familyEnded(ctx, gen, info); });
+onCodexTurnEnd((ctx, gen, info) => { if (!gen?.goesOn && !gen?.recovering) familyEnded(ctx, gen, info); });
 export function familyEnded(ctx, gen, info) {
   try {
     if (!gen?.sessionId) return;

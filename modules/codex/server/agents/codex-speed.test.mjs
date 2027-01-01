@@ -1,5 +1,5 @@
 // 速度档（12-12）在一轮编排里的落地：不起 Codex 进程，替掉 runTurn 看交给 App Server 的参数、session 事件与 sidecar。
-//   号池：生效档 fast → serviceTier 'priority'（订阅只有 Fast，想要 Ultrafast 也按 Fast）；
+//   号池：按实际目录给 serviceTier 'priority' / 'ultrafast'，缺档时往下就近；
 //   模型中心：型号名拼「@fast / @ultrafast」交给 App Server，serviceTier 不给；sidecar 记本体型号 + 生效档。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -103,7 +103,27 @@ test('号池：独立 Ultra 只在匹配基础档时复用原生模式，跨轮�
   assert.equal(unsupported.call.turn.additionalContext?.['bridge.ultra'], undefined);
 });
 
-test('号池：fast / ultrafast / 老写法 priority → serviceTier priority、sidecar 记 fast；standard → 不带；续聊沿用上一轮', async (t) => {
+test('号池：Sol 原生 Ultrafast 贯通发起、回执、记录和续聊，目录失去该档才降为 Fast', async (t) => {
+  t.after(_resetCatalogForTest);
+  const model = 'gpt-6.2-sol';
+  const sol = { model, isDefault: true, defaultReasoningEffort: 'medium',
+    supportedReasoningEfforts: [{ reasoningEffort: 'medium' }], serviceTiers: [{ id: 'priority' }, { id: 'ultrafast' }] };
+  _setCatalogForTest('local', [sol]);
+  const { chat } = setup(t, () => getAppServer('local'));
+  const first = await chat({ codexModel: model, codexServiceTier: 'ultrafast' });
+  const id = first.session.sessionId;
+  const tiers = r => [r.call.serviceTier, r.session.serviceTier, r.meta.serviceTier ?? null];
+  for (const r of [first, await chat({}, id)]) {
+    assert.equal(r.call.model, model);
+    assert.deepEqual(tiers(r), ['ultrafast', 'ultrafast', 'ultrafast']);
+  }
+  _setCatalogForTest('local', [{ ...sol, serviceTiers: [{ id: 'priority' }] }]);
+  assert.deepEqual(tiers(await chat({}, id)), ['priority', 'fast', 'fast']);
+  _setCatalogForTest('local', [{ ...sol, serviceTiers: [] }]);
+  assert.deepEqual(tiers(await chat({ codexServiceTier: 'ultrafast' }, id)), [null, null, null]);
+});
+
+test('号池仅有 Fast：fast / ultrafast / 老写法 priority → serviceTier priority、sidecar 记 fast；standard → 不带；续聊沿用上一轮', async (t) => {
   t.after(_resetCatalogForTest);
   _setCatalogForTest('local', [
     { id: 'gpt-a', model: 'gpt-a', displayName: 'A', isDefault: true, defaultReasoningEffort: 'medium',

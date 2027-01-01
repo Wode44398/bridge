@@ -15,8 +15,10 @@ import { imageMetadata, maybeTransient, renderImage } from '../runtime/image-poo
 import { bad, scopeCtx } from './file-core.mjs';
 import { isHtmlFile, respondHtmlSite } from '../runtime/html-site.mjs';
 import {
-  HEIF_EXT, LIST_THUMB_EXT, dropWorkDir, makeWorkDir, needsRaster, quickGate, rasterize, runTool,
+  HEIF_EXT, LIST_THUMB_EXT, dropWorkDir, makeWorkDir, needsRaster, quickGate, rasterize,
 } from './file-thumb.mjs';
+import { BusyError, responseSignal, sharedMediaJob } from './file-media/jobs.mjs';
+import { FF_INPUT_GUARD, runMediaProcess } from './file-media/tools.mjs';
 import { videoHdr, withTonemap } from './video-hdr.mjs';
 
 const NATIVE = new Set([
@@ -40,7 +42,6 @@ export const THUMB_TIERS = {
 // 列表档（1 / grid）：多支持 gif 首帧、heic、tif、pdf / Office 首页、音频封面（见 file-thumb.mjs），
 // 生成不了一律 404，前端回落类型图标；preview 档保持原样（失败回原图，图片查看器靠它兜底）
 const LIST_TIERS = new Set(['1', 'grid']);
-const thumbing = new Map();
 const thumbFailures = new Map();   // key → 到什么时候再试
 const MAX_THUMB_FAILURES = 512;
 
@@ -54,13 +55,13 @@ function rememberThumbFailure(key, error) {
 
 // 视频抽一帧：并发上限与超时同 file-thumb.mjs 的外部进程（一屏几十个视频不会同时拉起几十个 ffmpeg）。
 // HDR 源（PQ / HLG）缩完做色调映射，不然缩略图和海报整张发灰（见 video-hdr.mjs）
-async function extractFrame(src, framePng, stat) {
-  const hdr = await videoHdr(src, stat);
-  const grab = (seek) => withToolOutput(src, framePng, (to, dir) => quickGate(() => runTool(
+async function extractFrame(src, framePng, stat, signal) {
+  const hdr = await videoHdr(src, stat, signal);
+  const grab = (seek) => withToolOutput(src, framePng, (to, dir) => runMediaProcess(
     'ffmpeg',
-    ['-y', ...seek, '-i', src, '-frames:v', '1', '-vf', withTonemap("scale='min(1280,iw)':-2", hdr), to],
-    { file: src, box: { out: dir } },
-  )));
+    ['-y', ...seek, ...FF_INPUT_GUARD, '-i', src, '-frames:v', '1', '-vf', withTonemap("scale='min(1280,iw)':-2", hdr), to],
+    { file: src, out: dir, signal, timeout: 20000 },
+  ));
   await grab(['-ss', '0.2']);
   // 不足 0.2 秒的短片在定位后可能正常退出却没有输出，改取首帧。
   if (!existsSync(framePng)) await grab([]);
@@ -68,8 +69,8 @@ async function extractFrame(src, framePng, stat) {
 }
 
 // 按 (路径|mtime|大小) 派生缓存键 → thumb-cache/<sha1><tier>.webp；同一文件并发只跑一次
-// （thumbing 去重），失败进 thumbFailures 不再重试。工作空间与 uploads 共用这一套。
-export async function imageThumb(file, stat, isVideo = false, tier = THUMB_TIERS['1']) {
+// 失败进 thumbFailures 不再重试。工作空间与 uploads 共用这一套。
+export async function imageThumb(file, stat, isVideo = false, tier = THUMB_TIERS['1'], res) {
   // 视频帧的键带 |f2：HDR 视频抽帧改成做色调映射后，之前缓存的那批（HDR 的整张发灰）换键重抽
   const key = crypto.createHash('sha1')
     .update(`${file}|${stat.mtimeMs}|${stat.size}${isVideo ? '|f2' : ''}`)
@@ -77,19 +78,18 @@ export async function imageThumb(file, stat, isVideo = false, tier = THUMB_TIERS
   const output = path.join(THUMB_CACHE, key + '.webp');
   if (existsSync(output)) return output;
   if (thumbFailures.get(key) > Date.now()) return null;
-  if (thumbing.has(output)) return thumbing.get(output);
-  const job = (async () => {
+  return sharedMediaJob('thumb:' + output, async (signal) => {
     const frameTmp = isVideo ? output + '.frame.png' : null;
     const ext = path.extname(file).slice(1).toLowerCase();
     let work = null;
     try {
       let input = null;
       if (isVideo) {
-        await extractFrame(file, frameTmp, stat);
+        await quickGate(() => extractFrame(file, frameTmp, stat, signal), signal);
         input = frameTmp;
       } else if (needsRaster(ext)) {
         work = makeWorkDir();
-        input = await rasterize(file, ext, work, { size: tier.size, stat });
+        input = await rasterize(file, ext, work, { size: tier.size, stat, signal });
       } else input = await imageSource(file);
       let options;
       if (/\.svg$/i.test(file)) {
@@ -111,22 +111,22 @@ export async function imageThumb(file, stat, isVideo = false, tier = THUMB_TIERS
         // heic / avif：这台机器的 sharp 解不了（编解码器缺失）就让 ffmpeg 先转成 png
         if (!HEIF_EXT.has(ext) || work) throw error;
         work = makeWorkDir();
-        await encode(await rasterize(file, ext, work, { size: tier.size, stat }));
+        await encode(await rasterize(file, ext, work, { size: tier.size, stat, signal }));
       }
       renameSync(output + '.tmp', output);
       return output;
     } catch (e) {
       try { rmSync(output + '.tmp', { force: true }); } catch {}
-      rememberThumbFailure(key, e);
+      if (!signal.aborted && !(e instanceof BusyError)) rememberThumbFailure(key, e);
       return null;
     } finally {
       if (frameTmp) { try { rmSync(frameTmp, { force: true }); } catch {} }
       dropWorkDir(work);
-      thumbing.delete(output);
     }
-  })();
-  thumbing.set(output, job);
-  return job;
+  }, res && responseSignal(res)).catch((error) => {
+    if (error?.name === 'AbortError') return null;
+    throw error;
+  });
 }
 
 // —— 画廊放大用：max 档 + 原图区域块（「原图加载」关着时；开着前端直接要原图，这里不参与）——
@@ -247,7 +247,7 @@ export async function handleFile(req, res, url, identify) {
   if (tier && (THUMB_EXT.has(ext) || THUMB_VIDEO_EXT.has(ext) || (listTier && LIST_THUMB_EXT.has(ext)))) {
     const isVideo = THUMB_VIDEO_EXT.has(ext);
     let thumb = null;
-    try { thumb = await imageThumb(file, stat, isVideo, tier); } catch {}
+    try { thumb = await imageThumb(file, stat, isVideo, tier, res); } catch {}
     // 生成缩略图要时间，期间客户端可能已经走了（画廊快翻、预载器取消）：连接已断就别写。
     // 以前写头和 pipeline 包在同一个 try 里——对已断的连接 pipeline 同步抛错被吞掉，又落到下面 streamFile 再写一次头，
     // 抛 ERR_HTTP_HEADERS_SENT；路由兜底再写 500 又抛一次成了 unhandledRejection，60 秒里攒满 5 次进程就自杀。

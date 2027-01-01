@@ -663,7 +663,7 @@ test('共用组件的纪律（读源码）：图形只有一套路径、核心�
   // 芯片的卡另带固定类名 .co-pop：页面按「卡开着」写规则时认它（不认 role 之类的属性）
   assert.match(read('inpage/CollabPop.svelte'), /class="pop co-page co-pop" class:dark/);
   // 长按 / 右键交给页面的那一下：块里的行与派出卡的行是同一个形状（会话是谁、是不是本页这一家的、眼下的状态与标题；位置在第二个参数里）
-  assert.match(read('inpage/GroupBlock.svelte'), /onmenu\(\{ agent: s\.agent, sessionId: s\.sessionId, mine: true, st: s\.st, title: s\.title, gid: s\.id === G\.planner \? G\.id : '' \}, i\)/);
+  assert.match(read('inpage/GroupBlock.svelte'), /onmenu\(\{ agent: s\.agent, sessionId: s\.sessionId, mine: true, st: s\.st, title: s\.title, gid: G\.id \}, i\)/);
   assert.match(read('inpage/RelayCard.svelte'), /onmenu\(\{ agent: s\.agent, sessionId: s\.sessionId, mine: s\.agent === agent, st: s\.st, title: s\.title \}, i\)/);
   // 往来卡卡头的来源：名称不参与收缩（地方不够先收标题），自己放不下时才出省略号
   assert.match(read('inpage/RelayCard.svelte'), /\.nm \{ flex: none; max-width: calc\(100% - 21px\);/);
@@ -702,4 +702,12 @@ test('暂停着的组：头行写已暂停、环不动，行尾有「继续」�
   assert.match(html(CollabChip, { agent: 'claude', sessionId: PLANNER, space: SPACE, source: S }), /已暂停，已回报 1 项，共 4 项/);
   const busy = await boot2(t, pageScenePaused('busy'));
   assert.match(text(html(SideGroups, { agent: 'claude', gids: [GID], source: busy, onopen: () => {} })), /已暂停 ?·/);
+});
+
+test('组块里每一行交给页面拖法时都带组号：别家的行页面据此出组菜单，手指长按才不会直接拖起来', () => {
+  const read = (f) => readFileSync(join(COLLAB, f), 'utf8');
+  const src = read('inpage/GroupBlock.svelte');
+  assert.match(src, /dnd\(\{ agent: s\.agent[^)]*mine: mine\(s\), gid: G\.id \}\)/);
+  // 四个分页给别家的行挂拖法时都交了 onMenu（有它，长按才是「停住出菜单、挪开才拖」，见 dragdrop 的 lazy）
+  for (const f of ['claude/page/ClaudeSidebar.svelte', 'agy/Sidebar.svelte', 'codex/Sidebar.svelte']) assert.match(read('../' + f), /foreignRowDnd\(target, \{[^\n]*onMenu/, f);
 });

@@ -38,6 +38,7 @@ import { checkSubagentTarget } from './subagent-target.mjs';
 import { envModels, isEnvModel } from './claude-model-env.mjs';
 import { applyParams, pickTarget, keepsBetas, isOfficial, stripBillingHeader, toOpenAI, openAIReasoning, OpenAIStream, fromOpenAI, estimateTokens, estimateInputTokens } from './claude-providers-transform.mjs';
 import { officialChat } from './model-hub/official-direct.mjs';
+import { REASONING_START } from './model-hub/chatgpt/const.mjs';
 import { toGemini, fromGemini, GeminiStream, wantsSearch } from './claude-providers-gemini.mjs';
 import {
   claudeSearchPolicy, unifiedSearch, extractClaudeWebSearchQuery, buildAnthropicSearchMessage, buildAnthropicSearchSse,
@@ -556,6 +557,12 @@ async function handle(req, res) {
     const dec = new TextDecoder();
     let buf = '', firstMs = 0;
     const flush = (line) => {
+      // 推理开始和首块内容分开计时；保活、受理和排队都不是推理。
+      if (!gem && provider.plugin && !firstMs && line === REASONING_START) {
+        const start = tr.startThinking();
+        if (start) { logBase.reasoningStartMs = Date.now() - t0; res.write(start); }
+        return;
+      }
       // 上游的 SSE 注释行（本机模型插件加载 / 排队时每 5 秒一行）：给 CLI 补 message_start + 发 ping 保活（OpenAIStream.keepalive）
       if (line.startsWith(':')) { const k = tr.keepalive(); if (k) res.write(k); return; }
       if (!line.startsWith('data:')) return;

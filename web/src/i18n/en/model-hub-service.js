@@ -276,6 +276,7 @@ export default {
   '思考方式与档位': 'Thinking mode and tiers',
   '默认 {v}': 'Default {v}',
   '最大 {v}': 'Max {v}',
+  '标准 {v}': 'Standard {v}',
   '音频输入': 'Audio input',
   '尝试透传': 'Try passthrough',
   '模型支持音频，订阅接口暂未开放。透传请求可能被拒绝。': 'The model accepts audio, but the plan API does not currently support it. Requests may be rejected.',

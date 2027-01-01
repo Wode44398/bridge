@@ -190,6 +190,15 @@
             android:name=".vp.VpActionReceiver"
             android:exported="false" />
 
+        <!-- 更新包下载完成（App 在后台时发通知）。发送方是系统下载服务，所以必须 exported；收到后只认自己的下载任务 -->
+        <receiver
+            android:name=".UpdateNotify"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.DOWNLOAD_COMPLETE" />
+            </intent-filter>
+        </receiver>
+
         <!-- 「打开方式」用：把 cache/openwith/ 的文件以 content:// 临时授权给其他 app 打开。
              authority 跟着包名走（官方包 = com.claudebridge.app.files）：带包名后缀的自编译包与官方包能同机共存，见 app/build.gradle -->
         <provider

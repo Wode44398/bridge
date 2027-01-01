@@ -39,7 +39,7 @@
   import { foreignRowDnd, foreignFingerLift, setSessionDT, endSessionDT } from '../../lib/sessionRef.svelte.js';
   import {
     CX_THREAD_REF, CX_SIDE_DT, CHAT_GHOST_IC, cxSideDrag, beginCxMouseDrag, endCxMouseDrag,
-    canQuoteRef, quoteRef, refOfPayload, mouseRefOver, mouseRefDrop, endAnyMouseDrag, cxDragGhost,
+    canQuoteRef, quoteIntoThread, refOfPayload, mouseRefOver, mouseRefDrop, endAnyMouseDrag, cxDragGhost,
     CX_PROJ_REF, CX_PROJ_DT, cxProjDrag, rawCxProjDrag, isCxProjRef,
   } from '../../lib/codex/chrome/sideDnd.svelte.js';
 
@@ -360,14 +360,10 @@
     const side = untrack(() => listEl?.closest('.cx-side'));
     if (side && x > side.getBoundingClientRect().right + 6) untrack(() => { codex.drawer = false; });
   });
-  async function quoteIntoBlock(id, ref) {
-    if (id !== codex.sessionId) { codex.drawer = false; await openThread(id); }
-    quoteRef(ref);
-  }
   function dndOwn(target) {
     if (target && !target.mine) {
       if (!target.gid) return foreignRowDnd(target, { mouse: mouseDnd });
-      // 规划者是别家会话的组：头行出组菜单，锚在这一行上
+      // 别家的行：出组菜单，锚在这一行上
       const menu = (el) => { if (el && groupHeadItems('codex', target.gid, codexCreateIn()).length) openPop('group', el, { gid: target.gid }); };
       const d = foreignRowDnd(target, { mouse: mouseDnd, onMenu: (f) => menu(f.el) });
       return d && { ...d, oncontextmenu: (e) => { if (e.pointerType ? e.pointerType !== 'mouse' : !mouseDnd) return; e.preventDefault(); menu(e.currentTarget); } };
@@ -406,7 +402,7 @@
         e.stopPropagation();
         blockOver = '';
         endAnyMouseDrag();
-        quoteIntoBlock(id, rec);
+        quoteIntoThread(id, rec);
       },
       onpointerdown: (e) => {
         if (e.pointerType === 'mouse') return;
@@ -428,7 +424,7 @@
         label: t('引用到「{title}」', { title }),
         effect: 'copy',
         accept: (pl) => canQuoteRef(refOfPayload(pl), id),
-        drop: (pl) => quoteIntoBlock(id, refOfPayload(pl)),
+        drop: (pl) => quoteIntoThread(id, refOfPayload(pl)),
       }]],
       lifted: cxSideDrag.id === id || (blockLift === id && drag.moved),
       over: blockOver === id || drag.overKey === 'codex-thread:' + id,
@@ -516,7 +512,7 @@
 {/snippet}
 
 <!-- 整个侧栏是项目排序的落点：鼠标走 HTML5 dragover / drop，手指走长按拎起（use:dropZone）；线程的拖拽这几个处理函数都不接 -->
-<aside class="cx-side" aria-label={t('线程')} use:dropZone={projListZone} ondragover={onListDragOver} ondragleave={onListDragLeave} ondrop={onListDrop}>
+<aside class="cx-side" inert={layout.side ? !codex.sideOpen : !codex.drawer} aria-label={t('线程')} use:dropZone={projListZone} ondragover={onListDragOver} ondragleave={onListDragLeave} ondrop={onListDrop}>
   <div class="sd-head" class:searching={codex.searching}>
     <b class="sd-title">Codex</b>
     <label class="sd-search">

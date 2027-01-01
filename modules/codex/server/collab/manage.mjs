@@ -12,23 +12,23 @@
 import { findGenBySession } from '@bridge/core/runtime/gen.mjs';
 import { busPublish } from '@bridge/core/runtime/bus.mjs';
 import { pendingQuestions, permAnswerFields } from '@bridge/core/runtime/questions.mjs';
-import { CODEX_MODEL_DEFAULT, CAPABILITIES, codexServiceTierAllowed } from '@bridge/core/config/capabilities.mjs';
+import { CODEX_MODEL_DEFAULT, CAPABILITIES } from '@bridge/core/config/capabilities.mjs';
 import * as codexHist from '../codex-history.mjs';
 import { ownsThread, threadAccount } from '../ownership.mjs';
 import { LOCAL_ID, listAccounts, accountIsFrozen } from '../pool/accounts.mjs';
-import { reachable, loggedIn } from '../pool/router.mjs';
+import { eligible, reachable, loggedIn, smartRouting } from '../pool/router.mjs';
 import { boxed } from '@bridge/core/runtime/member-box.mjs';
 import { seatOf } from '../member/seats.mjs';
 import { seatChoices } from '../member/view.mjs';
-import { cachedModels, clampTurn } from '../models/catalog.mjs';
-import { normSpeed, cleanSpeeds } from '../models/speed.mjs';
+import { cachedModels, clampTurn, combinedTiers, staticSpeeds } from '../models/catalog.mjs';
+import { normSpeed, cleanSpeeds, poolSpeeds } from '../models/speed.mjs';
 import { HUB_ID, hubServices, hubCatalog, resolveHubModel } from '../hub/provider.mjs';
 import { codexEfforts } from '../hub/catalog.mjs';
 import { resolvePolicy } from '../approvals/index.mjs';
 import { PERMS, PERM_ORDER, permOf } from '../approvals/perms.mjs';
 import { effectiveSettings } from '../settings.mjs';
 import { codexGenKey } from '../agents/codex/gen.mjs';
-import { pendingOfGen, answerPlan, userOnlyWaiting } from '../pending-cards.mjs';
+import { cardSources, pendingForSession, answerPlan, userOnlyWaiting } from '../pending-cards.mjs';
 import * as ops from '../threads/ops.mjs';
 import { deleteCodexThread } from '../threads/delete.mjs';
 
@@ -133,14 +133,14 @@ function allowedPerms(ctx) {
 // —— 速度档 ——
 
 const SPEED_LABELS = { standard: 'Standard', fast: 'Fast', ultrafast: 'Ultrafast' };
-// 这个模型能用的档：号池只有 Fast（目录里型号带 priority 服务档才有），模型中心按服务给的 speeds
-function speedChoices(ctx, acct, model) {
+// 号池按这个会话所在账号的型号目录，模型中心按服务给的 speeds。
+function speedChoices(ctx, acct, model, desktop) {
   let tiers = [];
   if (acct === HUB_ID) tiers = cleanSpeeds(resolveHubModel(model, ctx)?.spec?.speeds);
+  else if (!desktop && smartRouting(ctx)) tiers = poolSpeeds(combinedTiers(model, eligible(ctx).map(a => a.id)));
   else {
     const hit = (cachedModels(acct) || []).find((x) => x.model === model || x.id === model);
-    const fast = hit ? hit.serviceTiers.some((t) => t.id === 'priority') : codexServiceTierAllowed(model, 'priority');
-    tiers = fast ? ['fast'] : [];
+    tiers = hit ? poolSpeeds(hit.serviceTiers) : staticSpeeds(model);
   }
   return ['standard', ...tiers].map((id) => ({ id, label: SPEED_LABELS[id] }));
 }
@@ -176,7 +176,7 @@ export function codexSettings(ctx, sid) {
     { key: 'permission_mode', label: '权限', value: rp, ...(def ? { default: def } : {}), choices: allowedPerms(ctx).map((id) => ({ id, label: PERM_LABELS[id], note: PERM_NOTES[id] })),
       when: 'next', loosens: [...PERM_ORDER],
       note: `只管 bridge 发起的轮（转来的消息、bridge 操作发的），用户在 Codex 页发消息时用界面上选的档${def ? `；没设时按身份默认（${PERM_LABELS[def]}）` : ''}` },
-    { key: 'speed', label: '速度', value: normSpeed(meta.serviceTier) || 'standard', default: 'standard', choices: speedChoices(ctx, acct, model), when: 'next' },
+    { key: 'speed', label: '速度', value: normSpeed(meta.serviceTier) || 'standard', default: 'standard', choices: speedChoices(ctx, acct, model, meta.desktop), when: 'next' },
     { key: 'account', label: '账号', value: id, choices: accountChoices(ctx), when: 'idle',
       note: '换号 = 把会话记录迁过去，之前轮次的推理过程不带过去；号池与模型中心之间互迁时模型跟着换成那一边的' },
   ];
@@ -410,19 +410,18 @@ export const codexActions = {
 /** 这个会话在跑的这一轮里在等人回答的卡（pendingOfGen 的卡面，换成内核的形状）。 */
 export function codexPending(ctx, sid) {
   if (!ctx?.allowCodex || !sid) return [];
-  const g = genOf(ctx, sid);
-  if (!g || g.done) return [];
-  return pendingOfGen(ctx, g).map((p) => {
+  return pendingForSession(ctx, sid).map((p) => {
+    const agent = p.agentThreadId ? { agentThreadId: p.agentThreadId, agentPath: p.agentPath } : {};
     if (p.kind === 'approval') {
-      return { id: p.id, kind: 'approval', title: p.title || p.tool || '审批', ...(p.command ? { detail: p.command } : {}), answerWith: p.answerWith };
+      return { id: p.id, ...agent, kind: 'approval', title: p.title || p.tool || '审批', ...(p.command ? { detail: p.command } : {}), answerWith: p.answerWith };
     }
     const qs = Array.isArray(p.questions) ? p.questions : [];
     const detail = qs.map((q, i) => `${qs.length > 1 ? `${i + 1}. ` : ''}${q.question || q.header || ''}${q.options?.length ? `（选项：${q.options.join(' / ')}）` : ''}`).join('；');
-    return { id: p.id, kind: 'question', title: clip(qs[0]?.question || qs[0]?.header || p.message || '提问', 200), ...(detail ? { detail: clip(detail, 1000) } : {}), answerWith: p.answerWith };
+    return { id: p.id, ...agent, kind: 'question', title: clip(qs[0]?.question || qs[0]?.header || p.message || '提问', 200), ...(detail ? { detail: clip(detail, 1000) } : {}), answerWith: p.answerWith };
   });
 }
 
 /** 这个会话在跑的这一轮是不是停在只能用户本人答的卡上。 */
-export const codexUserOnlyPending = (ctx, sid) => !!ctx?.allowCodex && !!sid && userOnlyWaiting(ctx, genOf(ctx, sid));
+export const codexUserOnlyPending = (ctx, sid) => !!ctx?.allowCodex && !!sid && cardSources(ctx, sid).some((s) => userOnlyWaiting(ctx, s));
 
 export const CODEX_API_HINT = 'review、goal、排队消息、shell、轮次列表等其余操作：POST /api/codex/thread/<op>（review / goal / goal/clear / queue/add / queue/update / queue/delete / queue/reorder / shell / steer，body 带 session: <会话 id>）、GET /api/codex/thread/turns?session=<会话 id>、GET /api/codex/subagents?session=<会话 id>（它派生的子智能体，转录用 /api/codex/subagents/turns 再带 agent），经 bridge 操作 api.call 调';

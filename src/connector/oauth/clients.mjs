@@ -108,6 +108,11 @@ async function hostIsPublic(hostname) {
 }
 
 const cimdCache = new Map();   // url → { at, ok, client?, why? }
+const pending = new Map();
+function remember(url, entry) {
+  cimdCache.set(url, entry);
+  if (cimdCache.size > 200) cimdCache.delete(cimdCache.keys().next().value);
+}
 let fetchImpl = (...a) => fetch(...a);
 export function _setCimdFetchForTest(fn) { fetchImpl = fn || ((...a) => fetch(...a)); cimdCache.clear(); }
 
@@ -119,9 +124,19 @@ async function fetchCimd(url) {
   const timer = setTimeout(() => ac.abort(), CIMD_TIMEOUT_MS);
   try {
     const r = await fetchImpl(url, { redirect: 'manual', signal: ac.signal, headers: { accept: 'application/json' } });
-    if (r.status !== 200) throw new Error('客户端文档返回 ' + r.status);
-    const buf = Buffer.from(await r.arrayBuffer());
-    if (buf.length > CIMD_MAX_BYTES) throw new Error('客户端文档太大');
+    if (r.status !== 200) {
+      await r.body?.cancel().catch(() => {});
+      throw new Error('客户端文档返回 ' + r.status);
+    }
+    // fetch 可能已解压，按实际交付给解析器的字节计数。迭代提前退出时取消剩余读取。
+    const chunks = [];
+    let bytes = 0;
+    for await (const chunk of r.body || []) {
+      bytes += chunk.byteLength;
+      if (bytes > CIMD_MAX_BYTES) throw new Error('客户端文档太大');
+      chunks.push(chunk);
+    }
+    const buf = Buffer.concat(chunks, bytes);
     let doc;
     try { doc = JSON.parse(buf.toString('utf8')); } catch { throw new Error('客户端文档不是 JSON'); }
     return doc;
@@ -135,6 +150,13 @@ async function cimdClient(url, now = Date.now()) {
     if (hit.ok) return hit.client;
     throw new Error(hit.why);
   }
+  if (pending.has(url)) return pending.get(url);
+  const job = loadDocument(url, now).finally(() => pending.delete(url));
+  pending.set(url, job);
+  return job;
+}
+
+async function loadDocument(url, now) {
   try {
     const doc = await fetchCimd(url);
     if (!doc || typeof doc !== 'object' || doc.client_id !== url) throw new Error('客户端文档里的 client_id 和它的地址对不上');
@@ -145,12 +167,11 @@ async function cimdClient(url, now = Date.now()) {
     const host = new URL(url).hostname.toLowerCase();
     const name = typeof doc.client_name === 'string' ? doc.client_name.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120) : '';
     const client = { id: url, kind: 'cimd', name, host, uri: typeof doc.client_uri === 'string' ? doc.client_uri.slice(0, 500) : '', redirectUris: uris, authMethod: 'none' };
-    cimdCache.set(url, { at: now, ok: true, client });
-    if (cimdCache.size > 200) cimdCache.delete(cimdCache.keys().next().value);
+    remember(url, { at: now, ok: true, client });
     return client;
   } catch (e) {
     const why = e?.name === 'AbortError' ? '取客户端文档超时' : String(e?.message || e).slice(0, 200);
-    cimdCache.set(url, { at: now, ok: false, why });
+    remember(url, { at: now, ok: false, why });
     throw new Error(why);
   }
 }

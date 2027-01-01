@@ -36,7 +36,7 @@ test.before(async () => {
   if (skip) return;
   _setRegistryFileForTest(path.join(tmp, 'pool', 'accounts.json'));
   mock = await startMockResponses({ script: () => ({ items: [mockText('好')], usage: { input_tokens: TOKENS, input_tokens_details: { cached_tokens: 0 }, output_tokens: 10, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: TOKENS + 10 } }) });
-  writeMockConfig(home, { baseUrl: mock.baseUrl, model: M });
+  writeMockConfig(home, { baseUrl: mock.baseUrl, model: M, extra: '[features.multi_agent_v2]\nenabled = true\n' });
   const file = path.join(home, 'model_catalog.json');
   writeFileSync(file, JSON.stringify({ models: [{
     slug: M, display_name: M, description: '', default_reasoning_level: 'medium', supported_reasoning_levels: [{ effort: 'medium', description: '' }],
@@ -101,4 +101,22 @@ test('压缩点：老对话下一条按新线压，改回默认不压；备着�
   assert.equal((await say('五', fresh.sid)).calls, 2);
   setPoolSettings({ behavior: { compactFrac: null } });
   assert.equal((await say('六', fresh.sid)).calls, 1);
+});
+
+test('子智能体并发上限：新会话、旧会话、淘汰预热线程与恢复默认', { skip, timeout: 120_000 }, async () => {
+  const slots = ({ body }) => Number(JSON.stringify(body?.input)?.match(/(\d+) available concurrency slots/g)?.at(-1)?.split(' ')[0]);
+  const initial = await say('before cap');
+  assert.equal(slots(initial), 65);
+  const spare = await prewarmNewThread(ctx, { cwd: work, model: M });
+  setPoolSettings({ behavior: { subagentLimit: '7' } });
+  assert.ok(spare.threadId);
+  const fresh = await say('new cap');
+  assert.ok(fresh.sid && fresh.sid !== spare.threadId);
+  assert.equal(slots(fresh), 8);
+  assert.equal(slots(await say('resume cap', initial.sid)), 8);
+  setPoolSettings({ behavior: { subagentLimit: '' } });
+  const restored = await say('reset cap', initial.sid);
+  const reference = await say('native cap');
+  assert.ok(slots(reference) > 0);
+  assert.equal(slots(restored), slots(reference));
 });

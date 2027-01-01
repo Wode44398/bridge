@@ -13,8 +13,36 @@ process.env.BRIDGE_DATA_ROOT = path.join(tmp, 'root');
 process.env.BRIDGE_CLAUDE_IN_CHROME = '0';
 const { withinDir, sandboxFence, makeSandboxPreToolUse } = await import('./sandbox.mjs');
 
+test('后台命令与前台命令共用成员的命令行权限', async () => {
+  for (const shell of [true, false]) {
+    const hook = makeSandboxPreToolUse({ cwd: tmp, sandbox: true, shell });
+    for (const tool_name of ['Bash', 'Monitor']) {
+      const out = await hook({ tool_name, tool_input: {} });
+      if (shell) assert.equal(out.continue, true);
+      else assert.equal(out.hookSpecificOutput.permissionDecision, 'deny');
+    }
+  }
+});
+
 const me = path.join(tmp, 'users', 'dora');
 const outside = path.join(tmp, 'outside');
+
+test('文件匹配的搜索基准、固定目录及家目录采用同一组授权根', () => {
+  const ctx = { kind: 'user', sandbox: true, cwd: me, dataDir: path.join(me, '.bridge') };
+  const match = (pattern, opts) => sandboxFence(ctx, 'Glob', { pattern }, opts);
+  assert.equal(match('**/*.md'), null);
+  if (process.platform === 'win32') {
+    assert.equal(sandboxFence(ctx, 'Glob', { path: '/proj', pattern: 'lib/*.js' }), null);
+  }
+  assert.equal(match('proj/**/*.txt'), null);
+  assert.equal(match(path.join(me, 'proj', '*.txt')), null);
+  assert.ok(match(path.join(outside, '*.txt')));
+  assert.equal(match(path.join(outside, '*.txt'), { extraRoots: [outside] }), null);
+  assert.ok(match('~/docs/*.md', { home: outside }));
+  assert.equal(match('~/docs/*.md', { home: me }), null);
+  assert.ok(sandboxFence(ctx, 'Read', { file_path: '~/file.txt' }, { home: outside }));
+  assert.equal(sandboxFence(ctx, 'Read', { file_path: '~/file.txt' }, { home: me }), null);
+});
 const link = path.join(me, 'escape');
 mkdirSync(path.join(me, 'proj'), { recursive: true });
 mkdirSync(outside, { recursive: true });

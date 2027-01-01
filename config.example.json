@@ -1,0 +1,16 @@
+{
+  "port": 8787,
+  "token": "",
+  "vaultPath": "D:\\Notes",
+  "usersRoot": "",
+  "systemDir": "",
+  "publicOrigin": "",
+  "publicAltOrigins": [],
+  "shareOrigin": "",
+  "model": "",
+  "oauthToken": "",
+  "vertexProject": "",
+  "vertexLocation": "global",
+  "vertexMediaLocation": "us-central1",
+  "geminiApiKey": ""
+}

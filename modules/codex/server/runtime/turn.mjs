@@ -4,10 +4,12 @@ import { imageAttachments } from '../agents/codex/followup.mjs';
 // 进程与 JSON-RPC 在 client.mjs；线程参数（工具、指令、MCP）由调用方备好传进来，这里只管起线程、跑一轮和事件映射。
 
 import { effortValue } from './efforts.mjs';
+import { serviceTierOf } from '../models/speed.mjs';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { normalizeContextUsage } from '../codex-usage.mjs';
+import { dynamicToolTokens, recallTokens, threadParts } from '../context/parts.mjs';
 import { AppServerClient, isMethodNotFound, messageOf } from './client.mjs';
 import { bodyKey } from '../prompt/body-key.mjs';
 import { AgentLive } from '../subagents/live.mjs';
@@ -398,9 +400,11 @@ export class CodexAppServer extends AppServerClient {
     // 同一个进程里线程被重新载入、Codex 又把我们每轮覆盖的 sandboxPolicy 算进了线程原来的策略时，原始策略里也不会混进我们加的目录
     this.threadAddedRoots = new Map();
     this.loadingThreads = new Map();
-    // threadId -> 载入时带的正文指纹、自动压缩线（没带是 null），见 unloadIfStale；随进程走
+    // threadId -> 载入时带的正文指纹、并发上限与自动压缩线（没带是 null），见 unloadIfStale；随进程走
     this.threadBody = new Map();
+    this.threadToolTokens = new Map();
     this.threadCompact = new Map();
+    this.threadSubagentLimit = new Map();
     // 子智能体这类没有 bridge 轮在接的线程此刻在做什么
     this.agentLive = new AgentLive();
   }
@@ -425,7 +429,9 @@ export class CodexAppServer extends AppServerClient {
     this.threadSandbox.clear();
     this.effectiveSandbox.clear();
     this.threadBody.clear();
+    this.threadToolTokens.clear();
     this.threadCompact.clear();
+    this.threadSubagentLimit.clear();
     this.agentLive.reset();
     super._handleExit(proc, reason);
   }
@@ -481,6 +487,7 @@ export class CodexAppServer extends AppServerClient {
       }
       case 'thread/tokenUsage/updated': {
         turn.contextUsage = normalizeContextUsage(params.tokenUsage);
+        if (turn.contextUsage && turn.promptUsage) Object.assign(turn.contextUsage, turn.promptUsage);
         if (turn.contextUsage) { try { turn.onUsage?.(turn.contextUsage); } catch {} }
         const usage = params.tokenUsage?.last;
         if (usage) {
@@ -558,6 +565,7 @@ export class CodexAppServer extends AppServerClient {
     }
 
     const { turn, result } = createTurn(this, { threadId: foundId, signal, onText, onCommentary, onMidMessage, onThinking, onTool, onSteer, onUsage, onNotification });
+    turn.promptUsage = { parts: threadParts(thread, this.threadToolTokens.get(foundId)), recallTokens: recallTokens(turnExtra?.additionalContext) };
 
     this.turns.set(foundId, turn);
     const handlers = (Array.isArray(onServerRequest) ? onServerRequest : [onServerRequest]).filter((fn) => typeof fn === 'function');
@@ -591,8 +599,8 @@ export class CodexAppServer extends AppServerClient {
         ...sandboxChange.params,
         ...(model ? { model } : {}),
         ...(effortValue(effort) ? { effort: effortValue(effort) } : {}),
-        // Null inherits the thread/config tier; "default" explicitly turns Fast off.
-        serviceTierForTurn: serviceTier === 'priority' ? 'priority' : 'default',
+        // null 会沿用线程或配置里的档位，回到标准速度必须显式指定 default。
+        serviceTierForTurn: serviceTierOf(serviceTier) || 'default',
         ...(turnExtra || {}),
       });
       turn.turnId = response?.turn?.id || null;
@@ -667,26 +675,38 @@ export class CodexAppServer extends AppServerClient {
     try { thread?.onBound?.(id, response?.thread || null); } catch {}
     this.loadedThreads.add(id);
     this.threadBody.set(id, bodyKey(extra.baseInstructions));
+    // 接手预热的空线程时没有 rollout，且 resume 不再带工具清单。保留建线程当时的估算值。
+    if (!threadId) this.threadToolTokens.set(id, dynamicToolTokens(extra.dynamicTools));
+    else if (thread?.frozenToolTokens != null) this.threadToolTokens.set(id, thread.frozenToolTokens);
+    this.threadSubagentLimit.set(id, extra.config?.['agents.max_threads'] ?? null);
     this.threadCompact.set(id, extra.config?.model_auto_compact_token_limit ?? null);
     this.noteThreadSandbox(id, sandbox, response?.sandbox);
     return id;
   }
 
   /**
-   * 系统提示词的正文、自动压缩线只在载线程时收：这一轮要的和载着的不一样，就先卸下，接着照常带新的载回来（约几十毫秒）。
+   * 系统提示词正文、子智能体并发上限和自动压缩线只在载线程时收：这一轮要的和载着的不一样，就先卸下，接着照常带新的载回来（约几十毫秒）。
    * 卸下会连带停掉它开着的后台命令、和派出去的子智能体断开，有这些在跑就这一轮照旧，下一轮再换。
    */
   async unloadIfStale(threadId, thread) {
     if (!this.loadedThreads.has(threadId) || this.turns.has(threadId)) return;
     const body = thread?.params?.baseInstructions, limit = thread?.compactLimit;
     const same = (typeof body !== 'string' || this.threadBody.get(threadId) === bodyKey(body))
+      && (thread?.subagentLimit === undefined || (this.threadSubagentLimit.get(threadId) ?? null) === thread.subagentLimit)
       && (limit === undefined || (this.threadCompact.get(threadId) ?? null) === limit);
-    if (same) return;
+    if (!same) await this.unloadIdleThread(threadId);
+  }
+
+  // 批量任务通常只使用一次。卸下空闲线程以保留转录和续跑能力，同时释放进程内的上下文。
+  async unloadIdleThread(threadId) {
+    if (!this.loadedThreads.has(threadId) || this.turns.has(threadId)) return;
     if (await this._threadBusy(threadId) || this.turns.has(threadId)) return;
     try { await this.request('thread/unsubscribe', { threadId }, 10_000); } catch { return; }
     this.loadedThreads.delete(threadId);
     this.threadBody.delete(threadId);
+    this.threadToolTokens.delete(threadId);
     this.threadCompact.delete(threadId);
+    this.threadSubagentLimit.delete(threadId);
     this._runThreadCleanups(threadId);
   }
 
@@ -695,11 +715,8 @@ export class CodexAppServer extends AppServerClient {
       const r = await this.request('thread/backgroundTerminals/list', { threadId }, 10_000);
       if (r?.data?.length) return true;
     } catch (e) { if (!isMethodNotFound(e)) return true; }   // 问不出来当有；旧版没有这个接口，当没有
-    if (![...this.runningThreads].some((id) => id !== threadId && !this.turns.has(id))) return false;
-    try {
-      const r = await this.request('thread/list', { ancestorThreadId: threadId, limit: 100 }, 10_000);
-      return (r?.data || []).some((t) => this.runningThreads.has(t?.id));
-    } catch { return true; }
+    const { hasActiveChildren } = await import('../subagents/index.mjs');
+    return hasActiveChildren(this, threadId);
   }
 
   /**
@@ -827,7 +844,9 @@ export class CodexAppServer extends AppServerClient {
     await this.request('thread/delete', { threadId: id });
     this.loadedThreads.delete(id);
     this.threadBody.delete(id);
+    this.threadToolTokens.delete(id);
     this.threadCompact.delete(id);
+    this.threadSubagentLimit.delete(id);
     this._runThreadCleanups(id);
     return true;
   }

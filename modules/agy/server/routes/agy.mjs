@@ -806,7 +806,7 @@ export function registerAgyRoutes(router, { identify }) {
         const isVideo = THUMB_VIDEO_EXT.has(ext);
         let thumb = null;
         if (THUMB_EXT.has(ext) || isVideo || LIST_THUMB_EXT.has(ext)) {
-          try { thumb = await imageThumb(file, st, isVideo, THUMB_TIERS[thumbTier]); } catch {}
+          try { thumb = await imageThumb(file, st, isVideo, THUMB_TIERS[thumbTier], res); } catch {}
         }
         if (res.destroyed) return;
         if (!thumb) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('no thumb'); return; }

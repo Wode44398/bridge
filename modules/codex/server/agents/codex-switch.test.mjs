@@ -85,6 +85,24 @@ function setup(t, answers = {}, ids = ['cx-a', 'cx-b']) {
 }
 const of = (res, type) => res.events.find((e) => e.type === type);
 
+test('原生工作流断点只在原账号续跑，手动切号或限额时不会只迁走主线程', async (t) => {
+  const { thread, chat, calls } = setup(t, { 'cx-b': limited });
+  accounts.updateAccount('local', { disabled: true });
+  accounts.setRouterSettings({ enabled: true, strategy: 'primary', seamless: true });
+  const id = thread('cx-b');
+  const mismatch = await chat(id, { workflowAccount: 'cx-a' });
+  assert.equal(mismatch.body.code, 'workflow-account');
+  assert.equal(calls.length, 0);
+  const result = await chat(id, { workflowAccount: 'cx-b' });
+  assert.equal(of(result, 'error')?.limit?.switched, false);
+  assert.deepEqual(calls.map(c => c.id), ['cx-b']);
+  assert.equal(threadAccount(id), 'cx-b');
+  const next = await chat(id, { workflowAccount: 'cx-b' });
+  assert.equal(next.body.code, 'workflow-account');
+  assert.equal(threadAccount(id), 'cx-b');
+  assert.equal(calls.length, 1);
+});
+
 test('号删了：下一条消息自动迁到当前账号接着跑，对话里说明，原来的记录留底', async (t) => {
   const { thread, chat, calls, ctx } = setup(t);
   const id = thread('cx-gone');

@@ -1,17 +1,17 @@
 <script>
-  // 模型与强度（锚在输入栏的模型按钮上）：上半截强度滑杆 + Fast，下半截按来源分组的模型列表。
-  //   号池那组排最前（多个号时标出这个模型在哪些号上有），模型中心按服务一组（标志 + 名字，成员看到的标「管理员共享」）；
+  // 模型与强度（锚在输入栏的模型按钮上）：上半截强度滑杆 + 速度档，下半截按来源分组的模型列表。
+  //   号池那组排最前，模型中心按服务一组（标志 + 名字，成员看到的标「管理员共享」）；
   //   每组默认模型排第一，一组超过 8 个只露前 6 个，余下收成一行点开；条目多时出现搜索（型号、服务名都能搜）；
   //   右边是上下文大小（猜的带 ≈）；↑↓ 挪、Enter 选。选了模型弹层不关：滑杆的档点当场挪到新模型的档位上，接着就能拨强度。
   import { tick } from 'svelte';
   import { t } from '../../lib/i18n.js';
-  import { codex, modelGroups, selectModel, isAdmin, loadModels } from '../../lib/codex/store.svelte.js';
+  import { codex, modelGroups, selectModel, isAdmin, loadModels, loadPool } from '../../lib/codex/store.svelte.js';
   import { cxPop, closePop } from '../../lib/codex/ui.svelte.js';
   import { anim, EASE, reduced } from '../../lib/codex/motion.js';
   import { haptic } from '../../lib/codex/feedback.js';
-  import { accLabel, visibleCodexAccounts } from '../../lib/codex/settings-logic.js';
+  import { visibleCodexAccounts } from '../../lib/codex/settings-logic.js';
   import { openSettingsFromChat, canOpenSettingsFromChat } from '../../lib/settingsNav.svelte.js';
-  import { fmtCtx, needSearch, pickerGroups, accountsText, brandOfModel, groupBrand } from '../../lib/codex/picker/format.js';
+  import { fmtCtx, needSearch, pickerGroups, brandOfModel, groupBrand } from '../../lib/codex/picker/format.js';
   import BrandLogo from '../modelhub/BrandLogo.svelte';
   import Popover from './Popover.svelte';
   import EffortSlider from './EffortSlider.svelte';
@@ -42,6 +42,8 @@
   // 顺带重拉一次目录：本机模型加载 / 卸载只翻 loaded，总线 codex.models 只在号池目录变时才推（拉失败留着上一份）
   $effect(() => {
     if (!open) return;
+    // 冷却到期不一定有事件，重新确认智能分派此刻能用的账号。
+    loadPool();
     loadModels();
     q = '';
     kb = -1;
@@ -155,7 +157,6 @@
             <span class="tag">{tagOf(g)}</span>
           </div>
           {#each g.shown as m, i (m.id)}
-            {@const where = g.key === 'pool' ? accountsText(m.accounts, poolAccounts, accLabel) : localState(m)}
             <button
               type="button"
               class="pk-row"
@@ -170,7 +171,7 @@
               {#if mixed(g)}
                 <span class="mbrand">{#if brandOfModel(m.name, m.id)}<BrandLogo logo={brandOfModel(m.name, m.id)} name={m.name} size={13} plain />{/if}</span>
               {/if}
-              <span class="nm">{m.name}{#if where}<em>{where}</em>{/if}</span>
+              <span class="nm">{m.name}{#if m.local}<em>{localState(m)}</em>{/if}</span>
               <span class="ctx">{fmtCtx(m.ctx, m.ctxGuess)}</span>
               <Icon name="check" class="ck" />
             </button>

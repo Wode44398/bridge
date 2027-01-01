@@ -203,7 +203,8 @@ export default {
   '无法连接服务器': 'Can’t reach the server',
 
   // —— 更新推送 / 版本行（lib/appUpdate.js）——
-  'The Bridge · 新版本已就绪': 'The Bridge · Update ready',
-  'v{version} 已下载完成。点击打开，然后在「设置 › 关于」中安装。': 'v{version} has finished downloading. Tap to open, then install it from Settings → About.',
+  '新版本 {v}': 'Version {v} is available',
+  '下载后安装': 'Installs when ready',
+  '稍后': 'Later',
   'The Bridge · v{name}（{code}）': 'The Bridge · v{name} ({code})',
 };

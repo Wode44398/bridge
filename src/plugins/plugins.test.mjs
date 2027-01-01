@@ -89,7 +89,9 @@ test('zip 安装（包外多套一层目录也认）→ 覆盖安装换新代码
   const tar = process.platform === 'win32' ? 'C:\\Windows\\System32\\tar.exe' : 'bsdtar';
   execFileSync(tar, ['-a', '-cf', zip, '-C', build, 'zipped-main']);
   const { readFileSync } = await import('node:fs');
-  const p = await installFromArchive(k, readFileSync(zip));
+  await assert.rejects(() => installFromArchive(k, readFileSync(zip), { expect: { kind: 'page' } }), /类型不一致/);
+  assert.equal(existsSync(path.join(INSTALLED_PLUGINS_DIR, 'zipped')), false);
+  const p = await installFromArchive(k, readFileSync(zip), { expect: { kind: 'server' } });
   assert.equal(p.source, 'installed');
   assert.equal(p.status, 'active', p.error || '');
   assert.equal(k.service('zipped'), 'v1');

@@ -16,6 +16,86 @@ const tmpHome = () => {
 };
 const writeJson = (file, obj) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(obj)); };
 
+const origin = 'https://device.example';
+const device = { deviceId: 'd-example', owner: 'admin', name: 'PC', token: 'sample-only' };
+const wrap = s => Buffer.from('wrapped:' + s);
+const unwrap = b => b.toString().slice(8);
+const devicePath = home => path.join(home, 'config', 'device.json');
+
+test('设备登记：系统存储不可用、弱后端、异常和原样返回都只驻留内存', t => {
+  for (const encrypt of [
+    link.deviceCodec({ isEncryptionAvailable: () => false }).encrypt,
+    link.deviceCodec({ isEncryptionAvailable: () => true, getSelectedStorageBackend: () => 'basic_text', encryptString: wrap }).encrypt,
+    () => { throw new Error('unavailable'); }, s => Buffer.from(s), () => Buffer.alloc(0), undefined,
+  ]) {
+    const home = tmpHome();
+    t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+    assert.equal(link.writeDevice(home, origin, device, encrypt), false);
+    assert.equal(fs.existsSync(devicePath(home)), false);
+    assert.deepEqual(link.readDevice(home, origin), device);
+    assert.equal(link.readDeviceId(home, origin), device.deviceId);
+    assert.equal(link.readDevice(home, origin + ':123'), null);
+    assert.equal(link.readDevice(home + '-other', origin), null);
+    assert.equal(link.forgetDevice(home, origin), true);
+    assert.equal(link.readDevice(home, origin), null);
+  }
+});
+
+test('重新登记覆盖过期记录，系统密钥恢复后可安全保存，其他服务端不变', t => {
+  const home = tmpHome();
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const other = 'https://other.example';
+  const codec = link.deviceCodec({ isEncryptionAvailable: () => true, encryptString: wrap, decryptString: unwrap });
+  link.writeDevice(home, other, device, codec.encrypt);
+  link.writeDevice(home, origin, device, codec.encrypt);
+  const fresh = { ...device, token: 'fresh' };
+  assert.equal(link.writeDevice(home, origin, fresh, null), false);
+  assert.deepEqual(Object.keys(link.loadJson(devicePath(home))), [other]);
+  assert.deepEqual(link.readDevice(home, other, codec.decrypt), device);
+  assert.deepEqual(link.readDevice(home, origin, codec.decrypt), fresh);
+  assert.equal(link.writeDevice(home, origin, device, codec.encrypt), true);
+  assert.deepEqual(link.readDevice(home, origin, codec.decrypt), device);
+  assert.equal(link.readDevice(home, origin, link.deviceCodec({ isEncryptionAvailable: () => false }).decrypt), null);
+});
+
+test('无法替换旧文件时新登记仍生效，报告磁盘错误', t => {
+  const home = tmpHome();
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  link.writeDevice(home, origin, device, wrap);
+  fs.mkdirSync(devicePath(home) + '.tmp');
+  let warnings = 0;
+  for (const encrypt of [null, wrap]) {
+    const fresh = { ...device, token: 'new-' + warnings };
+    assert.equal(link.writeDevice(home, origin, fresh, encrypt, () => warnings++), false);
+    assert.deepEqual(link.readDevice(home, origin, unwrap), fresh);
+  }
+  assert.equal(warnings, 2);
+  fs.rmdirSync(devicePath(home) + '.tmp');
+  link.forgetDevice(home, origin);
+});
+
+test('迁移旧记录：明文和曾被标为加密的原始字节，保留其他密文，重复启动不重写', t => {
+  for (const encrypt of [wrap, null]) {
+    const home = tmpHome();
+    t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+    const file = devicePath(home);
+    const second = 'https://second.example';
+    const legacy = Buffer.alloc(32, 5).toString('base64url');
+    const opaque = { ...device, token: Buffer.alloc(70, 3).toString('base64'), enc: true };
+    writeJson(file, { [origin]: { ...device, enc: false }, [second]: { ...device, token: Buffer.from(legacy).toString('base64'), enc: true }, opaque });
+    link.migrateDevices(home, encrypt);
+    const snapshot = link.loadJson(file);
+    assert.deepEqual(snapshot.opaque, opaque);
+    assert.equal(Object.keys(snapshot).length, encrypt ? 3 : 1);
+    assert.equal(link.readDevice(home, origin, unwrap).token, device.token);
+    assert.equal(link.readDevice(home, second, unwrap).token, legacy);
+    link.migrateDevices(home, encrypt);
+    assert.deepEqual(link.loadJson(file), snapshot);
+    link.forgetDevice(home, origin);
+    link.forgetDevice(home, second);
+  }
+});
+
 test('地址：只留 origin；公网必须 https，本机 / 局域网可以 http', () => {
   assert.equal(link.normalizeOrigin('https://bridge.example.com/app?x=1'), 'https://bridge.example.com');
   assert.equal(link.normalizeOrigin(' http://127.0.0.1:8787/ '), 'http://127.0.0.1:8787');

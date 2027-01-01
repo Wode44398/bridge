@@ -9,6 +9,8 @@
 //   · id 先到先得、绑 GitHub 账号，保留名不给占；不许 replaces（不能接管 bridge 自带入口，防冒充）。
 // 只标不拦的「能力」（caps）给安装者看：运行外部程序、访问网络、读写文件、读环境变量、引用 bridge 内部模块。
 
+import { posix } from 'node:path';
+
 export const RULES_VERSION = 1;
 export const LIMITS = Object.freeze({ files: 300, fileBytes: 2 * 1024 * 1024, totalBytes: 8 * 1024 * 1024, pathLen: 200 });
 export const ALLOWED_EXT = Object.freeze(['mjs', 'js', 'cjs', 'json', 'md', 'txt', 'html', 'css', 'svg', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'ico', 'woff', 'woff2', 'ttf', 'otf']);
@@ -148,6 +150,34 @@ function scanServerFile(file, src, errors, capHits) {
   }
 }
 
+// web/ 中独立的浏览器资源仍然不参与服务端规则。沿本地字面量导入补齐共享模块，
+// 遍历集合时加入的依赖也会被扫描，同一个模块最多一次（包括循环引用）。
+function scanServerModules(files, entry, errors, capHits) {
+  const modules = new Map();
+  const todo = new Set();
+  for (const f of files) {
+    const p = String(f.path || '');
+    if (!CODE_EXT.has(extOf(p))) continue;
+    modules.set(lower(p), f);
+    if (!p.startsWith('web/') || p === entry) todo.add(f);
+  }
+  for (const f of todo) {
+    const src = text(f.data);
+    scanServerFile(f.path, src, errors, capHits);
+    const imports = /(?:\bfrom\s*|\bimport\s*|\b(?:import|require)\s*\(\s*)(['"\x60])(\.{1,2}\/[^'"\x60\r\n]+)\1/g;
+    for (const hit of src.matchAll(imports)) {
+      const rel = hit[2].split(/[?#]/)[0];
+      let target;
+      try { target = posix.join(posix.dirname(f.path), decodeURIComponent(rel)); }
+      catch { target = posix.join(posix.dirname(f.path), rel); }
+      for (const suffix of ['', '.js', '.mjs', '.cjs', '/index.js', '/index.mjs', '/index.cjs']) {
+        const dep = modules.get(lower(target + suffix));
+        if (dep) { todo.add(dep); break; }
+      }
+    }
+  }
+}
+
 function declaresPage(m) {
   const ui = isObj(m.ui) ? m.ui : {};
   return (Array.isArray(ui.apps) && ui.apps.some((a) => isObj(a) && typeof a.page === 'string' && a.page))
@@ -244,18 +274,15 @@ export function checkSubmission({ id, files = [], author = '', ledger = {}, mode
     if (!byPath.has(e)) err('entry', `清单的 entry「${String(m.entry).slice(0, 80)}」不在插件里`);
     else if (!CODE_EXT.has(extOf(e))) err('entry', 'entry 须为 .mjs、.js 或 .cjs 文件');
     kind = 'server';
-  } else if (byPath.has('index.mjs')) kind = 'server';
+  } else if (seen.has('index.mjs')) {
+    kind = 'server';
+    if (!byPath.has('index.mjs')) err('entry', '默认入口须使用小写文件名 index.mjs，以便在不同系统上保持一致。');
+  }
   if (kind === 'page' && !declaresPage(m)) err('entry', '不含服务端代码的插件须至少声明一个页面（ui.apps、ui.panel 或 ui.settings）');
 
   // ── 服务端代码扫描 ──
   const capHits = {};
-  if (kind === 'server') {
-    for (const f of files) {
-      const p = String(f.path || '');
-      if (!CODE_EXT.has(extOf(p)) || p.startsWith('web/')) continue;
-      scanServerFile(p, text(f.data), errors, capHits);
-    }
-  }
+  if (kind === 'server') scanServerModules(files, String(m.entry || 'index.mjs').replace(/^\.\//, ''), errors, capHits);
   const caps = CAPS.filter((c) => capHits[c]);
 
   // ── 归属与名字 ──

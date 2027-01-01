@@ -8,6 +8,7 @@
 //   edit     编辑了文件：{ files:[{ path, type, a, d, diff }], status }
 //   web      搜索了网页：{ query }
 //   tool     bridge 工具 / 动态工具：{ ns, tool, args, status, ok, text, ms, images }
+//   media    尚未归入工具行的实时媒体（工具与独立行共用 media 数组）
 //   mcp      MCP 工具：{ server, tool, status, err }
 //   agent    子智能体：新版 { act:'started'|'interacted'|'interrupted'|'completed', threads, paths, ids }（一条活动，没有 status）；
 //            老版协作工具 { tool, prompt, status, threads }
@@ -26,6 +27,7 @@ import { relayItems, reportsForTurns, sentItem } from '../collab/relayCore.js';
 import { voiceMsOfName } from './voice/level.js';
 import { askReplyOf } from './ask-reply.js';
 import { continueOf, FAILED_TAIL } from './continue.js';
+import { applyMedia, mediaKindOf, reconcileMedia } from './thread/media.js';
 
 let seq = 0;
 const key = () => 'k' + (++seq).toString(36) + Math.random().toString(36).slice(2, 6);
@@ -220,6 +222,13 @@ function agentActivity(turn, tool) {
   if (known) return known;
   const act = tool.activity || 'started', id = tool.agentThreadId || '', path = tool.agentPath || '';
   const prev = lastRow(turn);
+  if (tool.batchCall && Number.isInteger(tool.batchIndex)) {
+    const row = { kind:'agent', id:tool.id, ids:[tool.id], act, threads:[id], paths:[path], batchCall:tool.batchCall, batchIndex:tool.batchIndex };
+    const at = turn.rows.findIndex(r => r.batchCall === tool.batchCall && r.batchIndex > tool.batchIndex);
+    if (at < 0) turn.rows.push(row);
+    else turn.rows.splice(at, 0, row);
+    return row;
+  }
   if (act === 'interacted' && prev?.kind === 'agent' && prev.act === act) {
     prev.ids.push(tool.id);
     if (!prev.threads.includes(id)) { prev.threads.push(id); prev.paths.push(path); }
@@ -262,11 +271,13 @@ export function applyTool(turn, tool) {
     case 'dynamic_tool': {
       const ok = typeof tool.success === 'boolean' ? tool.success : null;
       const st = cmdStatus(tool.status);
-      return upsert(turn, {
+      const row = upsert(turn, {
         kind: 'tool', id: tool.id, ns: tool.namespace || '', tool: tool.tool || '',
         args: tool.args || null, status: ok === false && st !== 'run' ? 'fail' : st, ok,
         text: tool.text || '', ms: Number.isFinite(tool.durationMs) ? tool.durationMs : null, images: tool.images || 0,
       });
+      reconcileMedia(turn, row);
+      return row;
     }
     case 'subagent':
       return agentActivity(turn, tool);
@@ -503,6 +514,12 @@ export function applyEvent(turn, ev) {
       out.haptic = `tick:tool:${t.id || ''}:${t.status || ''}`;
       return out;
     }
+    case 'gen_media_start':
+    case 'gen_media_progress':
+    case 'gen_media':
+    case 'gen_media_error':
+      out.row = applyMedia(turn, ev);
+      return out;
     case 'command-output': {
       const row = turn.rows.find((r) => r.id === ev.itemId && r.kind === 'cmd');
       if (row) row.out = (row.out || '') + (ev.delta || '');
@@ -658,6 +675,10 @@ export function finishTurn(turn, ev) {
   }
   if (ev.type !== 'done') dropCompacting(turn);
   for (const r of turn.rows) {
+    if (r.media?.some((s) => s.status === 'generating')) {
+      r.media = r.media.filter((s) => s.status !== 'generating');
+      if (!r.media.length) r.status = 'stop';
+    }
     if (r.status === 'run' || r.status === 'wait') r.status = ev.type === 'done' ? 'ok' : 'stop';
     if (r.states) for (const k of Object.keys(r.states)) if (r.states[k] === 'run') r.states[k] = r.status;
   }
@@ -907,6 +928,13 @@ export function turnFromHistory(t) {
       continue;
     }
     if (item.type === 'plan') { flushFinalsToMid(); turn.planText = item.text || ''; continue; }
+    if (item.type === 'dynamicToolCall' && item.agents?.length) {
+      for (const agent of item.agents) agentActivity(turn, {
+        id: item.id + ':' + agent.id, batchCall: item.id, batchIndex: agent.order, activity: agent.again ? 'interacted' : 'started',
+        agentThreadId: agent.id, agentPath: agent.path,
+      });
+      continue;
+    }
     const tool = toolFromItem(item);
     if (tool) {
       if (!background(tool)) flushFinalsToMid();
@@ -919,7 +947,9 @@ export function turnFromHistory(t) {
   turn.status = st === 'interrupted' ? 'stopped' : st === 'failed' ? 'error' : st === 'inProgress' ? 'exec' : 'done';
   if (st === 'failed' && t.error) turn.error = { message: String(t.error.message || ''), limit: limitOf(t.error.codexErrorInfo), status: '' };
   if (!sawUser) turn.adopted = true;
-  for (const r of turn.rows) if (r.status === 'run' && st !== 'inProgress') r.status = 'ok';
+  for (const r of turn.rows) if (r.status === 'run' && st !== 'inProgress') {
+    r.status = mediaKindOf(r) && (st === 'interrupted' || st === 'failed') ? 'stop' : 'ok';
+  }
   return turn;
 }
 

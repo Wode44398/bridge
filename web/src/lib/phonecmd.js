@@ -21,10 +21,12 @@ async function pullToPc(rel, name) {
   const reader = resp.body.getReader();
   const id = 'pf' + Math.random().toString(36).slice(2, 12);
   const CHUNK = 4 * 1024 * 1024;
-  let buf = [], bufBytes = 0, total = 0, fin = null;
+  let buf = [], bufBytes = 0, total = 0, sent = 0, fin = null;
   const flush = async (last) => {
     const blob = new Blob(buf); buf = []; bufBytes = 0;
-    const r = await api.post(`/api/upload-chunk?id=${id}&last=${last ? 1 : 0}&name=${encodeURIComponent(name)}`, blob);
+    // at=本段起点、末段 size=总长：断线重放不会把已收的字节再追加一遍（见服务端 runtime/append-part.mjs）
+    const r = await api.post(`/api/upload-chunk?id=${id}&last=${last ? 1 : 0}&at=${sent}${last ? `&size=${sent + blob.size}` : ''}&name=${encodeURIComponent(name)}`, blob);
+    sent += blob.size;
     if (last) fin = r;
   };
   for (;;) {
@@ -38,7 +40,7 @@ async function pullToPc(rel, name) {
   return { path: fin.path, name: fin.name, size: total };
 }
 
-export async function runPhoneCmd(ev) {
+export async function runPhoneCmd(ev, client = '') {
   const { cmdId, op, args = {} } = ev || {};
   if (!cmdId) return;
   let result = null, ok = true, error = '';
@@ -91,5 +93,5 @@ export async function runPhoneCmd(ev) {
       throw new Error('未知操作：' + op);   // i18n-ignore 回传给 agent 的工具结果（AI 读）
     }
   } catch (e) { ok = false; error = String(e?.message ?? e); }
-  try { await api.post('/api/phone-result', { cmdId, ok, result, error }); } catch {}
+  try { await api.post('/api/phone-result', { cmdId, ok, result, error, ...(client ? { client } : {}) }); } catch {}
 }

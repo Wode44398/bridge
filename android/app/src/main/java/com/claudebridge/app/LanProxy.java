@@ -62,8 +62,7 @@ final class LanProxy {
     WebResourceResponse serve(WebResourceRequest req, Uri uri) {
         String lan = sp.getString("bridge-server-lan", "");
         if (lan == null || (lan = lan.trim().replaceAll("/+$", "")).isEmpty()) return fail(502, "no lan");
-        Uri lu = Uri.parse(lan);
-        if (!"http".equalsIgnoreCase(lu.getScheme()) && !"https".equalsIgnoreCase(lu.getScheme())) return fail(502, "bad lan");
+        if (!LanOrigin.allowed(lan)) return fail(502, "bad lan");
 
         String path = uri.getEncodedPath();
         if (path == null) return fail(404, "not found");
@@ -77,7 +76,8 @@ final class LanProxy {
             c = (HttpURLConnection) new URL(target).openConnection();
             c.setConnectTimeout(CONNECT_TIMEOUT_MS);
             c.setReadTimeout(READ_TIMEOUT_MS);
-            c.setInstanceFollowRedirects(true);
+            // 目标只授权给当前线路，重定向交给下方的 502 回退，不跟到别的源。
+            c.setInstanceFollowRedirects(false);
             c.setUseCaches(false);
             String method = req.getMethod();
             c.setRequestMethod("HEAD".equalsIgnoreCase(method) ? "HEAD" : "GET");

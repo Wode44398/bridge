@@ -4,8 +4,8 @@
 // 'default' / 'standard' 当 Standard。线程元数据与 session 事件里记的一律是这里的规整值（生效的档）。
 //
 // 两条通道各自落地：
-//   · ChatGPT 号池：订阅只给 Fast，App Server 的 turn/start 认 serviceTier 'priority'——生效档是 fast 就给 priority；
-//   · 模型中心：App Server 不认 ultrafast，统一走型号名后缀：交给 App Server 的型号写成「<标签>/<型号>@<档>」
+//   · ChatGPT 号池：按实际账号和型号的目录选择，Fast 发 priority，Ultrafast 发 ultrafast。
+//   · 模型中心：由网关处理速度档，交给 App Server 的型号写成「<标签>/<型号>@<档>」
 //     （hub/catalog.mjs 给这些名字登记了隐藏别名条目），内部接口（hub/router.mjs）把它换成「<型号>@<档>」转给网关，
 //     网关（src/runtime/model-hub/pro-mode.mjs）去掉后缀、带上 service_tier。
 
@@ -17,6 +17,16 @@ export function normSpeed(v) {
   if (v === 'fast' || v === 'priority') return 'fast';
   if (v === 'ultrafast') return 'ultrafast';
   return null;
+}
+
+/** App Server 的请求值与目录 id 一致。标准速度由 turn/start 显式覆盖。 */
+export function serviceTierOf(speed) {
+  const tier = normSpeed(speed);
+  return tier === 'fast' ? 'priority' : tier;
+}
+
+export function poolSpeeds(serviceTiers) {
+  return SPEEDS.filter(speed => serviceTiers?.some(t => t.id === serviceTierOf(speed)));
 }
 
 /** 型号规格里的 speeds 规整成 ['fast'] / ['fast','ultrafast'] / []（只认这两个值、按固定顺序）。 */

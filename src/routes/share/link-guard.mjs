@@ -1,4 +1,4 @@
-// /s/ 直链的路径守卫：铸链与每次取件都过一遍。
+// /s/ 铸链与取件、/w/ 制作副本时逐项共用的路径守卫。
 //
 // /s/ 发的是原文件（不像 /w/ 拷一份进桶），是唯一不经鉴权就能拿到工作空间字节的路径，所以比工作空间读接口多三道：
 // ① 按真实路径（解开符号链接 / 目录联接 / 8.3 短名）复核仍在根内——字面 safeJoin 挡得住 ..，挡不住根里一个指向外面的链接；
@@ -23,29 +23,40 @@ const CONTENT_DIRS = new Set(['quickchat', 'workspaces', 'uploads', 'media']);
 const segsOf = (from, to) => path.relative(from, to).split(/[\\/]+/).filter(Boolean);
 
 // 目标落在沙箱身份的系统目录里、又不在内容区 → 不许公开。内容区里再套一层 .bridge 也不许。
-function sysBlocked(sysDir, realRoot, target) {
-  const sys = fold(realOr(sysDir));
-  if (withinRoot(sys, fold(target))) {
-    const segs = segsOf(sys, fold(target));
-    return segs.length < 2 || !CONTENT_DIRS.has(norm(segs[0])) || segs.slice(1).some(sysSeg);
+function sysBlocked(sys, realRoot, target, isDir) {
+  if (withinRoot(sys, target)) {
+    const segs = segsOf(sys, target);
+    return segs.length < (isDir ? 1 : 2) || !CONTENT_DIRS.has(norm(segs[0])) || segs.slice(1).some(sysSeg);
   }
   return segsOf(realRoot, target).some(sysSeg);
 }
 
 // root + rel → { abs, real, st } 或 { status, error }。sysDir = 沙箱身份的 dataDir（要护 .bridge），主机身份不传。
 export function resolveShareFile(root, rel, { sysDir = '' } = {}) {
-  const abs = safeJoin(root, String(rel || ''));
-  if (!abs || abs === path.resolve(root)) return { status: 403, error: 'forbidden' };
-  let target;
-  try { target = real(abs); } catch { return { status: 404, error: 'not found' }; }
-  const realRoot = realOr(root);
-  if (!withinRoot(fold(realRoot), fold(target))) return { status: 403, error: '路径经链接指向工作空间以外的位置' };
+  return shareSourceGuard(root, sysDir)(safeJoin(root, String(rel || '')));
+}
+
+// 同一次批量分享固定授权根，每一项（包括子目录）单独解析真实落点。
+export function shareSourceGuard(root, sysDir = '') {
+  const realRoot = fold(realOr(root));
   const dataRoot = fold(realOr(ROOT));
-  if (fold(path.dirname(target)) === dataRoot || withinRoot(path.join(dataRoot, 'secrets'), fold(target))) {
-    return { status: 403, error: 'Bridge 数据文件不可公开分享' };
-  }
-  if (sysDir && sysBlocked(sysDir, realRoot, target)) return { status: 403, error: '系统目录 .bridge 中的文件不可公开分享' };
-  let st;
-  try { st = statSync(target); } catch { return { status: 404, error: 'not found' }; }
-  return { abs, real: target, st };
+  const sys = sysDir && fold(realOr(sysDir));
+  return (abs) => {
+    if (!abs || abs === path.resolve(root)) return { status: 403, error: 'forbidden' };
+    let target;
+    try { target = real(abs); } catch { return { status: 404, error: 'not found' }; }
+    const resolved = fold(target);
+    if (resolved === realRoot || !withinRoot(realRoot, resolved)) return { status: 403, error: '路径经链接指向工作空间以外的位置' };
+    let st;
+    try { st = statSync(target); } catch { return { status: 404, error: 'not found' }; }
+    if (!st.isFile() && !st.isDirectory()) return { status: 403, error: '仅可分享普通文件和文件夹' };
+    if (st.isDirectory() && withinRoot(resolved, dataRoot)) {
+      return { status: 403, error: '所选文件夹包含 Bridge 数据目录，无法公开分享。请选择其中的内容分享。' };
+    }
+    if ((st.isFile() && path.dirname(resolved) === dataRoot) || withinRoot(path.join(dataRoot, 'secrets'), resolved)) {
+      return { status: 403, error: 'Bridge 数据文件不可公开分享' };
+    }
+    if (sys && sysBlocked(sys, realRoot, resolved, st.isDirectory())) return { status: 403, error: '系统目录 .bridge 中的文件不可公开分享' };
+    return { abs, real: target, st };
+  };
 }

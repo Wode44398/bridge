@@ -5,7 +5,15 @@ import { interruptFor, waitForStep, withQueueItem } from './queue-delivery.mjs';
 // 会让 Codex 开跑的操作（排队、压缩、审查、目标）走和发消息同一道闸：号的准入、额度、成员并发；开跑前登记线程主人，
 // 那一轮由认领者（agents/codex/adopt.mjs）接住。
 
-import { markAgentCalls } from '../ext-agents/ledger.mjs';
+import { extAgentsOf, markAgentCalls } from '../ext-agents/ledger.mjs';
+import { agentEnabled } from '@bridge/core/runtime/agent-status.mjs';
+import { pendingFor } from '@bridge/core/runtime/questions.mjs';
+import { beginCompact, compactStarting } from '../context/starting.mjs';
+import { cacheEstimate } from '../context/cache.mjs';
+import { cancelIdleCompact } from '../context/idle.mjs';
+import { displayToolCall } from '../tools/updates.mjs';
+import { checkToolUpdate, applyToolUpdate } from './tool-update.mjs';
+import { rewriteForkItems } from './fork-images.mjs';
 import { filterAttachmentPaths } from '@bridge/core/runtime/attachment-guard.mjs';
 import { boxed } from '@bridge/core/runtime/member-box.mjs';
 import { followupContent, imageAttachments, inputText, unpackQueued } from '../agents/codex/followup.mjs';
@@ -16,9 +24,10 @@ import { chatWorkspace, PROJECTLESS } from '../projectless.mjs';
 import * as codexProjects from '../codex-projects.mjs';
 import * as pool from '../pool/index.mjs';
 import { poolSettings, listAccounts } from '../pool/accounts.mjs';
+import { cooling } from '../pool/limits.mjs';
 import { reachable } from '../pool/router.mjs';
-import { migrateThread, migrationSettled } from '../pool/migrate.mjs';
-import { messageOf } from '../runtime/client.mjs';
+import { migrateThread, migrating, migrationSettled } from '../pool/migrate.mjs';
+import { isMethodNotFound, messageOf } from '../runtime/client.mjs';
 import { ownsThread, threadAccount, claimThread, setThreadAccount } from '../ownership.mjs';
 import { threadSetup, threadPolicy } from '../agents/codex/thread-setup.mjs';
 import { paysSelfAt, placeTurn, reachWhy, refuseSeat, settleHub, staysPut, turnSeat } from '../member/place.mjs';
@@ -28,7 +37,8 @@ import { codexEfforts } from '../hub/catalog.mjs';
 import { cachedModels, clampTurn } from '../models/catalog.mjs';
 import { normSpeed } from '../models/speed.mjs';
 import { CODEX_MODEL_DEFAULT } from '@bridge/core/config/capabilities.mjs';
-import { moveTo, relocation } from '../agents/codex/switch.mjs';
+import { isEntering, moveTo, relocation } from '../agents/codex/switch.mjs';
+import { cancelRecovery } from '../recovery/state.mjs';
 import {
   rememberOwner, installAdopter, notePass, dropPass, reserveRun, reservedRuns, noteUserQueued, hasUserQueued, forgetUserQueuedById, forgetUserQueued,
 } from '../agents/codex/adopt.mjs';
@@ -133,10 +143,11 @@ function admitRun(ctx, t) {
   if (limit && !here && getLiveGens(codexGenKey(ctx.key)).length + reservedRuns(ctx.key, t.sessionId) >= limit) throw err(409, '同时进行的 Codex 任务已达上限，请等其中一个完成', 'per-key');
   // 这个会话空着：这一下就会开跑，先占名额（认领开出 gen 时还回来）
   if (!here) reserveRun(ctx.key, t.sessionId);
+  if (!here) cancelRecovery(ctx, t.sessionId);
   if (billTo) { try { noteTurnStart(billTo); } catch {} notePass(t.sessionId); }
   const policy = threadPolicy(ctx, t.meta);
   installAdopter(t.server);
-  rememberOwner(t.sessionId, { ctx, histDir: ctx.codexHist, project: t.project, cwd: t.cwd, approvalPolicy: policy.approvalPolicy, sandbox: policy.sandbox, accountId: t.accountId, home: t.home, seat });
+  rememberOwner(t.sessionId, { ctx, histDir: ctx.codexHist, project: t.project, cwd: t.cwd, approvalPolicy: policy.approvalPolicy, sandbox: policy.sandbox, accountId: t.accountId, home: t.home, seat, serverId: t.server.id });
 }
 
 // 先直接调；报「线程没加载」就载进来再调一次
@@ -165,7 +176,10 @@ export async function listTurns(ctx, { session, cursor = null, limit = 20, sort 
     threadId: t.sessionId, limit: clampInt(limit, 1, 50, 20), itemsView: 'full',
     sortDirection: sort === 'asc' ? 'asc' : 'desc', ...(cursor ? { cursor: String(cursor) } : {}),
   });
-  markAgentCalls(ctx, (r?.data || []).flatMap((turn) => turn.items || []));
+  for (const turn of r?.data || []) {
+    if (Array.isArray(turn.items)) turn.items = await historyItems(ctx, t, turn.items);
+  }
+  markAgentCalls(ctx, (r?.data || []).flatMap((turn) => turn.items || []), t.sessionId);
   for (const turn of r?.data || []) {
     for (const item of turn.items || []) {
       if (item.type === 'userMessage' && item.content?.some(c => c.type === 'image')) item.content = unpackQueued(item.content);
@@ -176,12 +190,19 @@ export async function listTurns(ctx, { session, cursor = null, limit = 20, sort 
   return { turns: r?.data || [], nextCursor: r?.nextCursor || null, backwardsCursor: r?.backwardsCursor || null };
 }
 
+function historyItems(ctx, t, items) {
+  return rewriteForkItems(ctx, t, items.map(item => item?.type === 'dynamicToolCall' ? displayToolCall(item) : item));
+}
+
 export async function listItems(ctx, { session, turnId = null, cursor = null, limit = 50 } = {}) {
   const t = threadOf(ctx, session);
   const r = await call(ctx, t, 'thread/items/list', {
     threadId: t.sessionId, limit: clampInt(limit, 1, 200, 50), ...(turnId ? { turnId: String(turnId) } : {}), ...(cursor ? { cursor } : {}),
   });
-  return { items: r?.data || [], nextCursor: r?.nextCursor || null };
+  const rows = r?.data || [];
+  const items = await historyItems(ctx, t, rows.map(row => row.item || row));
+  markAgentCalls(ctx, items, t.sessionId);
+  return { items: rows.map((row, i) => row.item ? { ...row, item: items[i] } : items[i]), nextCursor: r?.nextCursor || null };
 }
 
 // 带用户消息、又不是接在前一轮后面的（提问的答复、没跑成接着跑的：和前一轮是同一轮，侧车里也只有一条）
@@ -244,21 +265,40 @@ export async function fork(ctx, { session, turnId = null } = {}) {
   setup.onBound(id);
   t.server.loadedThreads.add(id);
   t.server.threadBody?.set(id, setup.preset?.key ?? null);
+  t.server.threadSubagentLimit?.set(id, setup.subagentLimit);
   t.server.threadCompact?.set(id, setup.compactLimit ?? null);
   // 分叉出来的线程也记下它实际的沙箱档：不记的话之后换档不会在 turn/start 上覆盖
   t.server.noteThreadSandbox?.(id, sandbox, r?.sandbox);
-  claimThread(ctx, id, t.accountId);
-  const parent = codexHist.loadConversation(t.sessionId, ctx.codexHist);
-  codexHist.ensureConversation(id, ctx.codexHist, {
+  return recordFork(ctx, t, { id, setup, policy, turnId });
+}
+
+function recordFork(ctx, t, { id, setup, policy, turnId, toolUpgradeKey, rewriteTurns }) {
+  const parent = codexHist.loadConversation(t.sessionId, ctx.codexHist, { home: null });
+  if (!parent || (!toolUpgradeKey && !claimThread(ctx, id, t.accountId))) throw err(409, '无法登记新会话，原会话已保留。');
+  const created = codexHist.ensureConversation(id, ctx.codexHist, {
     projectId: parent?.projectId, projectName: parent?.projectName, workspacePath: parent?.workspacePath,
-    titleHint: '分叉：' + (codexHist.listConversations(ctx.codexHist).find((c) => c.id === t.sessionId)?.title || ''),
-    accountId: t.accountId, tooling: t.meta.tooling, parentId: t.sessionId, forkedFromTurnId: turnId || null,
+    titleHint: (toolUpgradeKey ? '工具更新 · ' : '分叉：') + parent.title,
+    accountId: t.accountId, tooling: setup.tooling, parentId: t.sessionId, forkedFromTurnId: turnId || null,
     promptPreset: setup.preset?.record, promptBody: setup.preset?.body,
+    ...(toolUpgradeKey ? { pinAccount: t.meta.pinAccount, relayPermission: t.meta.relayPermission } : {}),
+    model: t.meta.model, effort: t.meta.effort, ultra: t.meta.ultra === true, serviceTier: t.meta.serviceTier,
+    sandbox: policy.sandbox, approvalPolicy: policy.approvalPolicy, ...saidDispatch(t),
   });
   // 整段分叉时把会话列表里的那几轮也带过去（只带到某一轮时历史以 thread/turns 为准）
-  if (!turnId && parent?.messages?.length) codexHist.copyTurns(t.sessionId, id, ctx.codexHist);
-  codexHist.updateThreadMeta(id, ctx.codexHist, { model: t.meta.model, effort: t.meta.effort, ultra: t.meta.ultra === true, serviceTier: t.meta.serviceTier, sandbox: policy.sandbox, approvalPolicy: policy.approvalPolicy, ...saidDispatch(t) });
+  if (!created || (!turnId && parent.messages?.length && !codexHist.copyTurns(t.sessionId, id, ctx.codexHist, rewriteTurns))
+    || (toolUpgradeKey && (!codexHist.hasForkHistory(t.sessionId, id, ctx.codexHist) || !claimThread(ctx, id, t.accountId, toolUpgradeKey)))) {
+    if (created && toolUpgradeKey) codexHist.removeConversation(id, ctx.codexHist);
+    throw err(502, '无法保存分支记录，原会话已保留。', 'fork-save');
+  }
   return { sessionId: id, parentId: t.sessionId };
+}
+
+export async function toolsStatus(ctx, { session } = {}) {
+  return checkToolUpdate(ctx, threadOf(ctx, session, { use: true }));
+}
+
+export async function upgradeTools(ctx, { session } = {}) {
+  return applyToolUpdate(ctx, threadOf(ctx, session, { use: true }), recordFork);
 }
 
 // 历史停在哪一轮不知道有没有带着子智能体调用策略的要求：说过的一律当成还在，策略已关的话下一轮会再撤回一次
@@ -282,6 +322,7 @@ export async function revert(ctx, { session, beforeTurnId } = {}) {
     if (!cursor) break;
   }
   if (index < 0) throw err(404, '这个会话里没有这一轮');
+  cancelRecovery(ctx, t.sessionId);
   await call(ctx, t, 'thread/revert', { threadId: t.sessionId, beforeTurnId: String(beforeTurnId) }, 60_000);
   codexHist.truncateTurns(t.sessionId, ctx.codexHist, index);
   codexHist.updateThreadMeta(t.sessionId, ctx.codexHist, saidDispatch(t));
@@ -295,9 +336,51 @@ async function started(t, go) { try { return await go(); } catch (e) { dropPass(
 export async function compact(ctx, { session } = {}) {
   const t = await readyThread(ctx, session);
   idle(t, '压缩');
-  admitRun(ctx, t);
-  await started(t, async () => { await ensureLoaded(ctx, t); return t.server.request('thread/compact/start', { threadId: t.sessionId }, 30_000); });
+  cancelIdleCompact(ctx, t.sessionId);
+  await startCompact(ctx, t, true);
   return { ok: true };
+}
+
+async function startCompact(ctx, t, load) {
+  const id = t.sessionId;
+  if (migrating(id) || (threadAccount(id) || pool.LOCAL_ID) !== t.accountId) throw err(409, '此会话的账号已变更，请重试');
+  const claim = beginCompact(t.server, id);
+  try {
+    admitRun(ctx, t);
+    await started(t, async () => {
+      if (load) await ensureLoaded(ctx, t);
+      return t.server.request('thread/compact/start', { threadId: id }, 30_000);
+    });
+    claim.accepted();
+  } catch (e) { claim.release(); throw e; }
+}
+
+// 空闲维护只用原账号和仍载入的线程，不为压缩启动进程、迁移或排队。后台命令检查会让出执行权，回来要再核一次。
+export async function compactIfIdle(entry, valid) {
+  const { ctx, sid, account } = entry;
+  if (ctx.kind !== 'admin' || !agentEnabled('codex') || !valid() || !ownsThread(ctx, sid) || threadAccount(sid) !== account || cooling(account)) return false;
+  const t = threadOf(ctx, sid);
+  const ready = () => valid() && agentEnabled('codex') && !migrating(sid) && !isEntering(sid) && !compactStarting(sid)
+    && !pendingFor(sid, ctx.key) && !extAgentsOf(ctx, sid).some(a => a.status === 'running')
+    && t.server.ready && !t.server.stopping && t.server.loadedThreads.has(sid) && !t.server.retired
+    && !running(t) && !held(t) && !hasUserQueued(sid) && !t.server.turns.has(sid)
+    && !t.server.runningThreads?.has(sid) && !t.server.loadingThreads?.has(sid)
+    && !getLiveGens(codexGenKey(ctx.key)).some(g => g.sessionId === sid)
+    && !cooling(account) && threadAccount(sid) === account && codexHist.stillIdle(sid, ctx.codexHist, entry);
+  if (!ready() || await t.server._threadBusy(sid) || !ready()) return false;
+  // 其他客户端也能排队或下达目标，不能只看本机的排队记录。
+  const q = await t.server.request('thread/queue/list', { threadId: sid, limit: 1 }, 10_000);
+  if (!Array.isArray(q?.data) || q.data.length || !ready()) return false;
+  try {
+    const r = await t.server.request('thread/goal/get', { threadId: sid }, 10_000);
+    if (r?.goal?.status === 'active') return false;
+  } catch (e) { if (!isMethodNotFound(e)) return false; }
+  if (!ready()) return false;
+  const active = threadOf(ctx, sid, { use: true });
+  if (active.server !== t.server || !ready()) return false;
+  if (account === HUB_ID && (!active.meta.model || cacheEstimate(ctx, active.meta.model).cacheDisabled)) return false;
+  await startCompact(ctx, active, false);
+  return true;
 }
 
 // 插话和排队绕过 /api/chat，必须在这里按当前身份和线程项目核验整批附件。
@@ -340,8 +423,11 @@ export async function steer(ctx, { session, text, clientId, attachments, expecte
   try {
     const g = findGenBySession(codexGenKey(ctx.key), t.sessionId);
     if (g && !g.done) {
-      if (human) g.userTouched = true;
+      if (human) { g.userTouched = true; g.recovery?.snapshot(); }
       genEmit(g, { type: 'steer', sessionId: t.sessionId, turnId: activeId, id: cid, text: inputText(input), attachments: imageAttachments(input) });
+      // 未打开过这个线程的设备不订阅它的流。只通知时间，不重发开跑事件或插话正文。
+      g.lastMessageAt = Date.now();
+      busPublish(ctx.key, { type: 'codex.activity', sessionId: t.sessionId, startedAt: g.startedAt, lastMessageAt: g.lastMessageAt });
     }
   } catch {}
   if (lost) giveBack(lost);
@@ -387,7 +473,7 @@ export async function rename(ctx, { session, name } = {}) {
 
 export async function archive(ctx, { session, archived = true } = {}) {
   const t = threadOf(ctx, session);
-  if (archived) idle(t, '归档');
+  if (archived) { idle(t, '归档'); cancelRecovery(ctx, t.sessionId); }
   try { await call(ctx, t, archived ? 'thread/archive' : 'thread/unarchive', { threadId: t.sessionId }); } catch (e) { if (!isNotLoaded(e)) throw e; }
   if (archived) t.server.loadedThreads.delete(t.sessionId);
   codexHist.setArchived(t.sessionId, ctx.codexHist, archived);
@@ -434,6 +520,8 @@ export async function queueAdd(ctx, { session, text, attachments, delivery, expe
   if (!input.length) throw err(400, '排队内容是空的');
   // 在跑的时候排进去，是这一轮结束后接着跑：同样算一轮，过同一道闸
   admitRun(ctx, t);
+  // queue/add 回执之前原生队列和本机记录都可能还是空的，此时已准入的消息优先。
+  cancelIdleCompact(ctx, t.sessionId);
   const r = await started(t, async () => { await ensureLoaded(ctx, t); return t.server.request('thread/queue/add', { threadId: t.sessionId, clientUserMessageId: randomUUID(), input }, 30_000); });
   if (human) { try { noteUserQueued(t.sessionId, inputText(input), submissionId(r?.queuedSubmission)); } catch {} }
   const id = submissionId(r?.queuedSubmission);
@@ -446,7 +534,7 @@ export async function queueAdd(ctx, { session, text, attachments, delivery, expe
     return { ok: true };
   }
   // 线程空着的时候排进去也不会自己开跑：直接开始。停在提问上的不算空着，答完那一轮跑完 Codex 自己接着发
-  if (!running(t) && !held(t)) { try { await t.server.request('thread/queue/start', { threadId: t.sessionId }, 30_000); } catch {} }
+  if (!running(t) && !held(t) && !compactStarting(t.sessionId)) { try { await t.server.request('thread/queue/start', { threadId: t.sessionId }, 30_000); } catch {} }
   if (r?.queuedSubmission) r.queuedSubmission.input = unpackQueued(r.queuedSubmission.input);
   return { ok: true, result: r || null };
 }
@@ -616,10 +704,8 @@ export function sideModel(ctx, meta, fromId, toId) {
   }
   const list = cachedModels(toId) || [];
   const def = list.find((m) => m.isDefault)?.model || CODEX_MODEL_DEFAULT;
-  const c = clampTurn(toId, { model: def, effort: meta.effort || undefined, serviceTier: null });
-  // 号池只有 Fast：Ultrafast 记成 Fast，开跑时再按型号夹
-  const tier = normSpeed(meta.serviceTier) ? 'fast' : null;
-  return { patch: { model: c.model, effort: c.effort || null, serviceTier: tier }, note: `模型换成这个号的默认模型 ${c.model}` };
+  const c = clampTurn(toId, { model: def, effort: meta.effort || undefined, serviceTier: meta.serviceTier });
+  return { patch: { model: c.model, effort: c.effort || null, serviceTier: normSpeed(c.serviceTier) }, note: `模型换成这个号的默认模型 ${c.model}` };
 }
 
 /**

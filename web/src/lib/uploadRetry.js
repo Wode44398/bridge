@@ -1,10 +1,10 @@
 // uploadBlob 分段上传的顺序超时重试策略（不增加并发，始终单段串行）：
-//   · 服务端 /api/upload-chunk 采用追加写（flags:'a'，无 offset 幂等键），因此中途某段超时或断网后
-//     绝不能用同一个 id 重发该段（否则易造成半段重复拼接、文件损坏）；
-//   · 正确做法是换新 id 从第 0 字节重传：≤32MB 单段文件（绝大多数截图/附件）无额外代价，
+//   · 服务端确认支持重放时，重发当前段（同一 id 和起点），末段回执丢失也不会多落一份。
+//   · 旧服务端按到达顺序追加，直接重放可能拼出重复内容，必须换新 id 从第 0 字节重传。
+//   · 旧协议重传成本：≤32MB 单段文件（绝大多数截图/附件）无额外代价，
 //     32–128MB 中等文件可完整重传，>128MB 仅首段失败重传，避免盲目重传数百 MB；
 //   · 每段超时至少按 50KB/s 给足且不少于 120 秒：手机弱网上行慢，再短会让本来传得完的附件反复超时；
-//   · 最后一段的请求体已经全部发出、却等来超时 / 408 / 504 时不重传：服务端多半已经落盘，
+//   · 旧协议最后一段的请求体已经全部发出、却等来超时 / 408 / 504 时不重传：服务端多半已经落盘，
 //     换新 id 再传一遍只会在 uploads 里多出一份重复文件。
 
 export const UPLOAD_CHUNK = 32 * 1024 * 1024;   // 远低于 Cloudflare 隧道 100MB 单请求上限
@@ -48,6 +48,7 @@ export async function uploadBlobSequential({
   timeout = 120_000,
   chunkSize = UPLOAD_CHUNK,
   maxRetries = DEFAULT_MAX_RETRIES,
+  replay = false,
   restartMaxBytes = RESTART_RETRY_MAX_BYTES,
   makeId = defaultUploadId,
   retryDelayMs = (retryNum) => (retryNum === 1 ? 600 : 1500),
@@ -57,9 +58,8 @@ export async function uploadBlobSequential({
   const total = Math.max(1, Number(blob?.size) || 0);
   const retries = Math.max(0, Math.floor(Number(maxRetries) || 0));
 
+  let id = makeId(), sent = 0;
   for (let attempt = 0; ; attempt += 1) {
-    const id = makeId();
-    let sent = 0;
     let result = null;
     let lastBodySent = false;
     try {
@@ -88,7 +88,12 @@ export async function uploadBlobSequential({
       if (retryable) onRetryableError?.(err);
       const canRestart = sent === 0 || blob.size <= restartMaxBytes;
       const maybeLanded = lastBodySent && isAmbiguousUploadError(err);
-      if (!retryable || !canRestart || maybeLanded || attempt >= retries) throw err;
+      if (!retryable || attempt >= retries) throw err;
+      if (!replay) {
+        if (!canRestart || maybeLanded) throw err;
+        id = makeId();
+        sent = 0;
+      }
       const waitMs = Math.max(0, Number(retryDelayMs(attempt + 1)) || 0);
       if (waitMs > 0) await sleep(waitMs);
     }

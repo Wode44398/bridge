@@ -583,7 +583,7 @@
   // —— 单 agent 模式（lib/state 的 rootScreen）：这一页就是根——没有「主页」行、左缘右滑不退页。
   // 侧栏底部是账户卡（claude.ai 左下角用户行同款），点开是设置 / 账户 / 关于与更新菜单；常规模式
   // 同一张卡，菜单换成主页 / 设置 / 工作空间 / 退出。
-  // 菜单在页面级只挂一份（中屏「常驻列 + 隐藏抽屉」会把侧栏内容渲染两遍），锚点取被点那颗按钮的位置。
+  // 菜单在页面级只挂一份（开合、换档途中侧栏会换一份实例，菜单不能跟着它走），锚点取被点那颗按钮的位置。
   const single = $derived(singleMode() || isPageWindow());
   let umAnchor = $state(null);
   function toggleUserMenu(e) { umAnchor = umAnchor ? null : e.currentTarget.getBoundingClientRect(); }
@@ -866,8 +866,8 @@
 </div>
 
 
-<!-- 窄屏：侧拉抽屉 + scrim（宽屏时常驻列已渲染在上方，这里不再出现） -->
-{#if !wide}
+<!-- 窄屏：侧拉抽屉 + scrim。侧列两档（含折叠屏展开）只用上方的常驻列：再挂一份看不见的侧栏，每次更新都要多算一遍 -->
+{#if !sideMode}
   <!-- 把手带着走的时候（pullDrawer）：位移 / 遮罩浓度逐帧跟 pull.x，过渡先关掉 -->
   <button class="scrim {ui.drawerOpen ? 'open' : ''}" class:pulling={pullDrawer} class:leaving={pullDrawer && pull.closing} aria-label={t('关闭侧栏')} onclick={closeDrawer}
     style:opacity={pullDrawer ? pull.x / drawerW : null} style:visibility={pullDrawer ? (pull.x > 0 ? 'visible' : 'hidden') : null}></button>
@@ -1002,13 +1002,20 @@
   /* 把手带着走：位移由内联样式逐帧给，过渡让开（两套插值并存会一顿一顿的）；露出来就带上投影 */
   .drawer.pulling, .drawer.open.pulling { transition: none; box-shadow: 0 0 40px rgba(0,0,0,.3); }
   .scrim.pulling, .scrim.open.pulling { transition: none; }
-  /* 侧栏整块看不见（data-unseen，lib/unseenMark.js）时停掉会话行的脉冲点：看不见的动画进不了合成线程，
-     会逼整页每帧跑主线程。只停 .d-dot：侧栏里别的动画停下后都不逐帧跑。
+  /* 侧栏整块看不见（data-unseen，lib/unseenMark.js）时停掉会话行的脉冲点、工作组的状态环和项目行的运行中计数图标：看不见的动画进不了合成线程，
+     会逼整页每帧跑主线程。侧栏里别的动画停下后都不逐帧跑。分段环（.sg）只停第二个动画（呼吸）：
+     第一个是一次性的淡入，停住的话侧栏露面时会补演一遍。
      状态类兜住开合途中：抽屉 .open / .pulling、常驻列外层 .open / .drag 一挂上就照常播（观察器回调晚一帧到），
      只有关着、且观察器确认整块移出视口 / 被裁到零时才停；重新露面从停下的相位接着播。
      属性是运行时挂的，编译器在模板里看不到，所以包 :global，否则整条规则被当成没用到删掉。 */
   .drawer:not(.pinned):not(.open):not(.pulling):global([data-unseen]) :global(.d-dot),
-  .sb-wrap:not(.open):not(.drag) > .drawer:global([data-unseen]) :global(.d-dot) { animation-play-state: paused; }
+  .drawer:not(.pinned):not(.open):not(.pulling):global([data-unseen]) :global(.mk .ring),
+  .drawer:not(.pinned):not(.open):not(.pulling):global([data-unseen]) :global(.co-sb .ct.run svg),
+  .sb-wrap:not(.open):not(.drag) > .drawer:global([data-unseen]) :global(.d-dot),
+  .sb-wrap:not(.open):not(.drag) > .drawer:global([data-unseen]) :global(.mk .ring),
+  .sb-wrap:not(.open):not(.drag) > .drawer:global([data-unseen]) :global(.co-sb .ct.run svg) { animation-play-state: paused; }
+  .drawer:not(.pinned):not(.open):not(.pulling):global([data-unseen]) :global(.mk .sg[data-tone='out']),
+  .sb-wrap:not(.open):not(.drag) > .drawer:global([data-unseen]) :global(.mk .sg[data-tone='out']) { animation-play-state: running, paused; }
   /* 退场中的遮罩不拦底下的正文：松手往回收的那一小段，以及关上后它自己淡出的那 .25s */
   .scrim.leaving, .scrim:not(.open):not(.pulling) { pointer-events: none; }
 

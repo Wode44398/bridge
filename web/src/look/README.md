@@ -153,7 +153,7 @@
 
 - `Tide`：用量曲线，放进 `Bridge` 的 `behind`，把给的那个对象摊进去；`bind:at` 是回看那一刻，交给 `Bridge` 的 `lens`；右上三条读数也要按 `at.hours` 取那一刻的值。接法见 `dev/Members.svelte`。
 - `Lines`：线路圈。断线就给那条 `down: true` 并换 `active`，收成红点、换圈、倒影合拢由它排。每条都要有 `ms`；`gaps` 断过的半小时是红点，`blank` 没有记录的只留一道细线；延迟差不多的几圈自动让开，缩小的月门用同一份 `circles(线路, phone)` 的 `share`。
-- `Fan` 分页扇：`items: [{ id, name, long, short, note, st, tone, loading }]`。一家两片，左片 `long` 长期、右片 `short` 短期还剩几成；没有上限的给 1，不知道给 `null`（只有柄有墨），两样不能混。`note` 是没有数可念时念给读屏的那一句；`st` 不是运行中的合拢成一柄，`tone: 'warn'` 的是琥珀色；`loading` 合拢着，读到了自己打开；`stale` 墨全退。画面上不写字。扇子立在 `Y` 上，`enter()` 开扇。几何在 `fan.js`：斜切、错台不要改成圆弧。
+- `Fan` 分页扇：`items: [{ id, name, long, short, note, st, tone, loading }]`。一家两片，左片 `long` 长期、右片 `short` 短期还剩几成；没有上限的给 1，不知道给 `null`（只有柄有墨），两样不能混。`note` 是没有数可念时念给读屏的那一句；`st` 不是运行中的不画扇面，只留扇柄，`tone: 'warn'` 的柄是琥珀色；`loading` 也只有柄，读到了扇面自己长出来；`stale` 墨全退。画面上不写字。扇子立在 `Y` 上，`enter()` 开扇。几何在 `fan.js`：斜切、错台不要改成圆弧。
   - 点开一家时可以接着演：`sel` `p` `hold` `away` `flown` 由外面逐帧给，`bay(id)` 交出那一家此刻的样子。设置里的接法见 `settings/shell/flight.svelte.js`。
 - `Quota` 额度：`cols: [{ id, label, group, left, note, word, low, role }]`，一项一根，黑色是还剩的。`role` 写 `long`、`short` 的两根对上扇子的左右两片；从扇子变过来时给 `fly: { p, y, bay }`，平时不给。`calm` 为真时自己从水面线长出来，不用叫 `enter()`。
 - `Arch` 一孔（`drawn(状态)` 给出属性），`Glyph` 名单里的小拱（`u` 不知道就给 `null`），`Key` 待处理的记号，`Mark` 品牌标，`Scales` / `Meter` 尺寸线（没有别的进度条），`Strip` 通断条，`Rings` 缩小的月门，`Roll` 滚动读数，`Todo` 手机上的待处理。

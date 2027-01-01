@@ -12,6 +12,7 @@
     align = 'start',       // 'start' | 'end'
     width = 0,
     gap = 8,
+    scrollable = false,
     class: cls = '',
     label = '',
     role = 'menu',
@@ -30,7 +31,8 @@
     const base = root.getBoundingClientRect();
     const r = anchor.getBoundingClientRect();
     const W = root.clientWidth, H = root.clientHeight;
-    const pw = el.offsetWidth, ph = el.offsetHeight;
+    // 可滚动菜单会受上次 --avail 限高。按完整高度判断翻面，避免靠近屏幕底部时只剩一行。
+    const pw = el.offsetWidth, ph = scrollable ? el.scrollHeight : el.offsetHeight;
     const A = { l: r.left - base.left, r: r.right - base.left, t: r.top - base.top, b: r.bottom - base.top };
     if (side === 'right' && W > 640) {
       pos = {

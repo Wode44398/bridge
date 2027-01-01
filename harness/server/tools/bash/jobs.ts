@@ -3,6 +3,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import type { ToolContext, ToolRunResult } from "../types.ts";
 import { fail, ok } from "../types.ts";
 import { disposeAll, disposeOwner, registerResource } from "../../resources.ts";
+import { tenantShell } from "../../tenant.ts";
 import { jobState } from "./state.ts";
 import { childEnv, shell } from "./env.ts";
 import { closeSpill, dropJavaPickup, killTree, type OutBuf, pushOut, redactSecrets, renderOut, spillFor, streamPump, whenFinished } from "./output.ts";
@@ -215,6 +216,7 @@ export async function startJob(
   owner: string,
   watch?: RegExp,
 ): Promise<ToolRunResult> {
+  if (!tenantShell()) return fail("blocked", "this account has no command line");
   const active = ownedJobs(owner).filter((j) => !j.done).length;
   if (active >= MAX_ACTIVE_JOBS) {
     return fail(

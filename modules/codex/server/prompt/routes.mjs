@@ -33,6 +33,8 @@ export function registerCodexPromptRoutes(router, { identify }) {
     identify, base: '/api/codex/prompt-presets', event: 'codex', product: 'Codex', store,
     eligible: (ctx) => ctx.allowCodex !== false && presetEligible(ctx),
     sections: catalog,
+    // 内置「默认」也能改。仅保存过、后来手动改回原样的不算自定义。
+    row: (p) => ({ customized: !store.isPlain(p) }),
     modelKey,
     defaultModel: CODEX_MODEL_DEFAULT,
     officialFor: (_ctx, model) => officialFor(model),

@@ -51,6 +51,8 @@ export function normalizeContextUsage(usage, now = Date.now()) {
   return { usedTokens: last.totalTokens, windowTokens: window,
     usedPercent: window ? Math.min(100, last.totalTokens / window * 100) : null,
     inputTokens: finite(last.inputTokens) ? last.inputTokens : null,
+    cachedInputTokens: finite(last.cachedInputTokens) ? Math.min(last.cachedInputTokens,
+      finite(last.inputTokens) ? last.inputTokens : last.totalTokens, last.totalTokens) : null,
     outputTokens: finite(last.outputTokens) ? last.outputTokens : null,
     updatedAt: now };
 }

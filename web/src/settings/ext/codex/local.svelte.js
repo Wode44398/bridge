@@ -5,7 +5,7 @@ import { loadPetPreviews, loadPets, petLabel, pets } from '../../../lib/codex/pe
 import { ready } from '../../adapters/cell.js';
 import PetArt from './parts/PetArt.svelte';
 
-const BOOL = ['splitUltra', 'sound', 'pet', 'haptics', 'promptSuggestions', 'brief', 'tokenUsage', 'tokenSpeed'];
+const BOOL = ['splitUltra', 'sound', 'pet', 'haptics', 'promptSuggestions', 'brief', 'showEditedFiles', 'tokenUsage', 'tokenSpeed'];
 // 缩略图是组件，Cards 画它时不给属性：一个角色配一个
 /** @type {Map<string, any>} */
 const art = new Map();

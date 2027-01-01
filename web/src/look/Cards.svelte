@@ -1,7 +1,7 @@
 <script>
   // 带图的选择（外观、壁纸）：缩略图横着排，选中的底下一道线，线沿着这一排滑过去
   import { untrack } from 'svelte';
-  import { SPRING, Spring, reduced } from './motion.svelte.js';
+  import { SPRING, Spring, clamp, reduced } from './motion.svelte.js';
   import { usePage } from './context.svelte.js';
   import { norm, radios, stop } from './options.js';
   import { outcome } from './states.js';
@@ -14,16 +14,33 @@
   const L = $derived(norm(options)), pg = usePage(), room = $derived((pg.W - (pg.pad ?? 20) * 2 + 12) / L.length - 12), width = $derived(pg.W && room < w0 && room >= 88 && L.every((o) => o.art && typeof o.art !== 'string') ? Math.floor(room) : w0), tall = $derived(Math.round((h0 * width) / w0)), i0 = $derived(L.findIndex((o) => o.value === value)), x = new Spring(untrack(() => Math.max(0, i0)), SPRING.crisp), w = $derived(outcome(st));
   $effect(() => { const i = i0; untrack(() => { if (i >= 0) x.set(i); }); });
   // 选中的那张不在眼前就滚到它：一进来直接到位，之后（刚上传的、清单晚到的）滑过去
-  let box = $state(), seen = false;
+  let box = $state(), seen = false, follow = null;
+  function interrupt() { follow = null; }
   $effect(() => {
+    // 转屏或展开折叠屏时选中项不变，仍需按新的栏宽和卡宽重新量一遍。
+    void pg.W; void width;
+    interrupt();
     if (!box || i0 < 0) return;
     const e = box.querySelector('[aria-checked="true"]'); if (!e) return;
     const b = box.getBoundingClientRect(), r = e.getBoundingClientRect(), p = parseFloat(getComputedStyle(box).paddingLeft), d = Math.max(0, r.right - b.right + p) || Math.min(0, r.left - b.left - p);   // 和上下的行对齐，不压到页边里
-    if (d) box.scrollBy({ left: d, behavior: seen && !reduced() ? 'smooth' : 'instant' });
+    // 两排壁纸联动时，另一排也要露出新选项。原生平滑滚动会先挪走整排，下划线看起来先倒退再前进。
+    // 和下划线用同一份进度，半途改选从当前画面接着走，手动滚动立即交还给用户。
+    if (d) {
+      const start = untrack(() => x.v), span = i0 - start;
+      if (seen && !reduced() && Math.abs(span) > x.eps) follow = { start, span, left: box.scrollLeft, d };
+      else box.scrollLeft += d;
+    }
     seen = true;
   });
+  $effect(() => {
+    const pos = x.v;
+    if (!follow || !box) return;
+    const { start, span, left, d } = follow;
+    box.scrollLeft = left + d * clamp((pos - start) / span);
+    if (pos === x.to) interrupt();
+  });
 </script>
-<div class="lk-cds" class:bare={!names} role="radiogroup" aria-label={label} use:radios bind:this={box}><div style:--w="{width}px" style:--h="{tall}px">
+<div class="lk-cds" class:bare={!names} role="radiogroup" tabindex="-1" aria-label={label} use:radios bind:this={box} onpointerdown={interrupt} onwheel={interrupt}><div style:--w="{width}px" style:--h="{tall}px">
   {#each L as o, i (o.value)}<span class="lk-cdx"><button type="button" role="radio" aria-checked={o.value === value} aria-label={o.label} title={names ? null : o.label} tabindex={stop(L, value, i)} disabled={disabled || !!o.off} onclick={() => o.value !== value && onchange?.(o.value)}>{#if typeof o.art === 'string' && o.art}<img src={o.art} alt="" draggable="false" />{:else if o.art}<span class="lk-cdn art"><o.art /></span>{:else}<span class="lk-cdn" style:background={o.css || null}></span>{/if}{#if names}<b class:on={o.value === value}>{o.label}</b>{/if}</button>{@render over?.(o)}</span>{/each}
   {@render after?.()}
   {#if i0 >= 0}<i class="lk-cdu" class:pend={w?.hollow} style:transform="translateX(calc({x.v} * (var(--w) + var(--gap))))"></i>{/if}

@@ -224,7 +224,8 @@ export async function openSharedAttach(sid, parentCtrl, {
     for (const ev of events) {
       if (signal.aborted || followerDone) return;
       if (isTerminalEv(ev)) followerTerminal = true;
-      activeOnEvent(ev);
+      // 领头收到的直播帧，晚加入的窗口看到时也已经是回放。补发快照之后排队的新帧仍是直播。
+      activeOnEvent(scope === 'codex' && ev.type !== 'attach' ? { ...ev, replay: true } : ev);
     }
     if (d.terminal) followerTerminal = true;
     // 排空在 snap 到达前先落到频道的后续事件，按 seq 严格去重

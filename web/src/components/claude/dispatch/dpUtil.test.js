@@ -249,3 +249,18 @@ test('拖进来的文件像不像性价比图', () => {
   assert.equal(chartFileProblem({ name: 'a.html', type: 'text/html', size: 0 }), 'empty');
   assert.equal(chartFileProblem({ name: 'a.html', type: 'text/html', size: CHART_MAX_BYTES + 1 }), 'size');
 });
+
+test('Codex 速度、独立 Ultra 与 Persistent 参与脏检查和保存，清除后不影响其他分页', () => {
+  const initial = draftOf({overrides:{top:{model:'gpt-6.3-astra',effort:'persistent'}}});
+  const changed = draftOf(initial);
+  changed.overrides.top.speed = 'fast';
+  assert.ok(draftDiff(initial,changed).overrides);
+  const next = draftOf(changed);
+  next.overrides.top.ultra = true;
+  assert.ok(draftDiff(changed,next).overrides);
+  assert.deepEqual(strategyPayload(next).overrides.top, {model:'gpt-6.3-astra',effort:'persistent',speed:'fast',ultra:true});
+  assert.deepEqual(draftOf(strategyPayload(next)).overrides.top,next.overrides.top);
+  next.overrides.top.speed = '';
+  next.overrides.top.ultra = false;
+  assert.deepEqual(strategyPayload(next).overrides.top,initial.overrides.top);
+});

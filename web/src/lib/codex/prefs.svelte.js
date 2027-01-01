@@ -11,6 +11,7 @@ const DEFAULTS = {
   splitUltra: false,
   promptSuggestions: true,
   brief: true,
+  showEditedFiles: true,
   tokenUsage: false,
   tokenSpeed: false,
   pet: false,          // 吉祥物默认关（维护者 11-25 定：做，但默认关）

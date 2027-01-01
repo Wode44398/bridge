@@ -60,6 +60,9 @@ export function unattendedOf(o) {
 export async function presentCard(ctx, o, { qid, sessionId, ev, kind, questions, userOnly = false }) {
   // 已经停了的轮不再发卡（不然卡片闪一下又收掉，待回答点也跟着闪）
   if (o.signal?.aborted) return { ans: null, why: 'abort' };
+  // 工具中枢和外部子智能体直接发 genEmit，不能只在对话的 SSE 发送函数里观察审批。
+  const recovery = o.getGen?.()?.recovery;
+  recovery?.card(qid, true);
   const key = ctx?.key || 'admin';
   const announce = () => { if (sessionId) busPublish(key, { type: 'question', sessionId, pending: pendingFor(sessionId, key), kind }); };
   try { o.send(ev); } catch {}
@@ -78,6 +81,13 @@ export async function presentCard(ctx, o, { qid, sessionId, ev, kind, questions,
   // waitForAnswer 在 Promise 执行器里同步登记，这里拿到的就是这张卡自己的条目；进程重启后请求 id 会从 0 重数，
   // 只认这一份，免得旧轮收尾时把新轮同 qid 的卡也收掉
   const entry = pendingQuestions.get(qid);
+  // 子卡独立于父轮。发卡时还有人在等、随后父轮先收尾，转为无人值守后再留一整段答复时间。
+  let detachedTimer;
+  if (!unattended && o.unattendedAfter) o.unattendedAfter.then(() => {
+    if (!entry || pendingQuestions.get(qid) !== entry) return;
+    detachedTimer = setTimeout(() => settleIfSame(qid, entry, settledBy('timeout')), UNATTENDED_WAIT_MS);
+    detachedTimer.unref?.();
+  }, () => {});
   // 这一轮收尾时还挂着的卡（进程崩溃、别处打断而没走停止信号）：一并收掉，不然交互轮的卡没有超时，会一直挂着
   const settled = o.getGen?.()?.settled;
   if (settled && typeof settled.then === 'function') settled.then(() => settleIfSame(qid, entry, settledBy('closed')), () => {});
@@ -89,8 +99,12 @@ export async function presentCard(ctx, o, { qid, sessionId, ev, kind, questions,
   } catch (error) {
     why = error?.message === 'timeout' ? 'timeout' : 'abort';
   }
-  if (ans && ans.cancelled && (ans.by === 'codex' || ans.by === 'closed')) { why = ans.by; ans = null; }
+  clearTimeout(detachedTimer);
+  if (ans && ans.cancelled && (ans.by === 'codex' || ans.by === 'closed' || ans.by === 'timeout')) { why = ans.by; ans = null; }
   if (sessionId) sessionQuestions.delete(sessionId, qid);
+  // 进程消失时 turn.over 先于父轮结果触发，子任务挂着的卡会先被动收掉。这种撤卡不能算用户答过了。
+  if (why) recovery?.close();
+  else recovery?.card(qid, false);
   announce();
   if (why === 'timeout') {
     // 超时 = 没人管的轮：拒掉之后停下，不然模型换个说法再要一次，又挂 30 分钟

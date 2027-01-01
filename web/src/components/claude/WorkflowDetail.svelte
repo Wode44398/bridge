@@ -31,7 +31,8 @@
   // onStopAgent(a)：同一条件下单停表里的一个 agent（这一版 CLI 支持才有，见 taskActions.agentStoppable）；
   // stoppingAgents：已经发出停止、还没见到它结束的 agentId。
   // onResume：父组件判定这张卡没被后来的续跑接替过才给；resumeSent：续跑请求已发出（按钮置灰等新运行出现）。
-  let { tool, onAgent = undefined, focused = false, onStop = undefined, onStopAgent = undefined, stoppingAgents = [], onResume = undefined, resumeSent = false } = $props();
+  let { tool, codex = false, onAgent = undefined, focused = false, onStop = undefined, onStopAgent = undefined, stoppingAgents = [], onResume = undefined, resumeSent = false,
+    workflowActions = undefined, agentAction = undefined } = $props();
   // 时长显示倍数：演出台把拟真的自然时长压进片子时会给（lib/stage.js），平时是 1
   const ts = $derived(stageTimeScale(tool && tool.id));
 
@@ -63,13 +64,13 @@
 
   // 官方 hD：running 时带 now（卡死判定/实时计时），结束后 settled（running 的 phase 视为 done）
   const wf = $derived(task && task.progress.length
-    ? deriveWorkflow(task.progress, running ? { now, settled: false } : { settled: true })
+    ? deriveWorkflow(task.progress, running && !codex ? { now, settled: false } : { settled: !running })
     : undefined);
   const agentCount = $derived(wf ? wf.counts.total : 0);
-  const tokens = $derived((task && task.usage && task.usage.tokens) || (wf ? wf.totalTokens : 0) || 0);
+  const tokens = $derived(codex && wf?.phases.some(p => p.agents.some(a => a.tokens == null)) ? 0 : (task && task.usage && task.usage.tokens) || (wf ? wf.totalTokens : 0) || 0);
   // 运行速度（设置里开，lib/tokRate.js）：头部「agents · tokens」后面接聚合吞吐（曲线 + 读数），
   // agent 表多一列 tok/s（每个 agent 自己的平均速度，含首字前等待）
-  const showRate = $derived(!!prefs.tokRate);
+  const showRate = $derived(!codex && !!prefs.tokRate);
   const rate = $derived(showRate && task ? task.rate : null);
   const rateV = $derived(flowTps(rate, running));
   const spark = $derived(rateV > 0 ? sparkValues(rate, running) : []);
@@ -81,22 +82,22 @@
   // 从断点继续（Workflow 的 resumeFromRunId）：已跑完的 agent 取缓存、不重跑
   const resumable = $derived(!!onResume && workflowResumable(task, status, wf ? wf.counts.error : 0));
   // agent 表最后一列放单停键：在跑且这一版 CLI 支持时才多出这一列
-  const stopCol = $derived(!!onStopAgent && running && !!task && !!task.agentStop);
+  const stopCol = $derived(!!agentAction || (!!onStopAgent && running && !!task && !!task.agentStop));
   // phase 展开态：用户点过才记；默认展开 = 本 phase 有 agent 且（工作流 running（官方 OD）或总共不超过 8 个 agent）。
   // bridge 偏离（10-30）：官方跑完全部收起，每个 agent 用了哪个模型 / 档位得逐个点开才看得到；小工作流直接摊开。换对象即清。
   // 点开某个 agent 的转录时任务列表整块卸载，回来重新挂载——用户手动开合过的 phase 记在模块级表里按工具行 id 找回，
   // 否则回来全部回到默认开合，列表高度变了，TasksPanel 恢复的滚动位置也就对不上。
   let phaseOpen = $state({});
   $effect(() => { const id = tool && tool.id; phaseOpen = id && phaseMemo.has(id) ? { ...phaseMemo.get(id) } : {}; });
-  const isOpen = (ph) => (ph.index in phaseOpen ? !!phaseOpen[ph.index] : (ph.counts.total > 0 && (running || agentCount <= 8)));
+  const isOpen = (ph) => (ph.index in phaseOpen ? !!phaseOpen[ph.index] : (ph.counts.total > 0 && ((!codex && running) || agentCount <= 8)));
   // 第三方模型的友好名在模型清单里（hello 带来；没到就补拉一次）
-  $effect(() => { if (!cp.modelsReady && wf && wf.phases.some((p) => p.agents.some((a) => isCustomModel(a.model) || isCustomModel(a.servedModel)))) ensureCustomModels(); });
+  $effect(() => { if (!codex && !cp.modelsReady && wf && wf.phases.some((p) => p.agents.some((a) => isCustomModel(a.model) || isCustomModel(a.servedModel)))) ensureCustomModels(); });
   const modelTitle = (a) => [agentModelTip(a.model, a.servedModel), agentEffortName(a.effort), a.servedModel ? agentAutoTier(a.model) : ''].filter(Boolean).join(' · ');
   const toggle = (ph) => {
     phaseOpen[ph.index] = !isOpen(ph);
     if (tool && tool.id) { phaseMemo.delete(tool.id); phaseMemo.set(tool.id, { ...phaseOpen }); if (phaseMemo.size > 64) phaseMemo.delete(phaseMemo.keys().next().value); }
   };
-  const dotOpts = () => (running ? { now } : undefined);
+  const dotOpts = () => (running && !codex ? { now } : undefined);
   // agent 行的 Time 列：running 且 progress 态且有 startedAt → 实时；否则 durationMs
   const agentTime = (a) => (running && a.state === 'progress' && a.startedAt !== undefined
     ? fmtDurPanel(Math.max(0, now - a.startedAt) * ts)
@@ -119,18 +120,20 @@
       {/if}
     </div>
     <div class="rd-meta">
-      <span class:t7={running}>Workflow</span>
-      {#if !running}<span class:crit={status === 'failed'}>{STATUS_WORD[status] || status}</span>
+      <span class:t7={running}>{codex ? t('子智能体') : 'Workflow'}</span>
+      {#if !running}<span class:crit={status === 'failed'}>{codex ? (task?.unknown ? t('状态未知') : t('已结束')) : STATUS_WORD[status] || status}</span>
       {:else if timeText}<span class="num">{timeText}</span>{/if}
     </div>
     {#if agentCount > 0 || tokens > 0 || rateV > 0}
       <div class="rd-meta">
-        {#if agentCount > 0}<span><b class:t7={running}>{agentCount}</b> {agentCount === 1 ? 'agent' : 'agents'}</span>{/if}
+        {#if agentCount > 0 && codex}<span>{t('{n} 项任务', { n: agentCount })}</span>
+        {:else if agentCount > 0}<span><b class:t7={running}>{agentCount}</b> {agentCount === 1 ? 'agent' : 'agents'}</span>{/if}
         {#if tokens > 0}<span><b class:t7={running}>{fmtCompact(tokens)}</b> tokens</span>{/if}
         {#if rateV > 0}<span class="rd-rate" title={rateTip}>{#if spark.length}<RateSpark values={spark} live={running} w={44} h={12} />{/if}<TokRate value={rateV} tone={running ? 'live' : 'plain'} /></span>{/if}
       </div>
     {/if}
     {#if task && task.description && task.description !== title}<p class="rd-desc sel-text">{task.description}</p>{/if}
+    {@render workflowActions?.()}
     {#if resumable}
       <div class="rd-actions">
         <button type="button" class="rd-resume" disabled={resumeSent} onclick={onResume}>
@@ -151,7 +154,7 @@
 
   {#if wf && wf.phases.length}
     <div class="rd-phases">
-      <span class="rd-ph-h" class:muted={!running}>Phases</span>
+      <span class="rd-ph-h" class:muted={!running}>{codex ? t('派出批次') : 'Phases'}</span>
       <ul class="rd-ph-list" role="list">
         {#each wf.phases as ph (ph.index)}
           {@const open = isOpen(ph)}
@@ -173,7 +176,7 @@
                 <span class="gi ph-caret" class:dim={!open} aria-hidden="true">{glyph(open ? 'CaretDown' : 'CaretRight')}</span>
               </span>
               {#if hasAgents || anticipate}
-                <span class="ph-dots"><AgentDots counts={ph.counts} agents={agentDotStates(ph.agents, dotOpts())} wrap cols={16} {anticipate} /></span>
+                <span class="ph-dots"><AgentDots counts={ph.counts} agents={agentDotStates(ph.agents, dotOpts())} wrap cols={16} anticipate={!codex && anticipate} /></span>
               {/if}
             </button>
             {#if open}
@@ -181,11 +184,11 @@
                 <div class="ag-empty">{EMPTY_PHASE[status] || EMPTY_PHASE.completed}</div>
               {:else}
                 <div class="ag-grid" class:rated={showRate} class:stoppable={stopCol} role="table">
-                  <span class="ag-h"><span class="ag-st"></span>Agent</span>
-                  <span class="ag-h ag-model-h">Model</span>
+                  <span class="ag-h"><span class="ag-st"></span>{codex ? t('任务') : 'Agent'}</span>
+                  <span class="ag-h ag-model-h">{codex ? t('模型') : 'Model'}</span>
                   <span class="ag-h">Tokens</span>
                   {#if showRate}<span class="ag-h" title={t('此 agent 的平均输出速度（含首个 token 等待时间）')}>tok/s</span>{/if}
-                  <span class="ag-h r">Time</span>
+                  <span class="ag-h r">{codex ? t('耗时') : 'Time'}</span>
                   {#if stopCol}<span class="ag-h" aria-hidden="true"></span>{/if}
                   {#each ph.agents as a (a.index)}
                     {@const st = agentState(a, dotOpts())}
@@ -199,7 +202,9 @@
                       <span class="ag-st">{#if st === 'done'}<span class="gi xs" role="img" aria-label="Done">{glyph('Check')}</span>{/if}</span>
                       <span class="ag-lbl">{a.label}</span>
                     </span>
-                    {#if agentSkipped(a)}
+                    {#if codex && a.codexStatus === 'error'}
+                      <span class="ag-c ag-err">{t('失败')}</span>
+                    {:else if agentSkipped(a)}
                       <!-- 用户单停的 agent：CLI 记成 error:'skipped'，不是失败，按已停止显示 -->
                       <span class="ag-c ag-err ag-skip">Stopped</span>
                     {:else if a.error}
@@ -211,14 +216,16 @@
                       <!-- 模型友好名 + 档位（档位来自子 agent 转录，收轮后历史重建才补上；放不下先截档位）。
                            窄面板里这一格落到 agent 名下面、横跨整行，同样能点开转录（键盘走 agent 名那一格） -->
                       <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-                      <span class="ag-c ag-model" class:dim class:link class:differs={!!mp.actual} title={modelTitle(a)} onclick={() => pick(a)}>{#if mp.actual}<ModelName {...mp} />{:else}{mp.name}{/if}{#if a.effort}<span class="ag-eff">&nbsp;·&nbsp;{agentEffortName(a.effort)}</span>{/if}</span>
+                      <span class="ag-c ag-model" class:dim class:link class:differs={!!mp.actual} title={codex ? [a.model, a.effort].filter(Boolean).join(' · ') : modelTitle(a)} onclick={() => pick(a)}>{#if mp.actual}<ModelName {...mp} />{:else}{mp.name}{/if}{#if a.effort}<span class="ag-eff">&nbsp;·&nbsp;{codex ? a.effortLabel : agentEffortName(a.effort)}</span>{/if}</span>
                       <span class="ag-c num" class:dim>{a.tokens ? fmtCompact(a.tokens) : ''}</span>
                       {#if showRate}<span class="ag-c num" class:dim>{#if agentTps(a.rate) > 0}<TokRate value={agentTps(a.rate)} unit={false} />{/if}</span>{/if}
-                      <span class="ag-c num r" class:dim>{agentTime(a)}</span>
+                      <span class="ag-c num r" class:dim>{codex && a.state === 'start' ? (a.codexStatus === 'waiting' ? t('等待') : a.codexStatus === 'stopped' ? t('已中断') : t('状态未知')) : agentTime(a)}</span>
                     {/if}
                     {#if stopCol}
                       <span class="ag-c ag-stopc">
-                        {#if agentStoppable(task, a, st)}
+                        {#if agentAction}
+                          {@render agentAction(a)}
+                        {:else if agentStoppable(task, a, st)}
                           {@const pending = stoppingAgents.includes(a.agentId)}
                           <button type="button" class="ag-stop" disabled={pending} aria-label={t('停止：{title}', { title: a.label })} title={t('停止此 agent')} onclick={() => onStopAgent(a)}>
                             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="4.5" y="4.5" width="7" height="7" rx="1.2"/></svg>

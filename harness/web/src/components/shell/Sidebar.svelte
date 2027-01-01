@@ -568,7 +568,7 @@
       const ref = { agent: String(target.agent ?? ""), sessionId: id, title: target.title ?? "" };
       const gid = target.gid;
       if (!gid) return collabHost.h?.foreignRowDnd?.(ref) ?? null;
-      // 规划者是别家会话的组：头行右键 / 手指长按原地松手出组菜单
+      // 别家的行：右键 / 手指长按原地松手出组菜单
       const open = (el?: HTMLElement | null) => {
         if (el && collabHost.h?.headItems?.(gid, createIn(null)).length) headMenu = { gid, anchor: el };
       };

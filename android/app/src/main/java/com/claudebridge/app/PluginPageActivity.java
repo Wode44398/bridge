@@ -78,6 +78,7 @@ public class PluginPageActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        UpdateNotify.track(getApplication());   // 进程被回收后系统可能先重建这一页
         Intent it = getIntent();
         pageSeq = it.getLongExtra(EXTRA_SEQ, 0);
         // 清扫（主界面 sweepDeadRecord 发起）：

@@ -27,7 +27,8 @@ import { describeDeploy } from './config/deploy-profile.mjs';
 import { boxApplies, checkBox, installFence, killMemberProcesses, stopNet, dropMemberRunDir, watchBox } from './runtime/member-box.mjs';
 import { announceAccess, startupTokenLabel, startupIngressLabel } from './cli/access.mjs';
 import { createAuth } from './auth.mjs';
-import { isAdminSession, getSession } from './users.mjs';
+import { isAdminSession, getSession, sessionInfo, sessionEvents } from './users.mjs';
+import { registerLoginStreams } from './runtime/login-streams.mjs';
 import { makeIdentify } from './runtime/identity.mjs';
 import { setEffectiveToken } from './runtime/user-only.mjs';
 import { createRouter } from './runtime/router.mjs';
@@ -306,6 +307,7 @@ if (NO_AUTH) {
 // Route registration order doesn't affect dispatch (paths are exact, not
 // prefix), but logical grouping helps grep.
 registerHtmlShell(router);                                    // HTML 壳注入发行版声明（必须在静态路由之前）
+registerLoginStreams(router, { identify, adminCredential, sessionInfo, sessionEvents, accountEvents });
 registerStaticRoutes(router);                                 // /, /index.html, /debug.html
 registerAuthRoutes(router, { adminCredential, adminGen, identify, getCookie, bearerToken, authCookie, clearAuthCookie, userCookie, clearUserCookie }); // /api/auth, /api/login, /api/register, /api/logout
 registerPairRoutes(router, { identify, adminGen, authCookie, userCookie, lanIPs, adminCredential, getCookie, bearerToken, clearAuthCookie, clearUserCookie }); // /api/pair/{new,wait,scan,approve,reject,claim} 扫码登录 + /api/pair/connect*、/api/pair/redeem 扫码配对（S1-2；票绑出示方那次登录、确认后替换原登录）

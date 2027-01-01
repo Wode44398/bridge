@@ -107,7 +107,7 @@ export const HOSTED_GROUPS = Object.freeze([
   {
     key: 'workspace', scope: 'full',
     available: () => pluginOn('workspace-tools'),
-    servers: (conn) => ({ workspace: makeWorkspaceMcp({ getGen: () => shadowGen(conn), ws: conn.ctx.cwd, ctxKey: conn.ctx.key }) }),
+    servers: (conn) => ({ workspace: makeWorkspaceMcp({ ctx: conn.ctx, getGen: () => shadowGen(conn), ws: conn.ctx.cwd, ctxKey: conn.ctx.key }) }),
     nameOf: () => 'workspace',
     risk: (tool, a) => (a.action === 'move' ? { title: '移动工作空间里的文件', summary: `${a.from} → ${a.to}`, key: 'workspace_move' } : null),
     readOnly: () => false,

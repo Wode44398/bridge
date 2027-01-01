@@ -1,0 +1,52 @@
+{
+ "pages": [
+  "agents/codex/prompt"
+ ],
+ "replies": {
+  "GET /api/codex/prompt-presets": {
+   "shape": {
+    "ok": "boolean",
+    "rev": "number",
+    "presets": [
+     {
+      "id": "string",
+      "builtin": "boolean",
+      "changed": "boolean",
+      "at": "number",
+      "name": "string",
+      "body": "string",
+      "text": "string",
+      "tweak": "null",
+      "append": "string",
+      "off": [
+       "string"
+      ],
+      "files": []
+     }
+    ],
+    "assign": {},
+    "sections": [
+     {
+      "id": "string",
+      "group": "string",
+      "need": "string",
+      "skills": "boolean"
+     }
+    ]
+   },
+   "body": {
+    "ok": true,
+    "rev": 1,
+    "presets": [
+     { "id": "default", "builtin": true, "changed": false, "at": 0, "name": "默认", "body": "official", "text": "", "tweak": null, "append": "", "off": [], "files": [] },
+     { "id": "blank", "builtin": true, "changed": false, "at": 0, "name": "空白", "body": "rewrite", "text": "", "tweak": null, "append": "", "off": ["custom"], "files": [] }
+    ],
+    "assign": {},
+    "sections": [
+     { "id": "custom", "group": "base", "need": "none", "skills": false }
+    ]
+   }
+  }
+ },
+ "writes": {}
+}

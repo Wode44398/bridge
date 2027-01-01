@@ -61,6 +61,8 @@ export function askQuestionCard(ctx, o, { threadId, turnId, itemId, questions })
  */
 export function approvalBridge(ctx, o) {
   const changesByItem = new Map(); // itemId -> changes：改文件审批本身不带改动内容
+  // 独立子轮按请求建桥，跨进程同一线程号和 RPC 序号可能重用。主轮仍按 RPC 原号收卡。
+  const cardId = (tid, id) => o.requestQid || qidOf(tid, id);
 
   const cachedChanges = (itemId) => {
     if (changesByItem.has(itemId)) return changesByItem.get(itemId);
@@ -97,7 +99,7 @@ export function approvalBridge(ctx, o) {
       const out = outsideRoots(ctx, [p.cwd, ...extra.paths].filter(Boolean), o.getGen?.()?.cwd);
       if (extra.unverifiable || out.length) return refuse('拒绝了一次命令：工作目录或申请的额外权限不在你的工作空间内。', R.commandReply('deny'));
     }
-    const ev = E.commandEvent({ qid: qidOf(tid, req.id), sessionId: sessionOf(tid, o), requestId: req.id, params: p, canRule: ctx?.kind === 'admin' });
+    const ev = E.commandEvent({ qid: cardId(tid, req.id), sessionId: sessionOf(tid, o), requestId: req.id, params: p, canRule: ctx?.kind === 'admin' });
     const d = await approvalCard(ev, ev.codex.canRule);
     return R.commandReply(d, ev.codex.proposedRule);
   }
@@ -111,7 +113,7 @@ export function approvalBridge(ctx, o) {
       const out = outsideRoots(ctx, [...changes.map((c) => c?.path), ...changes.map((c) => c?.kind?.move_path), p.grantRoot].filter(Boolean), o.getGen?.()?.cwd);
       if (out.length) return refuse('拒绝了一次改文件：目标不在你的工作空间内（' + out.slice(0, 3).join('、') + '）。', R.fileChangeReply('deny'));
     }
-    const ev = E.fileChangeEvent({ qid: qidOf(tid, req.id), sessionId: sessionOf(tid, o), requestId: req.id, params: p, changes: changes || [] });
+    const ev = E.fileChangeEvent({ qid: cardId(tid, req.id), sessionId: sessionOf(tid, o), requestId: req.id, params: p, changes: changes || [] });
     return R.fileChangeReply(await approvalCard(ev));
   }
 
@@ -123,14 +125,14 @@ export function approvalBridge(ctx, o) {
       const out = outsideRoots(ctx, paths, p.cwd || o.getGen?.()?.cwd);
       if (unverifiable || out.length) return refuse('拒绝了一次权限申请：申请的目录不在你的工作空间内。', R.permissionsReply('deny'));
     }
-    const ev = E.permissionsEvent({ qid: qidOf(tid, req.id), sessionId: sessionOf(tid, o), requestId: req.id, params: p });
+    const ev = E.permissionsEvent({ qid: cardId(tid, req.id), sessionId: sessionOf(tid, o), requestId: req.id, params: p });
     return R.permissionsReply(await approvalCard(ev), p.permissions);
   }
 
   async function onMcpTool(req) {
     const p = req.params || {};
     const tid = threadOf(p, o);
-    const ev = E.mcpToolEvent({ qid: qidOf(tid, req.id), sessionId: sessionOf(tid, o), requestId: req.id, params: p });
+    const ev = E.mcpToolEvent({ qid: cardId(tid, req.id), sessionId: sessionOf(tid, o), requestId: req.id, params: p });
     return R.mcpToolReply(await approvalCard(ev));
   }
 
@@ -139,7 +141,7 @@ export function approvalBridge(ctx, o) {
   async function onUserInput(req) {
     const p = req.params || {};
     const tid = threadOf(p, o);
-    const ev = E.userInputEvent({ qid: qidOf(tid, req.id), sessionId: sessionOf(tid, o), requestId: req.id, params: p });
+    const ev = E.userInputEvent({ qid: cardId(tid, req.id), sessionId: sessionOf(tid, o), requestId: req.id, params: p });
     const out = await questionCard(ev);
     return R.userInputReply(ev.questions, out.why ? null : out.ans);
   }
@@ -147,7 +149,7 @@ export function approvalBridge(ctx, o) {
   async function onElicitation(req) {
     const p = req.params || {};
     const tid = threadOf(p, o);
-    const { ev, fields } = E.elicitationEvent({ qid: qidOf(tid, req.id), sessionId: sessionOf(tid, o), requestId: req.id, params: p });
+    const { ev, fields } = E.elicitationEvent({ qid: cardId(tid, req.id), sessionId: sessionOf(tid, o), requestId: req.id, params: p });
     const out = await questionCard(ev);
     if (out.why === 'timeout') return R.mcpToolReply('deny');
     const ans = out.why ? null : out.ans;

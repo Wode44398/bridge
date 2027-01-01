@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
 import {
   readFile as readFileAsync,
   readdir as readdirAsync,
@@ -9,28 +9,12 @@ import {
 import { requireCtx, requireReadCtx } from '../runtime/identity.mjs';
 import { readBody } from '../runtime/body.mjs';
 import { toolSpawn } from '../runtime/member-box.mjs';
-import { sanitizeName, stripLinks } from '../runtime/paths.mjs';
+import { winSegment } from '../runtime/real-path.mjs';
+import { sanitizeName, stripLinks, tarOperand } from '../runtime/paths.mjs';
 import { safeJoin, withinRoot } from '../runtime/http-file.mjs';
 import {
-  SEARCH_SKIP, bad, gitGuarded, hiddenInList, memoryReceipt, okJson, protectedTarget, scopeCtx, uniquePath,
+  SEARCH_SKIP, bad, gitGuarded, hiddenInList, memoryReceipt, okJson, protectedTarget, scopeCtx, uniquePath, workspaceAllows,
 } from './file-core.mjs';
-
-// 解出来的树里所有叫 .git 的项（目录或 worktree 指针文件）整个删掉：没有命令行的身份不许有 git 仓库内部文件
-// （见 file-core.mjs gitGuarded 的说明）。链接已先被 stripLinks 剔掉，这里只看普通目录项。返回删了几项。
-function stripGitDirs(dir) {
-  let removed = 0;
-  let names;
-  try { names = readdirSync(dir, { withFileTypes: true }); } catch { return 0; }
-  for (const d of names) {
-    const p = path.join(dir, d.name);
-    if ((process.platform === 'win32' ? d.name.toLowerCase() : d.name) === '.git') {
-      try { rmSync(p, { recursive: true, force: true }); removed++; } catch {}
-      continue;
-    }
-    if (d.isDirectory()) removed += stripGitDirs(p);
-  }
-  return removed;
-}
 
 const ARCHIVE_EXT = new Set(['rar', 'zip', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'txz', 'tbz2']);
 export const isArchiveName = (name) => ARCHIVE_EXT.has(path.extname(name).slice(1).toLowerCase());
@@ -55,20 +39,21 @@ const BSDTAR = () => firstExisting([
 // file = 处理的是哪个文件 / 文件夹：成员的在他的沙箱里跑，压缩包里再怎么做手脚也只碰得到他自己的目录
 function runTool(file, executable, args, timeoutMs = 600_000, { cwd, label = '解压超时' } = {}) {
   return new Promise((resolve, reject) => {
-    const child = toolSpawn(file, executable, args, { windowsHide: true, cwd });
+    const child = toolSpawn(file, executable, args, { windowsHide: true, cwd, stdio: ['ignore', 'ignore', 'pipe'] });
     let errorOutput = '';
+    let timedOut = false, processError;
     const timer = setTimeout(() => {
-      try { child.kill(); } catch {}
-      reject(new Error(label));
+      // 等进程退出后才能清理暂存目录，避免和仍在写文件的工具并发。
+      timedOut = true;
+      try { child.kill('SIGKILL'); } catch {}
     }, timeoutMs);
     child.stderr.on('data', (data) => { if (errorOutput.length < 4000) errorOutput += data; });
-    child.on('error', (error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
+    child.on('error', (error) => { processError = error; });
     child.on('close', (code) => {
       clearTimeout(timer);
-      if (code === 0) resolve();
+      if (timedOut) reject(new Error(label));
+      else if (processError) reject(processError);
+      else if (code === 0) resolve();
       else reject(new Error(
         path.basename(executable) + ' exit ' + code
         + (errorOutput ? '：' + errorOutput.trim().slice(0, 200) : ''),
@@ -84,7 +69,7 @@ function archiveBaseName(name) {
 }
 
 // dropGit：解完把树里的 .git 全删掉（没有命令行的身份；不传按保守默认删）。
-export async function extractArchive(root, rel, { dropGit = true } = {}) {
+export async function extractArchive(root, rel, { dropGit = true, ctx = { cwd: root } } = {}) {
   const file = safeJoin(root, rel);
   if (!file) return { error: '路径超出工作空间范围' };
   if (protectedTarget(root, file)) return { error: '无法操作 Bridge 系统目录' };
@@ -93,23 +78,27 @@ export async function extractArchive(root, rel, { dropGit = true } = {}) {
   if (stat.isDirectory()) return { error: '该项是文件夹，不是压缩包' };
   const ext = path.extname(file).slice(1).toLowerCase();
   if (!ARCHIVE_EXT.has(ext)) return { error: '不支持此压缩包格式，支持的格式包括 rar、zip、7z、tar、gz 等' };
-  const dest = uniquePath(path.join(path.dirname(file), archiveBaseName(path.basename(file))));
+  const parent = path.dirname(file);
+  const candidate = path.join(parent, archiveBaseName(path.basename(file)));
+  if (path.dirname(candidate) !== parent || !workspaceAllows(ctx, file) || !workspaceAllows(ctx, parent)) {
+    return { error: '路径超出工作空间范围' };
+  }
   // 解到的文件夹也过一遍（第 5 期复核三）：压缩包叫 .bridge..zip 时文件夹名是 .bridge.——Node 建出来是一个真叫 .bridge. 的目录，
   // 但解压工具经 Win32 接口写，会去掉尾部的点、解进真的 .bridge 里
-  if (protectedTarget(root, dest)) return { error: '不能解到 bridge 的系统目录' };
+  if (protectedTarget(root, uniquePath(candidate))) return { error: '不能解到 bridge 的系统目录' };
 
   const unrar = UNRAR();
   const sevenz = SEVENZ();
   const tar = BSDTAR();
-  const tarCandidate = tar ? [tar, ['-xf', file, '-C', dest]] : null;
+  const tarCandidate = tar ? [tar, (dir) => ['-xf', file, '-C', dir]] : null;
   const tarUtf8Candidate = tar
-    ? [tar, ['--options', 'hdrcharset=UTF-8', '-xf', file, '-C', dest]]
+    ? [tar, (dir) => ['--options', 'hdrcharset=UTF-8', '-xf', file, '-C', dir]]
     : null;
   const unrarCandidate = unrar
-    ? [unrar, ['x', '-o+', '-y', '-p-', file, dest + path.sep]]
+    ? [unrar, (dir) => ['x', '-o+', '-y', '-p-', file, dir + path.sep]]
     : null;
   const sevenzCandidate = sevenz
-    ? [sevenz, ['x', '-y', '-p-', '-o' + dest, file]]
+    ? [sevenz, (dir) => ['x', '-y', '-p-', '-o' + dir, file]]
     : null;
   const chain = (
     ext === 'rar'
@@ -122,12 +111,21 @@ export async function extractArchive(root, rel, { dropGit = true } = {}) {
 
   let lastError = '';
   for (const [executable, args] of chain) {
-    try { mkdirSync(dest, { recursive: true }); } catch {}
+    let stage;
     try {
-      await runTool(file, executable, args);
-      if (!readdirSync(dest).length) throw new Error('解压后的文件夹为空');
-      stripLinks(dest);
-      if (dropGit) stripGitDirs(dest);
+      // 独占的同卷暂存目录沿用上传临时项的隐藏与写保护，失败重试时不会复用上一次的内容。
+      const realParent = realpathSync.native(parent);
+      if (!workspaceAllows(ctx, realParent) || !workspaceAllows(ctx, file)) throw new Error('路径超出工作空间范围');
+      stage = mkdtempSync(path.join(realParent, '.part-'));
+      await runTool(file, executable, args(stage));
+      if (path.relative(stage, realpathSync.native(stage))) throw new Error('解压暂存目录已变更');
+      stripLinks(stage, { exclude: dropGit ? n => (process.platform === 'win32' ? winSegment(n) : n) === '.git' : null });
+      if (!readdirSync(stage).length) throw new Error('解压后的文件夹为空');
+      const dest = uniquePath(candidate);
+      if (path.relative(realParent, realpathSync.native(parent)) || !workspaceAllows(ctx, realParent)
+          || protectedTarget(root, dest) || lstatSync(dest, { throwIfNoEntry: false })) throw new Error('解压目标目录无效');
+      renameSync(stage, path.join(realParent, path.basename(dest)));
+      stage = null;
       return {
         ok: true,
         name: path.basename(dest),
@@ -135,7 +133,8 @@ export async function extractArchive(root, rel, { dropGit = true } = {}) {
       };
     } catch (error) {
       lastError = String(error?.message ?? error);
-      try { rmSync(dest, { recursive: true, force: true }); } catch {}
+    } finally {
+      if (stage) { try { rmSync(stage, { recursive: true, force: true }); } catch {} }
     }
   }
   return { error: `解压失败：${lastError.slice(0, 200)}。暂不支持带密码的压缩包。` };
@@ -148,7 +147,7 @@ export async function handleExtract(req, res, identify) {
   try { body = JSON.parse(await readBody(req)); } catch { return bad(res, 400, 'bad json'); }
   ctx = scopeCtx(ctx, body.ws, res);
   if (!ctx) return;
-  const result = await extractArchive(ctx.cwd, String(body.path || ''), { dropGit: gitGuarded(ctx) });
+  const result = await extractArchive(ctx.cwd, String(body.path || ''), { dropGit: gitGuarded(ctx), ctx });
   if (result.error) {
     res.writeHead(500, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: result.error }));
@@ -217,7 +216,7 @@ function sweepCompressJobs() {
 
 // rels：同一目录下的若干项（相对 root）。返回 { job } 或 { error, code }。
 export function startCompress(root, rels, { format = 'zip', level = 'normal', name = '', owner = '', ctx = null } = {}) {
-  const spec = COMPRESS_FORMATS[format];
+  const spec = Object.hasOwn(COMPRESS_FORMATS, format) && COMPRESS_FORMATS[format];
   if (!spec) return { error: '不支持的压缩格式', code: 400 };
   const executable = spec.tool();
   if (!executable) return { error: format === 'rar' ? '电脑上未安装 WinRAR，无法压缩为 RAR' : '电脑上无可用的压缩工具', code: 500 };
@@ -246,11 +245,10 @@ export function startCompress(root, rels, { format = 'zip', level = 'normal', na
   const id = randomBytes(9).toString('base64url');
   // 临时名带上真扩展名：bsdtar 按 --format 写、不看后缀，Rar.exe 则会给没有 .rar 的名字自己补一个
   const tmp = path.join(dir, `.bridge-zip-${id}${spec.ext}`);
-  const names = targets.map((target) => path.basename(target));
-  // 以 - 开头的名字会被当成开关：bsdtar 前缀 ./，Rar.exe 有 -- 收尾
+  // RAR 的 -@ 禁用文件列表解析，-- 结束开关解析。
   const args = spec.rar
-    ? ['a', '-r', '-idq', '-y', ...spec.args(level), '--', tmp, ...names]
-    : ['-c', '-f', tmp, ...spec.args(level), ...names.map((n) => (n.startsWith('-') ? './' + n : n))];
+    ? ['a', '-r', '-idq', '-y', '-@', ...spec.args(level), '--', tmp, ...targets.map((f) => path.basename(f))]
+    : ['-c', '-f', tmp, ...spec.args(level), ...targets.map(tarOperand)];
   const job = { owner, state: 'running', name: path.basename(dest), path: '', error: '', tmp, started: Date.now(), finished: 0 };
   sweepCompressJobs();
   compressJobs.set(id, job);

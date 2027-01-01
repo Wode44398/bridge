@@ -496,7 +496,7 @@
   }
   function blockDnd(target) {
     if (target && !target.mine) {
-      // 规划者是别家会话的组：头行出组菜单
+      // 别家的行：出组菜单（没有菜单的话手指长按会直接拖起来）
       const d = foreignRowDnd(target, { mouse: mouseDnd, onMenu: target.gid ? (f) => openHeadMenu(target, { x: f.x, y: f.y }) : null });
       return d && target.gid ? { ...d, oncontextmenu: (ev) => { if (ev.pointerType ? ev.pointerType !== 'mouse' : !mouseDnd) return; ev.preventDefault(); openHeadMenu(target, { x: ev.clientX, y: ev.clientY, el: ev.currentTarget }); } } : d;
     }

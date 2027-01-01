@@ -10,7 +10,7 @@ import { homeOf, strayHomes, removeHome, hasAuthFile } from './homes.mjs';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { useHost, hostOf, hostStatus, startReaper } from './hosts.mjs';
-import { pickAccount, loggedIn } from './router.mjs';
+import { pickAccount, loggedIn, smartRouting, eligible } from './router.mjs';
 import { readLimits, cachedLimits, heldLimits, cooling, resetCredits, onLimitsChange } from './limits.mjs';
 import { wakeForLimits } from './wake.mjs';
 import { activeFlows, onLoginChange, cleanupPending } from './login.mjs';
@@ -70,7 +70,7 @@ export function mustLeave(id) {
  * peek：只是预热，不算真用上（进沙箱的成员：不因此改他的当前账号）。
  * @returns {Promise<{ accountId:string, server:any, home:string, picked:string, key:string }>} key = 读数、模型目录按它记
  */
-export async function serverForTurn(ctx, { accountId = null, sessionId = null, model = null, peek = false } = {}) {
+export async function serverForTurn(ctx, { accountId = null, sessionId = null, model = null, speed = null, peek = false } = {}) {
   if (boxed(ctx)) {
     const seat = peek ? seatOf(ctx, pickCodex(ctx, { model }).accountId) : null;
     if (peek && !seat) throw err(409, '没有可用的 Codex 账号', 'no-account');
@@ -79,7 +79,7 @@ export async function serverForTurn(ctx, { accountId = null, sessionId = null, m
   let id = accountId;
   let picked = 'fixed';
   if (!id) {
-    const p = pickAccount(ctx, { model });
+    const p = pickAccount(ctx, { model, speed, peek });
     if (!p.accountId) {
       const why = p.reason === 'none-shared' && accounts.listAccounts().some((a) => !a.disabled && lendBlock(ctx, a) === 'chatgpt') ? 'none-chatgpt' : p.reason;
       throw err(503, REASON_TEXT[why] || REASON_TEXT['none-available'], why);
@@ -167,7 +167,8 @@ export async function poolSnapshot(ctx, { withLimits = false, force = false } = 
   if (boxed(ctx)) return { ...ownPool(ctx, out), boxed: true };
   return {
     accounts: out,
-    ...(admin ? { activeId: accounts.activeAccountId(), router: accounts.routerSettings(), settings: accounts.poolSettings(), logins: activeFlows() } : {}),
+    ...(smartRouting(ctx) ? { speedAccounts: eligible(ctx).map(a => a.id) } : {}),
+    ...(admin ? { activeId: accounts.activeAccountId(), pickedAt: accounts.activePickedAt(), router: accounts.routerSettings(), settings: accounts.poolSettings(), logins: activeFlows() } : {}),
   };
 }
 

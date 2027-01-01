@@ -8,7 +8,8 @@
 
 import { openSync, readSync, closeSync, readFileSync, statSync } from 'node:fs';
 import * as media from '@bridge/core/vertex-media.mjs';
-import { toolSpawn } from '@bridge/core/runtime/member-box.mjs';
+import { BusyError, sharedMediaJob } from '@bridge/core/routes/file-media/jobs.mjs';
+import { FF_INPUT_GUARD, probeMedia, runTool } from '@bridge/core/routes/file-media/tools.mjs';
 import { imageDims } from './adapters/openrouter-image.mjs';
 
 // —— 图像文件头 ——
@@ -139,31 +140,11 @@ export function wavPeaks(buf) {
 // —— 子进程 ——
 // 解码上限：4kHz 单声道 16-bit 一小时约 28.8MB，再长的只看前一小时
 const DECODE_MAX = 4000 * 2 * 3600;
-function run(file, cmd, args, { timeoutMs, maxBytes = 4 * 1024 * 1024 }) {
-  return new Promise((resolve) => {
-    let p;
-    try { p = toolSpawn(file, cmd, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }); }
-    catch { resolve(null); return; }
-    const chunks = []; let got = 0, capped = false, done = false;
-    const finish = (v) => { if (done) return; done = true; clearTimeout(timer); resolve(v); };
-    // 超时就杀：坏文件 / 网络盘卡住时别让子进程一直挂着
-    const timer = setTimeout(() => { try { p.kill('SIGKILL'); } catch {} finish(null); }, timeoutMs);
-    p.on('error', () => finish(null));
-    p.stdout.on('data', (c) => {
-      if (capped) return;
-      chunks.push(c); got += c.length;
-      if (got >= maxBytes) { capped = true; try { p.kill('SIGKILL'); } catch {} }
-    });
-    p.on('close', (code) => finish(code === 0 || capped ? { out: Buffer.concat(chunks), capped } : null));
-  });
-}
 
 /** ffprobe 一个媒体文件：{ w?, h?, duration? }（竖拍视频按旋转角换过宽高）；ffprobe 不在 / 失败回 null */
-export async function probeFile(file) {
-  const r = await run(file, 'ffprobe', ['-v', 'error', '-print_format', 'json', '-show_entries', 'stream=codec_type,width,height:stream_tags=rotate:stream_side_data=rotation:format=duration', file], { timeoutMs: 10_000 });
-  if (!r) return null;
+export async function probeFile(file, signal) {
   try {
-    const o = JSON.parse(r.out.toString('utf8'));
+    const o = await probeMedia(file, statSync(file), signal);
     const v = (o.streams || []).find((s) => s.codec_type === 'video' && s.width > 0 && s.height > 0);
     const out = {};
     if (v) {
@@ -173,15 +154,26 @@ export async function probeFile(file) {
     const d = Number(o.format?.duration);
     if (d > 0) out.duration = Math.round(d * 100) / 100;
     return out;
-  } catch { return null; }
+  } catch (error) {
+    if (signal?.aborted || error instanceof BusyError) throw error;
+    return null;
+  }
 }
 
 /** ffmpeg 把任意音频解成 4kHz 单声道 s16le 再算波形：{ peaks, duration }；ffmpeg 不在 / 解不了回 null */
-export async function decodePeaks(file) {
-  const r = await run(file, 'ffmpeg', ['-v', 'error', '-nostdin', '-i', file, '-vn', '-ac', '1', '-ar', '4000', '-f', 's16le', '-'], { timeoutMs: 30_000, maxBytes: DECODE_MAX });
-  if (!r || r.out.length < 2) return null;
-  const peaks = peaksFromS16(r.out, 0, r.out.length, 1);
-  return { peaks, ...(r.capped ? {} : { duration: Math.round((r.out.length / 2 / 4000) * 100) / 100 }) };
+export async function decodePeaks(file, signal) {
+  try {
+    const out = await runTool('ffmpeg', [
+      '-v', 'error', '-nostdin', ...FF_INPUT_GUARD, '-i', file, '-t', '3600',
+      '-vn', '-ac', '1', '-ar', '4000', '-f', 's16le', '-',
+    ], { file, signal, timeout: 30000, maxOut: DECODE_MAX });
+    if (out.length < 2) return null;
+    const peaks = peaksFromS16(out, 0, out.length, 1);
+    return { peaks, ...(out.length >= DECODE_MAX ? {} : { duration: Math.round((out.length / 2 / 4000) * 100) / 100 }) };
+  } catch (error) {
+    if (signal?.aborted || error instanceof BusyError) throw error;
+    return null;
+  }
 }
 
 // —— 补侧车 ——
@@ -208,13 +200,12 @@ export function fillImageDims(dir, rec) {
 /** 视频的宽高 / 时长（ffprobe）→ 写回侧车；回补上的字段（{ w, h, duration } 的子集）或 null */
 export function ensureVideoMeta(dir, id) {
   const k = keyOf(dir, id, 'video');
-  if (inflight.has(k)) return inflight.get(k);
-  const job = (async () => {
+  return sharedMediaJob(k, async (jobSignal) => {
     const rec = media.get(id, dir);
     if (!rec || failed.has(k)) return null;
     if (hasDims(rec) && rec.duration > 0) return null;
     const f = media.fileFor(id, dir);
-    const p = f ? await probeFile(f) : null;
+    const p = f ? await probeFile(f, jobSignal) : null;
     if (!p || (!p.w && !p.duration)) { failed.add(k); return null; }
     const patch = {};
     if (!hasDims(rec) && p.w > 0 && p.h > 0) { patch.width = p.w; patch.height = p.h; patch.dimsProbed = true; }
@@ -222,19 +213,16 @@ export function ensureVideoMeta(dir, id) {
     if (!Object.keys(patch).length) return null;
     media.updateMeta(id, patch, dir);
     return { ...(patch.width ? { w: patch.width, h: patch.height } : {}), ...(patch.duration ? { duration: patch.duration } : {}) };
-  })().finally(() => inflight.delete(k));
-  inflight.set(k, job);
-  return job;
+  }, undefined, inflight);
 }
 
 /**
  * 配音 / 音乐的波形：侧车里有就直接回；WAV 纯 JS 解；其余 ffmpeg。算出来写回侧车。
  * 回 { peaks?, duration? }（ffmpeg 不在时只有 duration，可能连 duration 都没有）；作品不存在回 null。
  */
-export function ensurePeaks(dir, id) {
+export function ensurePeaks(dir, id, signal) {
   const k = keyOf(dir, id, 'peaks');
-  if (inflight.has(k)) return inflight.get(k);
-  const job = (async () => {
+  return sharedMediaJob(k, async (jobSignal) => {
     const rec = media.get(id, dir);
     if (!rec || !isAudio(rec.kind)) return null;
     if (hasPeaks(rec)) return { peaks: rec.peaks, ...(rec.duration > 0 ? { duration: rec.duration } : {}) };
@@ -244,20 +232,27 @@ export function ensurePeaks(dir, id) {
     if (!f) { failed.add(k); return dur; }
     let r = null;
     if (String(rec.ext || '').toLowerCase() === 'wav') { try { r = wavPeaks(readFileSync(f)); } catch {} }
-    if (!r?.peaks) {
-      const d = await decodePeaks(f);
-      if (d) r = { ...r, ...d, duration: d.duration || r?.duration };
+    try {
+      if (!r?.peaks) {
+        const d = await decodePeaks(f, jobSignal);
+        if (d) r = { ...r, ...d, duration: d.duration || r?.duration };
+      }
+      if (!r?.duration && !dur.duration) {
+        const p = await probeFile(f, jobSignal);
+        if (p?.duration) r = { ...r, duration: p.duration };
+      }
+    } catch (error) {
+      // 短暂排满留待下一次补，不能记作作品损坏。
+      if (error instanceof BusyError) return { ...dur, ...r };
+      throw error;
     }
-    if (!r?.duration && !dur.duration) { const p = await probeFile(f); if (p?.duration) r = { ...r, duration: p.duration }; }
     const patch = {};
     if (r?.peaks) patch.peaks = r.peaks;
     if (!(rec.duration > 0) && r?.duration > 0) patch.duration = r.duration;
     if (Object.keys(patch).length) media.updateMeta(id, patch, dir);
     if (!patch.peaks) failed.add(k);
     return { ...dur, ...patch };
-  })().finally(() => inflight.delete(k));
-  inflight.set(k, job);
-  return job;
+  }, signal, inflight);
 }
 
 // 后台补：一次只跑一个子进程（手机一进来就列表，别同时起几十个 ffprobe）

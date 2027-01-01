@@ -14,15 +14,16 @@
 
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { existsSync, statSync, readFileSync, writeFileSync, renameSync, mkdirSync, rmSync, readdirSync } from 'node:fs';
-import { cp, rm } from 'node:fs/promises';
+import { constants, existsSync, lstatSync, readFileSync, writeFileSync, renameSync, mkdirSync, rmSync, readdirSync } from 'node:fs';
+import { copyFile, mkdir, readdir, rm } from 'node:fs/promises';
 import { requireCtx } from '../runtime/identity.mjs';
 import { readBody } from '../runtime/body.mjs';
-import { safeJoin } from '../runtime/http-file.mjs';
+import { isPathInside, safeJoin } from '../runtime/http-file.mjs';
 import { ROOT, shareOrigin, PUBLIC_DIR } from '../config/index.mjs';
 import { CAPABILITIES } from '../config/capabilities.mjs';
-import { makePwRec, checkPw, gateHtml, goneHtml, pageLang } from './share-gate.mjs';
+import { makePwRec, checkPw, gateHtml, goneHtml, pageLang, sharePathToken } from './share-gate.mjs';
 import { authorizeProjectPath } from '../project-paths.mjs';
+import { shareSourceGuard } from './share/link-guard.mjs';
 
 const SPACES_DIR = path.join(ROOT, 'share-spaces');     // 各桶存这里：share-spaces/<token>/
 const STORE_FILE = path.join(ROOT, 'share-spaces.json'); // token -> 元数据
@@ -42,10 +43,6 @@ const skipped = (p) => {
   const up = path.dirname(p);
   return existsSync(path.join(up, 'build.gradle')) || existsSync(path.join(up, 'build.gradle.kts'));
 };
-// bridge 自己的数据根（config.json 里有登录令牌等机密）：它本身或它的任何上级都不许公开分享。
-// 整机访问后主目录、盘根都点得到分享，这道闸不能再指望「够不着」。
-const norm = (p) => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
-const coversDataRoot = (abs) => { const a = norm(abs), r = norm(ROOT); return r === a || r.startsWith(a.endsWith(path.sep) ? a : a + path.sep); };
 
 let store = load();
 // S7 原型链防护：st token 是公网可控输入，普通对象下标会命中 constructor 等原型属性。store 恒无原型。
@@ -54,21 +51,48 @@ function bare(o) { return Object.assign(Object.create(null), o); }
 function load() { try { return bare(JSON.parse(readFileSync(STORE_FILE, 'utf8')) || {}); } catch { return bare({}); } }
 function save() { try { const t = STORE_FILE + '.tmp'; writeFileSync(t, JSON.stringify(store)); renameSync(t, STORE_FILE); } catch { /* 软状态，失败不致命 */ } }
 
-// 递归量一个文件/目录的总字节与项数（超限即抛，避免拷超大目录）。
-// 抛的 Error 带 .code：'items'=项数超限 / 'size'=体积超限，handleMint 据此给出说人话的 413 文本。
-function measure(abs, budget) {
+// 源目录和分享桶所在卷可能使用不同的大小写规则。按目标卷的实际结果避免覆盖。
+function snapshotPath(dir, name, isDir) {
+  const first = path.join(dir, name);
+  if (!existsSync(first)) return first;
+  const ext = isDir ? '' : path.extname(name);
+  const stem = ext ? name.slice(0, -ext.length) : name;
+  let i = 2;
+  while (existsSync(path.join(dir, `${stem} (${i})${ext}`))) i++;
+  return path.join(dir, `${stem} (${i})${ext}`);
+}
+
+// 只按核准后的真实路径复制字节，桶中不保留指回工作空间的链接。
+// 从同一棵树统计体积和项数，老桶补元数据时只统计。重复引用可以展开，循环引用不能展开。
+async function snapshot(abs, budget, { dest, guard } = {}) {
   let bytes = 0, items = 0;
-  const walk = (p) => {
-    const st = statSync(p);
+  const parents = new Set();
+  const walk = async (p, to) => {
+    const hit = guard ? guard(p) : { real: p, st: lstatSync(p) };
+    if (hit.error) throw Object.assign(new Error(hit.error), { status: hit.status });
+    const { real, st } = hit;
+    if (to && to !== dest) to = snapshotPath(path.dirname(to), path.basename(to), st.isDirectory());
+    if (st.isSymbolicLink()) return; // 老桶只统计自己的文件，不再跟随原工作空间里的链接。
     items++;
     if (items > MAX_WALK) { const e = new Error('too many items'); e.code = 'items'; throw e; }
-    if (st.isDirectory()) { for (const de of readdirSync(p)) { const c = path.join(p, de); if (!skipped(c)) walk(c); } }
-    else {
+    if (st.isDirectory()) {
+      if (parents.has(real) || (to && isPathInside(to, real, { resolveLinks: false }))) {
+        throw Object.assign(new Error('文件夹包含循环链接，无法分享'), { status: 403 });
+      }
+      parents.add(real);
+      if (to) await mkdir(to);
+      for (const name of await readdir(real)) {
+        const child = path.join(real, name);
+        if (!skipped(child)) await walk(child, to && path.join(to, name));
+      }
+      parents.delete(real);
+    } else {
       bytes += st.size;
       if (bytes > budget) { const e = new Error('total too big'); e.code = 'size'; throw e; }
+      if (to) await copyFile(real, to, constants.COPYFILE_EXCL);
     }
   };
-  walk(abs);
+  await walk(abs, dest);
   return { bytes, items };
 }
 
@@ -180,46 +204,44 @@ async function handleMint(req, res, identify) {
   }
   if (!list.length) return bad(res, 400, '无可分享的文件');
 
-  // 逐个校验 + 量大小（越界/不存在跳过）。超限时把实际值说清楚，别让用户对着裸 413 猜。
+  // 缺失的顶层项沿用旧行为跳过；权限不符时本批不发链。
   const gb = (n) => (n / 1073741824).toFixed(2) + ' GB';
+  const guard = shareSourceGuard(ctx.cwd, ctx.sandbox ? ctx.dataDir : '');
   const srcs = [];
   let total = 0;
   for (const it of list) {
     const abs = safeJoin(ctx.cwd, it.path);
-    if (!abs || abs === path.resolve(ctx.cwd)) continue;         // 不允许把整个沙箱根当一项分享
-    let st; try { st = statSync(abs); } catch { continue; }
-    if (coversDataRoot(abs)) return bad(res, 403, `「${path.basename(abs)}」包含 Bridge 数据目录（存有登录令牌等敏感信息），无法公开分享。请选择其中的内容分享。`);
-    let m;
-    try { m = measure(abs, MAX_TOTAL - total); }
-    catch (e) {
-      if (e.code === 'items') return bad(res, 413, `「${path.basename(abs)}」中的文件超过 ${MAX_WALK} 项，无法分享整个文件夹。请选择其中的内容分享。`);
-      return bad(res, 413, `分享内容超过 ${gb(MAX_TOTAL)} 上限，请减少或选择较小的内容`);
-    }
-    total += m.bytes;
+    const hit = guard(abs);
+    if (hit.status === 404) continue;
+    if (hit.error) return bad(res, hit.status, hit.error);
     const forced = it.name ? it.name.replace(/[\\/]+/g, '_').replace(/^\.+/, '').slice(0, 120) : '';
-    srcs.push({ abs, name: forced || path.basename(abs), isDir: st.isDirectory() });
+    srcs.push({ abs, name: forced || path.basename(abs), isDir: hit.st.isDirectory() });
   }
   if (!srcs.length) return bad(res, 404, '未找到所选文件');
 
   const token = crypto.randomBytes(16).toString('base64url');   // ~128bit
   const dir = path.join(SPACES_DIR, token);
   mkdirSync(dir, { recursive: true });
-  // 拷进桶（异步 cp——桶上限 2GB，同步拷会卡住 event loop 十几秒拖死全站）；同名项加序号避免覆盖。
-  const used = new Set();
+  // 同名项加序号避免覆盖。按磁盘实际查重，兼容不区分大小写的文件系统。
   let count = 0;
   for (const s of srcs) {
-    let name = s.name || 'file';
-    if (used.has(name)) {
-      const ext = s.isDir ? '' : path.extname(name);
-      const stem = ext ? name.slice(0, -ext.length) : name;
-      let i = 2; while (used.has(`${stem} (${i})${ext}`)) i++;
-      name = `${stem} (${i})${ext}`;
+    const dest = snapshotPath(dir, s.name || 'file', s.isDir);
+    try {
+      total += (await snapshot(s.abs, MAX_TOTAL - total, { dest, guard })).bytes;
+      count++;
+    } catch (e) {
+      if (e.status === 403 || e.code === 'items' || e.code === 'size') {
+        await rm(dir, { recursive: true, force: true }).catch(() => {});
+        if (e.status === 403) return bad(res, 403, e.message);
+        if (e.code === 'items') return bad(res, 413, `「${path.basename(s.abs)}」中的文件超过 ${MAX_WALK} 项，无法分享整个文件夹。请选择其中的内容分享。`);
+        return bad(res, 413, `分享内容超过 ${gb(MAX_TOTAL)} 上限，请减少或选择较小的内容`);
+      }
+      // 缺失或读失败的项可以跳过，但不能把只复制了一半的目录一起发布。
+      try { await rm(dest, { recursive: true, force: true }); }
+      catch { await rm(dir, { recursive: true, force: true }).catch(() => {}); return bad(res, 500, '复制失败'); }
     }
-    used.add(name);
-    try { await cp(s.abs, path.join(dir, name), { recursive: true, filter: (src) => src === s.abs || !skipped(src) }); count++; }
-    catch { /* 单项拷贝失败跳过，不整体失败 */ }
   }
-  if (!count) { try { rmSync(dir, { recursive: true, force: true }); } catch {}; return bad(res, 500, '复制失败'); }
+  if (!count) { await rm(dir, { recursive: true, force: true }).catch(() => {}); return bad(res, 500, '复制失败'); }
 
   const ttlH = Number.isFinite(body.ttlHours) ? Math.max(1, Math.min(MAX_TTL_H, Math.round(body.ttlHours))) : DEFAULT_TTL_H;
   const now = Date.now();
@@ -236,7 +258,7 @@ async function handleMint(req, res, identify) {
 const EXPIRED_PAGE = goneHtml('space');
 const EXPIRED_PAGE_EN = goneHtml('space', 'en');   // 浏览器语言不是中文的访客（见 pageLang）
 function serveShareApp(req, res, url) {
-  const token = decodeURIComponent(url.pathname.slice(3));
+  const token = sharePathToken(url);
   const rec = store[token];
   if (!rec || (rec.expiresAt && Date.now() > rec.expiresAt)) { res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(pageLang(req) === 'en' ? EXPIRED_PAGE_EN : EXPIRED_PAGE); return; }
   // 带密码的桶：没有正确的 ?k=<unlock> 先出密码页（验对后带 k 重进；前端 share.js 会把
@@ -257,12 +279,12 @@ function serveShareApp(req, res, url) {
 
 // GET /api/share-meta?st=<token[.k]> —— 访客页头部的元信息（项数/总大小/创建与到期时间）。
 // 与 /api/files 同一道门：st 必须解析得出（带密码的桶要带对 k），否则一律 404，不泄露桶是否存在。
-function handleMeta(req, res, url) {
+async function handleMeta(req, res, url) {
   const sh = resolveShareToken(url.searchParams.get('st') || req.headers['x-share-token'] || '');
   const rec = sh && store[sh.token];
   if (!rec) return bad(res, 404, 'not found');
   if (!Number.isFinite(rec.bytes)) {   // 老桶铸链时没记体积：量一次缓存进记录
-    try { rec.bytes = measure(sh.dir, Infinity).bytes; save(); } catch { rec.bytes = null; }
+    try { rec.bytes = (await snapshot(sh.dir, Infinity)).bytes; save(); } catch { rec.bytes = null; }
   }
   res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify({ count: rec.count, bytes: rec.bytes ?? null, createdAt: rec.createdAt, expiresAt: rec.expiresAt, locked: !!rec.pwHash }));

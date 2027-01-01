@@ -14,6 +14,7 @@ import { deviceIdFromReq, modelFromUA } from '../runtime/phone-control.mjs';
 import { describeOrigin, notePhoneClient } from '../runtime/client-origins.mjs';
 import { runClaudeChat } from '../agents/claude.mjs';
 import * as claudeProjects from '../claude-projects.mjs';
+import { ID_RE } from '../jsonfile.mjs';
 import { createSessionWorktree } from '../claude-worktrees.mjs';
 import { claudeSetting } from '../runtime/claude-settings.mjs';
 import { CLAUDE_MODELS, CLAUDE_EFFORTS, splitUltracode } from '../config/capabilities.mjs';
@@ -317,6 +318,18 @@ export function registerChatRoutes(router, { authOk, identify }) {
       };
       parsed.background = backgroundFor(req, parsed, { sessionId, ctx });
       return handler(req, res, { parsed, message, sessionId, ctx, attachments, client, billed: !!billTo });
+    }
+    // 扩展各有自己的编号格式。Claude 续聊只接受本账号的会话，新轮可能还没写出首条记录。
+    if (sessionId && (typeof parsed.sessionId !== 'string' || !ID_RE.test(sessionId))) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: '会话编号无效' }));
+      return;
+    }
+    if (sessionId && ctx.sandbox && !findGenBySession(ctx.key, sessionId)
+        && !claudeProjects.locateSessionPaths(ctx.claudeProjects, ctx, sessionId)) {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: '会话不存在或无权访问' }));
+      return;
     }
     const model = claudeModelOk(parsed.model) ? parsed.model : (MODEL || undefined);
     // 自定义 API 的模型：推理强度是它自己的档位表（设置 › Claude › 模型服务，档位 id 自由起名），按那张表收

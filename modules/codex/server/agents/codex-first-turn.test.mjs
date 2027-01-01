@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync, existsSync, readdirSync, renameSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, readdirSync, renameSync, writeFileSync, utimesSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createChatWorkspace, chatWorkspace } from '../projectless.mjs';
@@ -54,6 +54,31 @@ function setup(t) {
 }
 
 const THREAD = '0199aaaa-bbbb-7ccc-8ddd-eeeeffff0001';
+
+test('侧栏以最近一轮的时间为准，改名、换配置不让旧会话提前', (t) => {
+  const { dir } = setup(t);
+  const other = THREAD.slice(0, -1) + '2';
+  const at = Date.now() + 1000;
+  const append = (id, time) => codexHist.appendTurn(id, '问', '答', dir, { record: { at: time } });
+  const list = () => codexHist.listConversations(dir, { inbox: true }).map(s => [s.id, s.mtime]);
+  append(THREAD, at);
+  append(other, at + 1);
+  codexHist.setTitle(THREAD, dir, '改名');
+  codexHist.updateThreadMeta(THREAD, dir, { model: 'test' });
+  assert.deepEqual(list(), [[other, at + 1], [THREAD, at]]);
+  append(THREAD, at + 2);
+  assert.deepEqual(list(), [[THREAD, at + 2], [other, at + 1]]);
+  codexHist.appendTurn(other, '旧记录', '答', dir);
+  const legacy = list().find(([id]) => id === other);
+  codexHist.setTitle(other, dir, '旧记录改名');
+  codexHist.updateThreadMeta(other, dir, { model: 'another' });
+  assert.deepEqual(list().find(([id]) => id === other), legacy);
+  const file = path.join(dir, other + '.json');
+  writeFileSync(file, JSON.stringify({ id: other, turns: [{ role: 'assistant', text: '答' }] }));
+  utimesSync(file, 1000, 1000);
+  codexHist.updateThreadMeta(other, dir, { model: 'legacy' });
+  assert.deepEqual(list().find(([id]) => id === other), [other, 1000000]);
+});
 
 test('首轮失败且没有正文：仍落 sidecar（失败说明），下一条消息续同一线程', async (t) => {
   const { dir, calls, chat } = setup(t);

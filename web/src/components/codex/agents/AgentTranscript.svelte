@@ -5,17 +5,17 @@
   import { pushCodexAgent } from '../../../lib/dock.svelte.js';
   import { openTranscript } from '../../../lib/codex/agents/transcript.svelte.js';
   import { agentOf, loadRoster } from '../../../lib/codex/agents/roster.svelte.js';
-  import { agentActive, agentPulse } from '../../../lib/codex/agents/view.js';
+  import { agentActive, agentFrame, agentPulse } from '../../../lib/codex/agents/view.js';
   import { OPEN_AGENT } from './context.js';
   import AgentTurn from './AgentTurn.svelte';
 
   let { sid, id } = $props();
 
-  setContext(OPEN_AGENT, pushCodexAgent);
   // 面板按 {#key} 挂载，这一份从头到尾只看同一个子智能体
   const doc = untrack(() => openTranscript(sid, id));
   const st = doc.state;
   const agent = $derived(agentOf(sid, id));
+  setContext(OPEN_AGENT, (childId, turn) => pushCodexAgent(agentFrame(turn, childId, agent?.path || '/root')));
   const pulse = $derived(agentPulse(st.turns));
 
   onMount(() => { doc.connect(); return () => doc.close(); });

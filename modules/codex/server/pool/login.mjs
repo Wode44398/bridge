@@ -8,7 +8,7 @@ import {
   LOCAL_ID, PLACEHOLDER_LABEL, adminLabel, getAccount, listAccounts, newAccountId, upsertAccount, noteAccountInfo, removeAccount, updateAccount,
 } from './accounts.mjs';
 import { createHome, homeOf, stashRollouts, removeHome } from './homes.mjs';
-import { ensureHost, hostOf, dropHost, onAccountEvent, refreshAccountInfo } from './hosts.mjs';
+import { busy, ensureHost, hostOf, dropHost, onAccountEvent, refreshAccountInfo } from './hosts.mjs';
 import { clearCooldown } from './limits.mjs';
 
 const FLOW_TTL_MS = 15 * 60_000;
@@ -186,7 +186,7 @@ export async function deleteAccount(id) {
   const pendingFlow = flows.get(byAccount.get(id));
   if (pendingFlow) { try { await cancelLogin(pendingFlow.flowId); } catch {} }
   const server = hostOf(id);
-  if (server && (server.turns.size || server.holds?.size || server.serverRequests.size)) throw err(409, '这个账号还有任务在跑，先停掉再删');
+  if (busy(server)) throw err(409, '这个账号还有任务在跑，先停掉再删');
   // 先停用：登出那十几秒里别再有新轮选到它（删 home 时它若还在跑，会话记录写到一半就没了）
   const wasDisabled = !!a.disabled;
   updateAccount(id, { disabled: true });

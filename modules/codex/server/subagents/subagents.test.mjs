@@ -136,3 +136,60 @@ test('记录目录按线程号里的时刻推，不是完整线程号就不猜',
   assert.ok(dirs.includes('2026/12/25'));
   assert.deepEqual(dayDirs('2026-12'), []);
 });
+
+test('千条名册：跨页保序、祖先核验、并行有界，第二次读取复用已结束状态', async () => {
+  const live = new AgentLive();
+  const ids = Array.from({ length: 1024 }, (_, i) => ({
+    id: 'agent-' + i, parentThreadId: i === 1023 ? 'agent-0' : 'root',
+    status: { type: 'idle' }, createdAt: i + 1, updatedAt: i + 1,
+  }));
+  ids.push({ ...ids[0], id: 'foreign', parentThreadId: 'other' });
+  let reads = 0, concurrent = 0, peak = 0;
+  const server = {
+    id: 'workflow-list', agentLive: live, runningThreads: new Set(),
+    async request(method, p) {
+      if (method === 'thread/list') {
+        const offset = Number(p.cursor || 0);
+        assert.equal(p.ancestorThreadId, 'root');
+        return { data: ids.slice(offset, offset + p.limit), nextCursor: offset + p.limit < ids.length ? String(offset + p.limit) : null };
+      }
+      assert.equal(method, 'thread/turns/list');
+      reads++; peak = Math.max(peak, ++concurrent);
+      await new Promise(r => setImmediate(r));
+      concurrent--;
+      return { data: [{ status: p.threadId === 'agent-1023' ? 'failed' : 'completed' }] };
+    },
+  };
+  live.note('thread/tokenUsage/updated', { threadId: 'agent-1023', tokenUsage: { total: { totalTokens: 411, outputTokens: 53 } } });
+  const rows = await rowsIn(server, 'root');
+  assert.equal(rows.length, 1024);
+  assert.deepEqual(rows.map(a => a.id), ids.slice(0, -1).map(a => a.id));
+  const last = rows.at(-1);
+  assert.deepEqual([last.depth, last.status, last.tokens, last.outputTokens], [2, 'error', 411, 53]);
+  assert.ok(peak > 1 && peak <= 8);
+  await rowsIn(server, 'root');
+  assert.equal(reads, 1024);
+  live.reset();
+  assert.equal(live.usage('agent-1023'), undefined);
+});
+
+test('重复分页游标会停止，读取失败不能伪报完成', async () => {
+  const server = fakeServer('cursor-loop');
+  server.request = async () => ({ nextCursor: 'repeat', data: [] });
+  await assert.rejects(rowsIn(server, 'main'), { status: 502 });
+  const failed = fakeServer('missing-state');
+  const ask = failed.request;
+  failed.request = (method) => method === 'thread/list' ? ask(method) : Promise.reject(new Error('timeout'));
+  assert.equal(await status(rowsIn(failed, 'main')), 'unknown');
+});
+
+test('子线程同秒复用后按新一轮收尾，不沿用旧结果', async () => {
+  const server = fakeServer('same-second');
+  server.turns = ['completed'];
+  assert.equal(await status(rowsIn(server, 'main')), 'done');
+  server.runningThreads.add('kid');
+  assert.equal(await status(rowsIn(server, 'main')), 'running');
+  server.runningThreads.clear();
+  server.turns.push('failed');
+  assert.equal(await status(rowsIn(server, 'main')), 'error');
+});

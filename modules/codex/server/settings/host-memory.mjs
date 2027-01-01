@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, renameSync, writeFileSync, readFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, mkdirSync, renameSync, writeFileSync, readFileSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { listAppServers } from '../runtime/instances.mjs';
 import { LOCAL_ID, registryDir, registryBroken } from '../pool/accounts.mjs';
@@ -53,6 +53,14 @@ function saveState(id, data) {
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file + '.tmp', JSON.stringify(data), { mode: 0o600 });
   renameSync(file + '.tmp', file);
+}
+
+// 工具升级保留完整上下文，原会话因使用外部工具而失去的记忆生成资格也必须保留。
+export function inheritMemoryState(from, to) {
+  const source = prefsFile(from), file = prefsFile(to);
+  if (!existsSync(source)) return null;
+  copyFileSync(source, file, constants.COPYFILE_EXCL);
+  return () => unlinkSync(file);
 }
 
 export function chatPrefs(id) {

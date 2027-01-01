@@ -31,7 +31,11 @@ const { sessionQuestions, waitForAnswer, pendingQuestions } = await import('@bri
 const { pendingOfGen, answerPlan } = await import('../agent-ops.mjs');
 const { provideModelService } = await import('@bridge/core/runtime/model-services.mjs');
 const { busTap } = await import('@bridge/core/runtime/bus.mjs');
-const { _resetCatalogForTest } = await import('../models/catalog.mjs');
+const { _resetCatalogForTest, _setCatalogForTest, cachedModels, forgetCatalog } = await import('../models/catalog.mjs');
+const { menuModels } = await import('../routes/models.mjs');
+const { pickAccount, nextAccount } = await import('../pool/router.mjs');
+const { relocation } = await import('../agents/codex/switch.mjs');
+const { _storeForTest, _resetLimitsForTest } = await import('../pool/limits.mjs');
 const { hubHome, serviceTag, hubServices } = await import('../hub/provider.mjs');
 const { findRollouts } = await import('../pool/migrate.mjs');
 const { registerCollabDriver } = await import('@bridge/core/collab/drivers.mjs');
@@ -191,6 +195,73 @@ test('settings：五项与现值；权限档按身份夹紧、侧车没记是 nu
   assert.deepEqual(D.settings({ ...ctx, allowCodex: false }, T), []);
 });
 
+test('同型号的速度按选号结果预览，已有会话用自己的目录，预览不会切换账号', (t) => {
+  t.after(_resetLimitsForTest);
+  const model = 'gpt-6.2-sol', sol = { model, isDefault: true, serviceTiers: [{ id: 'priority' }] };
+  _setCatalogForTest('cx-a', [sol]);
+  _setCatalogForTest('cx-b', [{ ...sol, serviceTiers: [...sol.serviceTiers, { id: 'ultrafast' }] }]);
+  const catalogs = { 'cx-a': cachedModels('cx-a'), 'cx-b': cachedModels('cx-b') };
+  const preview = (order = ['cx-a', 'cx-b']) => menuModels(ctx, order, catalogs)[0].serviceTiers.map(t => t.id);
+  accounts.setActive('cx-b', { byHand: true });
+  assert.deepEqual(preview(), ['priority', 'ultrafast']);
+  accounts.setActive('cx-a', { byHand: true });
+  assert.deepEqual(preview(['cx-b', 'cx-a']), ['priority']);
+  ownThread(T, 'cx-b');
+  assert.deepEqual(ids(byKey(D.settings(ctx, T)).speed), ['standard', 'fast', 'ultrafast']);
+  accounts.setRouterSettings({ enabled: true, strategy: 'smart' });
+  const used = (id, usedPercent) => _storeForTest(id, { rateLimits: { limitId: 'codex', primary: { usedPercent, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + 7200 } } }, { full: true });
+  used('cx-a', 70);
+  used('cx-b', 20);
+  assert.deepEqual(preview(), ['priority', 'ultrafast']);
+  used('cx-b', 90);
+  assert.deepEqual(preview(), ['priority', 'ultrafast'], 'Plus 剩余额度更多仍能看到 Ultrafast');
+  const route = speed => pickAccount(ctx, { model, speed }).accountId;
+  assert.equal(route('fast'), 'cx-a');
+  assert.equal(route('ultrafast'), 'cx-b');
+  const move = (fromId, desktop = false) => relocation(ctx, { threadId: T, fromId, model, speed: 'ultrafast', desktop });
+  assert.deepEqual(move('cx-a'), { to: 'cx-b', reason: 'speed' });
+  assert.equal(move('cx-b'), null);
+  assert.equal(move('cx-a', true), null);
+  used('cx-b', 100);
+  assert.deepEqual(preview(), ['priority']);
+  assert.equal(move('cx-a'), null, '不能为提速迁到冷却的账号');
+  used('cx-b', 30);
+  forgetCatalog('cx-a');
+  assert.equal(move('cx-a'), null, '目录未知不因为速度搬动旧会话');
+  _setCatalogForTest('cx-a', [{ model: 'other' }]);
+  assert.deepEqual(relocation(ctx, { threadId: T, fromId: 'cx-a', model, speed: null }), { to: 'cx-b', reason: 'model' });
+  assert.equal(relocation(ctx, { threadId: T, fromId: 'cx-a', model }), null, '非开轮操作不按型号迁移');
+  accounts.setRouterSettings({ enabled: true, strategy: 'fill' });
+  catalogs['cx-a'] = cachedModels('cx-a');
+  assert.deepEqual(preview(['cx-b', 'cx-a']), ['priority', 'ultrafast']);
+  assert.equal(accounts.activeAccountId(), 'cx-a');
+});
+
+test('智能分派只按账号目录匹配型号和速度，新增档位自动生效，换号只考虑可用账号', () => {
+  const fast = [{ id: 'priority' }], both = [...fast, { id: 'ultrafast' }];
+  const sol = 'gpt-6.2-sol', astra = 'gpt-6.2-astra', next = 'gpt-6.3-astra';
+  const directory = (id, ultra) => _setCatalogForTest(id, [sol, astra, next].map(model => ({
+    model, serviceTiers: ultra.includes(model) ? both : fast,
+  })));
+  addAccount('cx-c');
+  accounts.setRouterSettings({ enabled: true, strategy: 'smart', seamless: true });
+  directory('cx-a', []);
+  directory('cx-b', [sol]);
+  directory('cx-c', [sol, astra]);
+  const speed = 'ultrafast', pick = model => pickAccount(ctx, { model, speed }).accountId;
+  const menu = () => menuModels(ctx, ['cx-a', 'cx-b', 'cx-c'], Object.fromEntries(['cx-a', 'cx-b', 'cx-c'].map(id => [id, cachedModels(id)])))
+    .filter(m => m.serviceTiers.some(t => t.id === speed)).map(m => m.model);
+  assert.deepEqual(menu(), [sol, astra]);
+  assert.equal(pick(sol), 'cx-b');
+  assert.equal(pick(astra), 'cx-c');
+  assert.equal(nextAccount(ctx, 'cx-b', { model: sol, speed }), 'cx-c');
+  directory('cx-c', [sol, astra, next]);
+  assert.deepEqual(menu(), [sol, astra, next]);
+  assert.equal(pick(next), 'cx-c');
+  accounts.setFreeze('cx-c', { frozen: true });
+  assert.deepEqual(menu(), [sol]);
+});
+
 test('settings：模型中心的线程列模型中心的模型、按型号的档位与速度', () => {
   const svc = hubService();
   try {
@@ -302,7 +373,7 @@ test('换号 号池 → 模型中心 → 号池：改写提供方、去 creator_
     assert.equal(wrong.ok, false);
     assert.match(wrong.reason, /把 account 一起改成那个号/);
 
-    // 回号池：模型回这个号的默认，Ultrafast 以外照旧记 Fast
+    // 回号池：模型回这个号的默认，原有 Fast 可用时保留。
     const back = await D.configure(ctx, T, { account: 'cx-b' });
     assert.equal(back.ok, true, JSON.stringify(back));
     assert.equal(back.changed.model, 'gpt-6.2-sol');
@@ -408,7 +479,7 @@ test('fork：turns 往回数（只数带用户消息的轮）给 lastTurnId，�
   ownThread(T, 'cx-a');
   const calls = stub('cx-a', {
     'thread/turns/list': turnsList(['t3', true], ['t2', true], ['t1', true]),
-    'thread/fork': () => ({ thread: { id: FORKED } }),
+    'thread/fork': p => ({ thread: { id: p.lastTurnId ? FORKED : T2 } }),
   });
   const r = await D.actions.fork.run(ctx, T, { turns: 1 });
   assert.equal(r.ok, true, JSON.stringify(r));
@@ -416,8 +487,13 @@ test('fork：turns 往回数（只数带用户消息的轮）给 lastTurnId，�
   assert.match(r.text, new RegExp(`codex:${FORKED}`));
   assert.equal(calls.find((c) => c.method === 'thread/fork').params.lastTurnId, 't2');
   assert.equal(threadAccount(FORKED), 'cx-a');
+  const first = metaOf(FORKED);
   const whole = await D.actions.fork.run(ctx, T, {});
   assert.equal(whole.ok, true);
+  assert.equal(whole.id, T2);
+  assert.equal(metaOf(T2).parentId, T);
+  assert.equal(first.forkedFromTurnId, 't2');
+  assert.deepEqual(metaOf(FORKED), first);
   assert.equal('lastTurnId' in calls.filter((c) => c.method === 'thread/fork').at(-1).params, false);
   assert.equal((await D.actions.fork.run(ctx, T, { turns: 9 })).code, 'bad_args');
   assert.equal((await D.actions.fork.run(ctx, T, { turns: -1 })).code, 'bad_args');

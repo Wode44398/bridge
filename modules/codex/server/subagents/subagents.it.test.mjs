@@ -13,6 +13,7 @@ import { getAppServer, removeAppServer } from '../runtime/instances.mjs';
 import { startMockResponses, writeMockConfig, MOCK_ENV, mockText, mockFunctionCall } from '../testing/mock-responses.mjs';
 import { runCodexChat } from '../agents/codex.mjs';
 import { setThreadAccount } from '../ownership.mjs';
+import { resumeAgents, stopAgent } from './control.mjs';
 import * as subagents from './index.mjs';
 
 const skip = process.env.BRIDGE_CODEX_IT === '1' ? false : '需要 BRIDGE_CODEX_IT=1 与本机 Codex';
@@ -32,12 +33,12 @@ function fakeRes() {
   return res;
 }
 
-async function setup(t) {
+async function setup(t, script) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'codex-sub-it-'));
   accounts._setRegistryFileForTest(path.join(dir, 'accounts.json'));
   _setHostFactoryForTest((a) => getAppServer(a.id, { home: a.home, inherit: 'pool', env: MOCK_ENV, label: a.label }));
   const nth = new Map();
-  const mock = await startMockResponses({ script: (body) => {
+  const mock = await startMockResponses({ script: script || ((body) => {
     // 是谁在问：派下来的任务写着收件人；都没有的是主线程，其中不带「开始」的是预热
     const input = body.input || [];
     const who = (input.find((i) => i.type === 'agent_message')?.recipient || '/root').split('/').pop();
@@ -50,7 +51,7 @@ async function setup(t) {
     if (n === 2) return { items: [mockFunctionCall('exec_command', { cmd: 'echo first-step' })] };
     if (n === 3) return { items: [mockFunctionCall('exec_command', { cmd: 'Start-Sleep -Milliseconds 1800; echo second-step', yield_time_ms: 9000 })] };
     return { items: [mockText('子的答复，分几段写出来')], textDeltas: ['子的答复，', '分几段', '写出来'], chunkDelayMs: 200 };
-  } });
+  }) });
   for (const id of [...IDS, 'cx-sub-local']) {
     const home = createHome(id);
     writeMockConfig(home, { baseUrl: mock.baseUrl, extra: '[features.multi_agent_v2]\nenabled = true\n' });
@@ -67,8 +68,84 @@ async function setup(t) {
   });
   const work = path.join(dir, 'work');
   mkdirSync(work, { recursive: true });
-  return { work, ctx: { kind: 'admin', key: 'admin-sub-it', shell: false, cwd: work, codexHist: path.join(dir, 'hist') } };
+  const codexProjects = path.join(dir, 'projects.json');
+  writeFileSync(codexProjects, JSON.stringify({ projects: [{ id: 'p1', path: work }] }));
+  return { work, ctx: { kind: 'admin', key: 'admin-sub-it', allowCodex: true, shell: false, cwd: work, codexProjects, codexHist: path.join(dir, 'hist') } };
 }
+
+test('单独停止、主轮不受影响，重启后由原会话按 UUID 续跑，已完成项不重发', { skip, timeout: 90_000 }, async (t) => {
+  let target, release, checkpoint, resumedInput;
+  const hold = new Promise(resolve => { release = resolve; });
+  const calls = new Map();
+  const { ctx, work } = await setup(t, async (body) => {
+    const input = body.input || [];
+    const who = (input.find(i => i.type === 'agent_message')?.recipient || '/root').split('/').pop();
+    if (who === 'root' && !JSON.stringify(input).includes('开始两项')) return { items: [mockText('预热')] };
+    const n = (calls.get(who) || 0) + 1;
+    calls.set(who, n);
+    if (who === 'first') return { items: [mockText('已完成第一项')] };
+    if (who === 'second') {
+      if (n === 1) return { items: [mockText('慢任务')], delayMs: 3500 };
+      resumedInput = JSON.stringify(input);
+      return { items: [mockText('第二项已完成')] };
+    }
+    if (n === 1) return { items: ['first', 'second'].map(name =>
+      collab('spawn_agent', { task_name: name, message: '任务-' + name, fork_turns: 'none' }).items[0]) };
+    if (n === 2) { await hold; return { items: [mockText('主对话继续完成')] }; }
+    if (n === 3) {
+      checkpoint = input.flatMap(i => i.content || []).map(c => c.text || '').find(s => s.includes('本轮工作流断点'));
+      return collab('followup_task', { target, message: '请从上次中断处继续' });
+    }
+    if (n === 4 && !JSON.stringify(input).includes('第二项已完成')) return collab('wait_agent', { timeout_ms: 10_000 });
+    return { items: [mockText('已汇总')] };
+  });
+  t.after(() => release());
+  const res = fakeRes();
+  const run = runCodexChat({}, res, {
+    message: '开始两项', codexModel: 'mock-model', codexEffort: 'medium', codexAccount: IDS[0],
+    codexProject: { id: 'p1', name: 'p', path: work }, attachments: [], attachmentMeta: [], ctx,
+  });
+  const session = await until(() => res.events.find(e => e.type === 'session')?.sessionId, '主线程');
+  const read = async () => (await subagents.listAgents(ctx, { session })).agents;
+  const row = async (path, status) => (await read()).find(a => a.path === '/root/' + path && a.status === status);
+  const done = await until(() => row('first', 'done'), '第一项完成');
+  const live = await until(() => row('second', 'running').then(a => a?.canStop && a), '第二项进行中');
+  const server = hostOf(IDS[0]), parentTurn = server.activeTurnId(session);
+  target = live.id;
+  assert.ok(live.turnId && parentTurn && live.turnId !== parentTurn);
+  await assert.rejects(stopAgent(ctx, { session, agent: target, expectedTurnId: parentTurn }), { code: 'agent-changed' });
+  await assert.rejects(stopAgent(ctx, { session, agent: session, expectedTurnId: parentTurn }), { status: 404 });
+  await assert.rejects(stopAgent({ ...ctx, key: 'other' }, { session, agent: target, expectedTurnId: live.turnId }), { status: 404 });
+  await stopAgent(ctx, { session, agent: target, expectedTurnId: live.turnId });
+  const stopped = await until(() => row('second', 'stopped'), '第二项停止');
+  assert.equal(stopped.canResume, true);
+  assert.equal(server.activeTurnId(session), parentTurn);
+  const request = { session, agents: [done, stopped] };
+  await assert.rejects(resumeAgents(ctx, request), { code: 'workflow-busy' });
+  release();
+  await run;
+  assert.ok(res.events.some(e => e.type === 'done'));
+  const move = (fromId, toId) => migrateThread({ threadId: session, fromId, toId, onCopied: () => setThreadAccount(ctx, session, toId) });
+  await move(IDS[0], IDS[1]);
+  const old = await row('second', 'stopped');
+  assert.deepEqual([old.canResume, old.resumeBlocked], [false, 'other-account']);
+  await assert.rejects(resumeAgents(ctx, request, { human: true }), { code: 'workflow-account' });
+  await move(IDS[1], IDS[0]);
+  await server.stop({ graceful: false });
+  const result = await resumeAgents(ctx, request, { human: true });
+  assert.deepEqual(result, { ok: true, mode: 'parent', resumed: [target], skipped: 1 });
+  const finished = await until(() => row('second', 'done'), '原子线程完成');
+  assert.equal(finished.id, target);
+  assert.notEqual(finished.turnId, live.turnId);
+  assert.match(checkpoint, /第 1 批已完成，保留序号 1/);
+  assert.ok(checkpoint.includes(target) && !checkpoint.includes(done.id));
+  assert.ok(!checkpoint.includes('开始两项') && !checkpoint.includes('任务-second'));
+  assert.match(resumedInput, /任务-second.*请从上次中断处继续/s);
+  assert.equal(calls.get('first'), 1);
+  assert.equal(calls.get('second'), 2);
+  await until(() => !server.activeTurnId(session), '主线程汇总');
+  await assert.rejects(resumeAgents(ctx, request), { code: 'workflow-changed' });
+});
 
 test('列出父子孙、中途接流不漏不重、别人读不到、换号后仍能读', { skip, timeout: 120_000 }, async (t) => {
   const { ctx, work } = await setup(t);

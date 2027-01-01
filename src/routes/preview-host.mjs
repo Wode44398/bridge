@@ -11,7 +11,7 @@
 
 import http from 'node:http';
 import { upgradeClaimed } from '../runtime/ws-server.mjs';
-import net from 'node:net';
+import { relayHttp, relayUpgrade } from '../runtime/loopback-relay.mjs';
 import { PV_PUBLIC_DOMAIN } from '../config/index.mjs';
 import { getModule } from '../modules/registry.mjs';
 import { forwardByToken, proxyForward } from '../runtime/device-forward.mjs';
@@ -20,7 +20,6 @@ import { forwardByToken, proxyForward } from '../runtime/device-forward.mjs';
 const harnessEndpoints = () => getModule('dimensio')?.harnessEndpoints?.() || [];
 import { pageLang } from './share-gate.mjs';
 
-const HARNESS_HOST = '127.0.0.1';
 const TOKEN_RE = /^pv-([a-z0-9]{8,40})$/;
 const CACHE_MS = 5000;
 
@@ -34,6 +33,7 @@ function fetchServices(ep) {
       { host: ep.host, port: ep.port, path: '/api/preview/services', method: 'GET', timeout: 2000, headers: ep.headers },
       (res) => {
         let body = '';
+        res.on('error', reject);
         res.on('data', (c) => { body += c; });
         res.on('end', () => {
           try { resolve(JSON.parse(body)); } catch (e) { reject(e); }
@@ -41,6 +41,7 @@ function fetchServices(ep) {
       },
     );
     r.on('error', reject);
+    r.once('upgrade', (_res, socket) => { socket.destroy(); reject(new Error('unexpected upgrade')); });
     r.on('timeout', () => { r.destroy(); reject(new Error('timeout')); });
     r.end();
   });
@@ -80,31 +81,20 @@ export function pvTokenFromHost(hostHeader) {
 async function resolvePort(token) {
   let map = await serviceMap();
   if (!map.has(token)) map = await serviceMap(true);
-  return map.get(token) ?? null;
+  const port = map.get(token);
+  return Number.isInteger(port) && port > 0 && port <= 65535 ? port : null;
 }
 
-function proxyHttp(req, res, port) {
-  const headers = { ...req.headers };
-  delete headers.connection;
-  // dev server 眼里这就是本机访问；X-Forwarded-* 留给讲究的框架自己用。
-  headers.host = `localhost:${port}`;
-  headers['x-forwarded-proto'] = 'https';
-  headers['x-forwarded-host'] = String(req.headers.host || '');
-  const upstream = http.request(
-    { host: HARNESS_HOST, port, path: req.url, method: req.method, headers },
-    (ures) => {
-      res.writeHead(ures.statusCode || 502, ures.headers);
-      ures.pipe(res);
+function previewTarget(port) {
+  return {
+    port,
+    prepareHeaders(headers, req) {
+      // dev server 按本机 Host 处理，外部 Host 留给需要它的框架。
+      headers.host = `localhost:${port}`;
+      headers['x-forwarded-proto'] = 'https';
+      headers['x-forwarded-host'] = String(req.headers.host || '');
     },
-  );
-  upstream.on('error', () => {
-    if (!res.headersSent) {
-      res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end(pageLang({ headers: req.headers }) === 'en' ? 'Can’t reach the preview server. It may have just restarted or exited.' : '预览服务不可达（可能刚重启或已退出）');
-    } else { try { res.end(); } catch { /* ignore */ } }
-  });
-  res.on('close', () => { if (!res.writableFinished) upstream.destroy(); });
-  req.pipe(upstream);
+  };
 }
 
 const gone = (res) => {
@@ -134,47 +124,41 @@ export function registerPreviewHostRoutes(router) {
         if (req.method === 'GET' || req.method === 'HEAD') { res.writeHead(302, { Location: `/fwd/${m[1]}/${rest}` }); res.end(); return false; }
         rest = '/' + rest;
       }
-      proxyForward(req, res, f, rest, { mode: 'path' });
+      await proxyForward(req, res, f, rest, { mode: 'path' });
       return false;
     }
     const token = pvTokenFromHost(req.headers.host);
     if (!token) return; // 不是预览子域 → 继续正常分派
     const fwd = forwardByToken(token);
-    if (fwd) { proxyForward(req, res, fwd, req.url, { mode: 'host' }); return false; }
+    if (fwd) { await proxyForward(req, res, fwd, req.url, { mode: 'host' }); return false; }
     const port = await resolvePort(token);
     if (!port) { gone(res); return false; }
-    proxyHttp(req, res, port);
+    relayHttp(req, res, {
+      ...previewTarget(port),
+      unavailable: pageLang({ headers: req.headers }) === 'en' ? 'Can’t reach the preview server. It may have just restarted or exited.' : '预览服务不可达（可能刚重启或已退出）',
+    });
     return false;
   });
 }
 
 // WebSocket（vite HMR 等）：upgrade 不走 router.dispatch，单独挂在 server 上。
-// 对目标端口建裸 TCP，原样重放请求行+头，然后双向管道。
 // 返回撤销函数（插件停用时摘掉监听）。
 export function attachPreviewHostUpgrade(server) {
   const onUpgrade = async (req, socket, head) => {
     const token = pvTokenFromHost(req.headers.host);
     // 不是预览域名：bridge 自己的 WebSocket 端点（如安卓画面流）由登记了路径的功能处理，其余销毁
     if (!token) { if (!upgradeClaimed(req)) socket.destroy(); return; }
-    // 设备端口转发暂不转 WebSocket（vite 热更新连不上，页面照常可用）
-    if (forwardByToken(token)) { socket.destroy(); return; }
-    const port = await resolvePort(token);
-    if (!port) { socket.destroy(); return; }
-    const up = net.connect(port, HARNESS_HOST, () => {
-      let raw = `${req.method} ${req.url} HTTP/1.1\r\n`;
-      for (let i = 0; i < req.rawHeaders.length; i += 2) {
-        const k = req.rawHeaders[i];
-        const v = k.toLowerCase() === 'host' ? `localhost:${port}` : req.rawHeaders[i + 1];
-        raw += `${k}: ${v}\r\n`;
-      }
-      raw += '\r\n';
-      up.write(raw);
-      if (head && head.length) up.write(head);
-      up.pipe(socket);
-      socket.pipe(up);
-    });
-    up.on('error', () => socket.destroy());
-    socket.on('error', () => up.destroy());
+    // 查注册表时对端也可能断线；异步事件监听器抛出的错误不会交给路由层。
+    const disconnect = () => socket.destroy();
+    socket.on('error', disconnect);
+    try {
+      // 设备端口转发暂不转 WebSocket（vite 热更新连不上，页面照常可用）
+      if (forwardByToken(token)) { socket.destroy(); return; }
+      const port = await resolvePort(token);
+      if (!port || socket.destroyed) { socket.destroy(); return; }
+      relayUpgrade(req, socket, head, previewTarget(port));
+    } catch { socket.destroy(); }
+    finally { socket.off('error', disconnect); }
   };
   server.on('upgrade', onUpgrade);
   return () => server.off('upgrade', onUpgrade);

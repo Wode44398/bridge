@@ -8,9 +8,10 @@ import { listAccounts, activeAccountId, routerSettings, setActive, accountIsFroz
 import { homeOf, hasAuthFile } from './homes.mjs';
 import { cooling, headroom } from './limits.mjs';
 import { lendBlock } from './lend.mjs';
+import { boxed } from '@bridge/core/runtime/member-box.mjs';
 
-let supportsModel = () => true;
-/** 模型目录（models/catalog.mjs）登记「这个号支不支持这个模型」的判断。 */
+let supportsModel = () => null;
+/** 目录未知返回 null：允许尝试，但不足以认定必须换号或应该迁入。 */
 export function setModelSupport(fn) { if (typeof fn === 'function') supportsModel = fn; }
 
 export const memberOf = (ctx) => ctx?.kind !== 'admin';
@@ -34,7 +35,19 @@ export function spent(a) {
 /** 这个身份此刻能开新会话的号，按注册表顺序。 */
 export function eligible(ctx, { model = null, exclude = [] } = {}) {
   const skip = new Set(exclude);
-  return reachable(ctx).filter((a) => !skip.has(a.id) && !accountIsFrozen(a) && loggedIn(a) && !spent(a) && (!model || supportsModel(a.id, model)));
+  return reachable(ctx).filter((a) => !skip.has(a.id) && !accountIsFrozen(a) && loggedIn(a) && !spent(a) && (!model || supportsModel(a.id, model) !== false));
+}
+
+// 沙箱成员有自己的账号选择和计费边界，不能因速度跨到另一侧。
+export function smartRouting(ctx, r = routerSettings()) {
+  return r.enabled && r.strategy === 'smart' && !boxed(ctx);
+}
+
+/** 只有原号明确缺少所选型号或速度、且目标号明确支持时才迁移。 */
+export function smartTarget(ctx, fromId, model, speed) {
+  if (!model || !smartRouting(ctx) || supportsModel(fromId, model, speed) !== false) return null;
+  const { accountId } = pickAccount(ctx, { model, speed });
+  return accountId && supportsModel(accountId, model, speed) === true ? accountId : null;
 }
 
 function score(a, order) {
@@ -49,11 +62,16 @@ function score(a, order) {
  * @returns {{ accountId:string|null, reason:string }}
  *   reason：none-shared（成员没有共享号）/ none-available（都不可用）/ active / primary / fill / smart
  */
-export function pickAccount(ctx, { model = null, exclude = [] } = {}) {
+export function pickAccount(ctx, { model = null, speed = null, exclude = [], peek = false } = {}) {
   const r = routerSettings();
   // 按模型筛：哪个号都没有这个模型（没选模型时用的静态默认，免费号目录里常没有）就不按模型筛——
   // 后面会按选中号的目录把模型夹成它的默认模型，比回「没有可用的号」强
   let list = eligible(ctx, { model, exclude });
+  // 先满足所选档位，再按额度打分。支持该档的号全都撞线时，仍可按原规则降档续跑。
+  if (model && smartRouting(ctx, r)) {
+    const fit = list.filter(a => supportsModel(a.id, model, speed) === true);
+    if (fit.length) list = fit;
+  }
   if (!list.length && model) list = eligible(ctx, { exclude });
   const active = activeAccountId();
   if (!reachable(ctx).length) return { accountId: null, reason: memberOf(ctx) ? 'none-shared' : 'none-available' };
@@ -68,7 +86,7 @@ export function pickAccount(ctx, { model = null, exclude = [] } = {}) {
   if (r.strategy === 'fill') {
     const cur = list.find((a) => a.id === active);
     if (cur) return { accountId: cur.id, reason: 'fill' };
-    if (!memberOf(ctx)) setActive(list[0].id);
+    if (!peek && !memberOf(ctx)) setActive(list[0].id);
     return { accountId: list[0].id, reason: 'fill' };
   }
   let best = list[0];
@@ -78,9 +96,9 @@ export function pickAccount(ctx, { model = null, exclude = [] } = {}) {
 }
 
 /** 撞线后接手的号（seamless 换号用）：同一身份可用、排除撞线的那个。选号关着时不换。 */
-export function nextAccount(ctx, fromId, { model = null } = {}) {
+export function nextAccount(ctx, fromId, { model = null, speed = null } = {}) {
   const r = routerSettings();
   if (!r.enabled || !r.seamless) return null;
-  const pick = pickAccount(ctx, { model, exclude: [fromId] });
+  const pick = pickAccount(ctx, { model, speed, exclude: [fromId] });
   return pick.accountId && pick.accountId !== fromId ? pick.accountId : null;
 }

@@ -8,9 +8,11 @@ import { readdir as readdirAsync, stat as statAsync, cp as cpAsync, rm as rmAsyn
 import { requireCtx, requireReadCtx } from '../runtime/identity.mjs';
 import { readBody } from '../runtime/body.mjs';
 import { sanitizeName, sweepStaleParts } from '../runtime/paths.mjs';
+import { appendPart, intParam } from '../runtime/append-part.mjs';
 import { safeJoin, isPathInside, withinRoot } from '../runtime/http-file.mjs';
 import { recyclePaths } from '../runtime/recycle.mjs';
 import { authorizeProjectPath } from '../project-paths.mjs';
+import { allowedRoots } from '../runtime/principal.mjs';
 import { INTERNAL_IDENTITY, requestActor } from '../runtime/identity.mjs';
 import { noteWrites, noteUserWrite, noteUnknownWrite } from '../collab/memory/index.mjs';
 import { guardedTarget, systemWriteViolation } from '../runtime/member-boundary.mjs';
@@ -59,6 +61,12 @@ export function scopeCtx(ctx, rawWs, res) {
     bad(res, error?.status || 403, error?.message || 'forbidden');
     return null;
   }
+}
+
+// 项目目录只是本次操作的起点；真实目标仍按切换前的身份授权，主机可以跨工作空间。
+export function workspaceAllows(ctx, existingPath) {
+  const roots = allowedRoots(ctx[MEMORY_ID_CTX] || ctx);
+  return roots === null || roots.some((root) => isPathInside(existingPath, root));
 }
 
 // target 相对 fromDir 的位置：'same' | 'inside' | 'outside'。
@@ -223,13 +231,16 @@ export function writeWorkspaceFile(root, rel, content, { maxBytes = 1_000_000 } 
   }
 }
 
-export function moveWorkspaceFile(root, srcRel, destRel) {
+export function moveWorkspaceFile(root, srcRel, destRel, ctx = null) {
+  // 工具移动仍沿用原有 .git / 系统目录保护，另外核对成员自身的数据目录。
+  const blocked = target => protectedTarget(root, target) || (ctx?.sandbox && ctx.dataDir
+    && systemWriteViolation('Write', { file_path: path.resolve(target) }, ctx.dataDir, root));
   const hasDotDot = (value) => String(value || '').split(/[\\/]+/).some((segment) => segment === '..');
   if (hasDotDot(srcRel) || hasDotDot(destRel)) return { error: '路径不能包含 ..，仅可在工作空间内移动' };
   const src = safeJoin(root, srcRel);
   const dst = safeJoin(root, destRel);
   if (!src || !dst || src === path.resolve(root) || dst === path.resolve(root)
-    || protectedTarget(root, src) || protectedTarget(root, dst)) return { error: '路径超出工作空间范围或涉及 Bridge 系统目录' };
+    || blocked(src) || blocked(dst)) return { error: '路径超出工作空间范围或涉及 Bridge 系统目录' };
   if (!existsSync(src)) return { error: '源路径不存在' };
   const srcResolved = path.resolve(src);
   const dstResolved = path.resolve(dst);
@@ -314,7 +325,7 @@ export async function handleList(req, res, url, identify) {
 
 const validUploadId = (value) => /^[a-zA-Z0-9]{6,40}$/.test(value);
 
-export function handleUpload(req, res, url, identify) {
+export async function handleUpload(req, res, url, identify) {
   // 提前回绝（401/403/404/400…）时把没读的请求体排掉：否则连接被重置，客户端只看到「网络错误」
   // 而拿不到状态码——上传引擎会把一个注定失败的请求当断网反复重试。
   res.once('finish', () => { if (!req.complete && !req.destroyed) req.resume(); });
@@ -324,12 +335,10 @@ export function handleUpload(req, res, url, identify) {
   if (!ctx) return;
   const dir = safeJoin(ctx.cwd, url.searchParams.get('path') || '');
   if (!dir || protectedTarget(ctx.cwd, dir, ctx)) return bad(res, 403, 'forbidden');
-  // 转正时的文件名也要过一遍（比如传一个叫 .git 的指针文件）
-  const upName = url.searchParams.get('name');
-  if (upName != null) {
-    let n = 'file'; try { n = sanitizeName(decodeURIComponent(upName)); } catch {}
-    if (protectedTarget(ctx.cwd, path.join(dir, n), ctx)) return bad(res, 403, 'forbidden');
-  }
+  // searchParams 已解码。校验、旧协议追加、偏移写和流结束时转正都用同一个文件名。
+  const rawName = url.searchParams.get('name');
+  const name = sanitizeName(rawName || 'file');
+  if (rawName != null && protectedTarget(ctx.cwd, path.join(dir, name), ctx)) return bad(res, 403, 'forbidden');
   if (url.searchParams.get('mk') === '1') { try { mkdirSync(dir, { recursive: true }); } catch {} }
   try { if (!statSync(dir).isDirectory()) return bad(res, 404, 'no such folder'); } catch { return bad(res, 404, 'no such folder'); }
   const id = url.searchParams.get('id') || '';
@@ -344,62 +353,21 @@ export function handleUpload(req, res, url, identify) {
     try { rmSync(part, { force: true }); } catch {}
     return okJson(res, { ok: true });
   }
-  if (url.searchParams.get('commit') === '1') { req.resume(); return commitPart(res, url, dir, part, (dest) => memoryReceipt(req, ctx, dest)); }
-  if (url.searchParams.has('off')) return writePartAt(req, res, url, dir, part, (dest) => memoryReceipt(req, ctx, dest));
-  // 旧协议（按到达顺序追加、last=1 收尾）：老版本客户端与笔记插图还在用，原样保留。
-  let existing = 0;
-  try { existing = statSync(part).size; } catch {}
-  if (!existing) sweepStaleParts(dir);
-  if (existing > MAX_UPLOAD) {
-    try { rmSync(part, { force: true }); } catch {}
-    return bad(res, 413, 'too large');
-  }
-  const declared = Number(req.headers['content-length']);
-  if (Number.isFinite(declared) && declared >= 0 && existing + declared > MAX_UPLOAD) {
-    try { rmSync(part, { force: true }); } catch {}
-    bad(res, 413, 'too large');
-    req.resume();
-    return;
-  }
-  const writer = createWriteStream(part, { flags: 'a' });
-  let received = 0;
-  let overflow = false;
-  const cleanupPart = () => { try { rmSync(part, { force: true }); } catch {} };
-  const rejectTooLarge = () => {
-    if (overflow) return;
-    overflow = true;
-    req.unpipe(writer);
-    writer.once('close', cleanupPart);
-    try { writer.destroy(); } catch {}
-    cleanupPart();
-    if (!res.writableEnded) bad(res, 413, 'too large');
-    req.resume();
-  };
-  req.on('data', (chunk) => {
-    received += chunk.length;
-    if (existing + received > MAX_UPLOAD) rejectTooLarge();
-  });
-  req.on('error', () => { try { writer.destroy(); } catch {} });
-  writer.on('error', () => {
-    if (overflow) cleanupPart();
-    else if (!res.writableEnded) bad(res, 500, 'write error');
-  });
-  writer.on('finish', () => {
-    if (overflow) { cleanupPart(); return; }
-    if (!last) return okJson(res, { ok: true });
-    const name = sanitizeName(decodeURIComponent(url.searchParams.get('name') || 'file'));
-    let dest;
-    try {
-      dest = uniquePath(path.join(dir, name));
-      renameSync(part, dest);
-    } catch {
-      cleanupPart();
-      return bad(res, 500, 'finalize error');
-    }
-    okJson(res, { ok: true, name: path.basename(dest) });
+  const onDone = (dest) => memoryReceipt(req, ctx, dest);
+  if (url.searchParams.get('commit') === '1') { req.resume(); return commitPart(res, url, dir, part, name, onDone); }
+  if (url.searchParams.has('off')) return writePartAt(req, res, url, dir, part, name, onDone);
+  // 不带 off 的旧客户端、笔记插图走追加协议。转正也要在同一把锁里完成，
+  // 否则回执丢失后的并发重放可能在改名和登记结果之间又建出一份。
+  const at = intParam(url, 'at'), size = intParam(url, 'size');
+  const r = await appendPart(req, { part, max: MAX_UPLOAD, at, size, last, target: ['files', ctx.key, name] }, () => {
+    const dest = uniquePath(path.join(dir, name));
+    renameSync(part, dest);
     memoryReceipt(req, ctx, dest);
+    return { ok: true, name: path.basename(dest) };
   });
-  req.pipe(writer);
+  if (res.writableEnded || res.destroyed || r.gone) return;
+  if (r.json) return okJson(res, r.json, r.code);
+  return bad(res, r.code, r.msg);
 }
 
 // —— 按偏移写的分块上传（工作空间上传引擎：网页 lib/uploads.svelte.js、手机 App UploadService）——
@@ -420,14 +388,13 @@ function rememberCommit(part, name) {
 }
 
 // onDone(dest)：这一次真的转正出一个文件时调（记忆回执用；重发拿回旧结果的不算）
-function commitPart(res, url, dir, part, onDone = null) {
+function commitPart(res, url, dir, part, name, onDone = null) {
   const done = committedParts.get(part);
   if (done) return okJson(res, { ok: true, name: done.name });
   let size;
   try { size = statSync(part).size; } catch { return okJson(res, { error: 'upload expired', have: 0 }, 409); }
   const want = Number(url.searchParams.get('size'));
   if (url.searchParams.has('size') && Number.isSafeInteger(want) && size !== want) return okJson(res, { error: 'incomplete', have: size }, 409);
-  const name = sanitizeName(decodeURIComponent(url.searchParams.get('name') || 'file'));
   let dest;
   try {
     dest = uniquePath(path.join(dir, name));
@@ -441,7 +408,7 @@ function commitPart(res, url, dir, part, onDone = null) {
   if (onDone) onDone(dest);
 }
 
-function writePartAt(req, res, url, dir, part, onDone = null) {
+function writePartAt(req, res, url, dir, part, name, onDone = null) {
   const off = Number(url.searchParams.get('off'));
   const len = Number(url.searchParams.get('len'));
   if (!Number.isSafeInteger(off) || off < 0 || !Number.isSafeInteger(len) || len < 0) { req.resume(); return bad(res, 400, 'bad range'); }
@@ -463,7 +430,7 @@ function writePartAt(req, res, url, dir, part, onDone = null) {
   pipeline(req, writer, (err) => {
     if (res.writableEnded || res.destroyed) return;
     if (err || received !== len) return bad(res, 400, 'short body');
-    if (url.searchParams.get('fin') === '1') return commitPart(res, url, dir, part, onDone);
+    if (url.searchParams.get('fin') === '1') return commitPart(res, url, dir, part, name, onDone);
     okJson(res, { ok: true });
   });
 }
@@ -655,6 +622,7 @@ export async function handleCopy(req, res, identify) {
   // 复制允许落在同目录：uniquePath 自动编号生成副本（移动仍拒绝同目录）
   const transfer = resolveTransfer(pair.dst, String(body.path || ''), String(body.dest || ''), pair.src, { allowSameDir: true });
   if (transfer.err) return bad(res, transfer.code, transfer.err);
+  if (!workspaceAllows(pair.src, transfer.src) || !workspaceAllows(pair.dst, path.dirname(transfer.dst))) return bad(res, 403, 'forbidden');
   // 异步拷贝：整目录可能很大，cpSync 会阻塞整个事件循环（见 relPosition 注释）。
   try { await cpAsync(transfer.src, transfer.dst, { recursive: true }); } catch { return bad(res, 500, 'copy error'); }
   okJson(res, { ok: true, name: path.basename(transfer.dst) });
@@ -720,10 +688,11 @@ export async function handleToUpload(req, res, identify) {
   const name = sanitizeName(path.basename(src));
   if (stat.isDirectory()) return okJson(res, { path: src, name, isDir: true });
   if (body.copy === false) return okJson(res, { path: src, name });
+  if (!workspaceAllows(ctx, src)) return bad(res, 403, 'forbidden');
   // 与直接上传同一上限（routes/upload.mjs MAX_UPLOAD；原先这里是 60MB，比直接上传还严）。拷贝是异步流式的，大文件不占内存。
   if (stat.size > 2_000_000_000) return bad(res, 413, '文件过大（附件上限 2 GB）');
   try { mkdirSync(ctx.uploads, { recursive: true }); } catch {}
   const dest = path.join(ctx.uploads, `${Date.now()}-${name}`);
-  try { await cpAsync(src, dest); } catch { return bad(res, 500, 'copy error'); }
+  try { await cpAsync(src, dest, { dereference: true }); } catch { return bad(res, 500, 'copy error'); }
   okJson(res, { path: dest, name });
 }

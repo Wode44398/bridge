@@ -20,7 +20,7 @@ import { readBody } from '../runtime/body.mjs';
 import { mimeType, streamFile, fileEtag, isNotModified, effectiveRange, validatorHeaders } from '../runtime/http-file.mjs';
 import { shareOrigin } from '../config/index.mjs';
 import { can } from '../runtime/principal.mjs';
-import { makePwRec, checkPw, allowAttempt, clearAttempts, gateHtml, goneHtml, pageLang } from './share-gate.mjs';
+import { makePwRec, checkPw, allowAttempt, clearAttempts, gateHtml, goneHtml, pageLang, sharePathToken } from './share-gate.mjs';
 import { hasLockedShareSpace, unlockShareSpace, listShareSpaces, revokeShareSpace } from './share-space.mjs';
 import { authorizeProjectPath } from '../project-paths.mjs';
 import * as links from './share/link-store.mjs';
@@ -156,8 +156,8 @@ function dispositionOf(rec, ext, url) {
 
 // GET|HEAD /s/<token> —— 公开下载。只认存下的 {root, rel}，绝不吃客户端路径。
 async function handleServe(req, res, url) {
-  let token = '';
-  try { token = decodeURIComponent(url.pathname.slice(3)); } catch { return gone(res); }
+  const token = sharePathToken(url);
+  if (!token) return gone(res);
   const { rec, state } = links.lookup(token);
   if (!rec) return gone(res, state === 'missing' ? 404 : 410);
   const gate = await passGate(req, url, token, rec);

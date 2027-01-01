@@ -2,6 +2,7 @@
 import { t } from '../../../lib/i18n.js';
 import { codexApi } from '../../../lib/codex/api.js';
 import { codexPresets } from '../../../lib/codex/promptPresets.svelte.js';
+import { behavior } from '../../../lib/codex/settings.svelte.js';
 import { createProduct } from '../../panels/prompt/product.js';
 
 export const codexProduct = createProduct({
@@ -17,7 +18,9 @@ export const codexProduct = createProduct({
     cxEnvironment: t('关闭后，可能不了解当前目录与日期'),
     cxSkills: t('关闭后，不会主动使用技能'),
     identity: t('关闭后，执行操作前可能不再确认'),
+    custom: t('仅控制当前预设，共用指令在本页底部编辑'),
   }),
+  more: { previewKey: () => behavior().instructions ?? '' },
   async models() {
     // 目录取不到时照样能编辑，只是预览没有型号可选
     const got = await codexApi.models().catch(() => null);

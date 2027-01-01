@@ -74,6 +74,8 @@ claude-projects.json
 desktop-lineage-cache.json
 desktop-lineage-cache.json.tmp
 codex-projects.json
+codex-reliability.json
+codex-reliability.json.tmp
 # Codex 号池：注册表、每号的 CODEX_HOME（含 auth.json 登录凭据）、模型中心 hub home、删号留下的会话记录
 /codex/
 agy-projects.json

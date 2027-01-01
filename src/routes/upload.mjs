@@ -2,14 +2,15 @@
 // dir (admin -> ROOT/uploads; user -> their .bridge/uploads), so attachments never
 // cross between accounts. Two flavors:
 //   /api/upload         single-shot JSON body with base64 data (capped at 20MB)
-//   /api/upload-chunk   chunked streamed binary body (survives big videos)
+//   /api/upload-chunk   chunked streamed binary body (survives big videos; replay-safe, see runtime/append-part.mjs)
 
 import path from 'node:path';
 import { writeFile } from 'node:fs/promises';
-import { createWriteStream, createReadStream, existsSync, renameSync, rmSync, statSync, mkdirSync } from 'node:fs';
+import { createReadStream, existsSync, renameSync, statSync, mkdirSync } from 'node:fs';
 import { pipeline } from 'node:stream';
 import { readBody } from '../runtime/body.mjs';
-import { sanitizeName, sweepStaleParts } from '../runtime/paths.mjs';
+import { sanitizeName } from '../runtime/paths.mjs';
+import { appendPart, intParam } from '../runtime/append-part.mjs';
 import { contextFor } from '../runtime/identity.mjs';
 import { imageThumb, THUMB_EXT, THUMB_VIDEO_EXT, THUMB_TIERS } from './file-preview.mjs';
 import { streamFile, mimeType } from '../runtime/http-file.mjs';
@@ -83,7 +84,8 @@ export function registerUploadRoutes(router, { authOk, identify }) {
     // 视频也给缩略档（ffmpeg 抽一帧）：Claude 输入框里附的视频按图片那样显示封面
     if (tier && (THUMB_EXT.has(ext) || THUMB_VIDEO_EXT.has(ext))) {
       try {
-        const thumb = await imageThumb(file, statSync(file), THUMB_VIDEO_EXT.has(ext), tier);
+        const thumb = await imageThumb(file, statSync(file), THUMB_VIDEO_EXT.has(ext), tier, res);
+        if (res.destroyed) return;
         if (thumb) {
           res.writeHead(200, { 'Content-Type': 'image/webp', 'Cache-Control': 'private, max-age=31536000, immutable' });
           pipeline(createReadStream(thumb), res, () => {});
@@ -124,68 +126,42 @@ export function registerUploadRoutes(router, { authOk, identify }) {
     res.end(JSON.stringify({ dirName, path: dir, name }));
   });
 
-  router.on('POST', '/api/upload-chunk', (req, res, url) => {
+  // 追加写分块：同一 id 按顺序发段，last=1 的末段收完才落成正式文件。新客户端每段带 at=<本段起点>、
+  // 末段带 size=<总长>：断线重放、回执丢了重发都不会写重，总长对不上就拒收、不落坏文件。
+  router.on('POST', '/api/upload-chunk', async (req, res, url) => {
     const ctx = ctxOf(req);
-    if (!ctx) { res.writeHead(401, { 'Content-Type': 'text/plain' }); res.end('unauthorized'); return; }
+    const fail = (code, msg) => { req.resume(); res.writeHead(code, { 'Content-Type': 'text/plain' }); res.end(msg); };
+    if (!ctx) return fail(401, 'unauthorized');
     const id = url.searchParams.get('id') || '';
     const last = url.searchParams.get('last') === '1';
-    if (!validUploadId(id)) { res.writeHead(400, { 'Content-Type': 'text/plain' }); res.end('bad id'); return; }
+    const at = intParam(url, 'at'), size = intParam(url, 'size');
+    if (!validUploadId(id)) return fail(400, 'bad id');
     try { mkdirSync(ctx.uploads, { recursive: true }); } catch {}
     const part = path.join(ctx.uploads, '.part-' + id);
-    let existing = 0; try { existing = statSync(part).size; } catch {}
-    if (!existing) sweepStaleParts(ctx.uploads); // first chunk: clear any abandoned .part-* here
-    if (existing > MAX_UPLOAD) { try { rmSync(part, { force: true }); } catch {} res.writeHead(413, { 'Content-Type': 'text/plain' }); res.end('too large'); return; }
-    const declared = Number(req.headers['content-length']);
-    if (Number.isFinite(declared) && declared >= 0 && existing + declared > MAX_UPLOAD) {
-      try { rmSync(part, { force: true }); } catch {}
-      res.writeHead(413, { 'Content-Type': 'text/plain' });
-      res.end('too large');
-      req.resume();
-      return;
-    }
-    const ws = createWriteStream(part, { flags: 'a' });
-    let received = 0, overflow = false;
-    const cleanupPart = () => { try { rmSync(part, { force: true }); } catch {} };
-    const rejectTooLarge = () => {
-      if (overflow) return;
-      overflow = true;
-      req.unpipe(ws);
-      ws.once('close', cleanupPart);
-      try { ws.destroy(); } catch {}
-      cleanupPart();
-      if (!res.writableEnded) { res.writeHead(413, { 'Content-Type': 'text/plain' }); res.end('too large'); }
-      req.resume(); // preserve the socket until the 413 has been delivered
-    };
-    req.on('data', (c) => { received += c.length; if (existing + received > MAX_UPLOAD) rejectTooLarge(); });
-    req.on('error', () => { try { ws.destroy(); } catch {} });
-    ws.on('error', () => {
-      if (overflow) cleanupPart();
-      else if (!res.writableEnded) { res.writeHead(500, { 'Content-Type': 'text/plain' }); res.end('write error'); }
-    });
-    ws.on('finish', () => {
-      if (overflow) { cleanupPart(); return; }
-      if (!last) { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: true })); return; }
-      const name = sanitizeName(decodeURIComponent(url.searchParams.get('name') || 'file'));
-      // 文件夹挂载：落进 uploads/<fdir>/<frel>（保留目录结构，Claude 才能按原样 Glob/Read）；
-      // 否则维持老行为——平铺在 uploads 里、名字带时间戳前缀。
-      const fdir = url.searchParams.get('fdir') || '';
-      const frel = url.searchParams.get('frel') || '';
+    const name = sanitizeName(url.searchParams.get('name') || 'file');
+    const fdir = url.searchParams.get('fdir') || '';
+    const frel = url.searchParams.get('frel') || '';
+    const target = ['attachment', ctx.key, name, fdir, frel];
+    const r = await appendPart(req, { part, max: MAX_UPLOAD, at, size, last, target }, () => {
       let dest;
       if (fdir && frel) {
         const root = path.join(ctx.uploads, sanitizeName(fdir));
         const hit = root.startsWith(path.resolve(ctx.uploads) + path.sep) && existsSync(root)
-          ? safeRelPath(root, decodeURIComponent(frel)) : null;
-        if (!hit) { cleanupPart(); res.writeHead(400, { 'Content-Type': 'text/plain' }); res.end('bad folder path'); return; }
-        try { mkdirSync(hit.dir, { recursive: true }); } catch {}
+          ? safeRelPath(root, frel) : null;
+        if (!hit) return null;
+        mkdirSync(hit.dir, { recursive: true });
         dest = hit.file;
       } else {
-        dest = path.join(ctx.uploads, Date.now() + '-' + name);
+        // 并发上传同名文件可能落在同一毫秒，不能让后一次改名覆盖前一份。
+        let stamp = Date.now();
+        do { dest = path.join(ctx.uploads, stamp++ + '-' + name); } while (existsSync(dest));
       }
-      try { renameSync(part, dest); }
-      catch { cleanupPart(); res.writeHead(500, { 'Content-Type': 'text/plain' }); res.end('finalize error'); return; }
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ path: dest, name }));
+      renameSync(part, dest);
+      return { path: dest, name };
     });
-    req.pipe(ws);
+    if (res.writableEnded || res.destroyed || r.gone) return;
+    if (!r.json) return fail(r.code, r.msg);
+    res.writeHead(r.code, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(r.json));
   });
 }

@@ -31,21 +31,23 @@
 
   // svelte-ignore state_referenced_locally
   let draft = $state(advDraft(model));
-  const hasWindows = $derived(plan && auto.maxContextWindow > auto.contextWindow);
-  // 自定义允许暂时清空，输入过程中不按数值自动切回预设。
-  const initialMode = (ctx, max) => ctx === '' ? 'auto' : ctx === max ? 'max' : 'custom';
-  // svelte-ignore state_referenced_locally
-  let windowMode = $state(initialMode(draft.ctx, auto.maxContextWindow));
+  // 旧服务端的自动值是标准窗口，只有新版会另给 standardContextWindow。
+  const standard = $derived(model.standardContextWindow);
+  const preset = $derived(standard || auto.maxContextWindow);
+  const hasWindows = $derived(plan && preset && preset !== auto.contextWindow);
+  // 目录刷新后，已固定的旧数值与新预设不符时按自定义显示。输入途中清空或碰巧相等不收起输入框。
+  let editingCustom = $state(false);
+  const windowMode = $derived(editingCustom ? 'custom' : draft.ctx === '' ? 'auto' : draft.ctx === preset ? 'preset' : 'custom');
   const windows = $derived([
-    { value: 'auto', label: t('默认 {v}', { v: fmtCtx(auto.contextWindow) }) },
-    { value: 'max', label: t('最大 {v}', { v: fmtCtx(auto.maxContextWindow) }) },
+    { value: 'auto', label: standard ? t('最大 {v}', { v: fmtCtx(auto.contextWindow) }) : t('默认 {v}', { v: fmtCtx(auto.contextWindow) }) },
+    { value: 'preset', label: standard ? t('标准 {v}', { v: fmtCtx(preset) }) : t('最大 {v}', { v: fmtCtx(preset) }) },
     { value: 'custom', label: t('自定义') },
   ]);
   let customWindow = $state(null);
   function selectWindow(mode) {
     if (windowMode === 'custom') customWindow = draft.ctx;
-    windowMode = mode;
-    draft.ctx = mode === 'auto' ? '' : mode === 'max' ? auto.maxContextWindow : (customWindow ?? (draft.ctx || auto.contextWindow));
+    editingCustom = mode === 'custom';
+    draft.ctx = mode === 'auto' ? '' : mode === 'preset' ? preset : (customWindow ?? (draft.ctx || auto.contextWindow));
   }
   // svelte-ignore state_referenced_locally
   const base = JSON.stringify(advPayload(advDraft(model)));
@@ -97,7 +99,7 @@
   const num = (s) => { const x = String(s ?? '').trim(); if (!x) return ''; const n = Number(x); return Number.isFinite(n) ? Math.round(n) : x; };
 
   function resetAll() {
-    windowMode = 'auto';
+    editingCustom = false;
     customWindow = null;
     draft = advDraft({ ...model, over: undefined, params: undefined, cacheTtl: undefined });
   }

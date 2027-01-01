@@ -3,14 +3,35 @@
 /** Responses 流的一条事件（Codex 的解析器按 data 里的 type 分派，event 行只是照官方格式带上）。 */
 export const sseEvent = (obj) => `event: ${obj.type}\ndata: ${JSON.stringify(obj)}\n\n`;
 
+// 业务终帧有时比 HTTP 结束标记先到。此时 cancel 会让连接池丢掉整条连接，下一步又要建隧道、握手。
+// 不让下游等收尾；只给正常终帧后的少量尾字节留机会，没结束的流仍然及时掐断。
+async function drainTail(reader, signal) {
+  const stop = () => { reader.cancel().catch(() => {}); };
+  const timer = setTimeout(stop, 300);
+  signal?.addEventListener('abort', stop, { once: true });
+  try {
+    let bytes = 0;
+    for (let i = 0; i < 8 && bytes < 8192; i++) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      bytes += value.byteLength;
+    }
+    stop();
+  } catch {} finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', stop);
+    reader.releaseLock();
+  }
+}
+
 /**
  * 字节流 → 异步迭代 { event, data }（data 是原文，多行 data 用换行拼起来）。
  * 注释行与空事件跳过；流断在半截时，最后一段没有空行收尾的也交出去（有的上游不补结尾空行）。
  * signal 断开：取消上游的流（读的一方拿着锁，别人 cancel 不了它，只能在这里关）并抛 AbortError。
- * 没读完就退出的（调用方 break / 抛错）同样先取消再放锁：不然上游连接一直开着、接着生成。
+ * 没读完就退出的（调用方 break / 抛错）同样先取消再放锁，除非 drainOnReturn() 确认已收到正常终帧，允许后台读完尾包。
  * onComment(text)：每条注释行（`:` 开头，上游的保活 / 进度）调一次，不作为事件交出（12-04，本机模型插件加载时的保活）。
  */
-export async function* readSse(stream, signal, { onComment } = {}) {
+export async function* readSse(stream, signal, { onComment, drainOnReturn } = {}) {
   const reader = stream.getReader();
   let ended = false;
   const onAbort = () => { reader.cancel(signal.reason).catch(() => {}); };
@@ -62,7 +83,11 @@ export async function* readSse(stream, signal, { onComment } = {}) {
     if (last) yield last;
   } finally {
     signal?.removeEventListener('abort', onAbort);
-    if (!ended) await reader.cancel().catch(() => {});
-    try { reader.releaseLock(); } catch {}
+    if (!ended && !signal?.aborted && drainOnReturn?.()) {
+      void drainTail(reader, signal);
+    } else {
+      if (!ended) await reader.cancel().catch(() => {});
+      try { reader.releaseLock(); } catch {}
+    }
   }
 }

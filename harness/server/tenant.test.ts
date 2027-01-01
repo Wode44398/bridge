@@ -9,7 +9,9 @@ import test, { after } from "node:test";
 import { accessLock, assertInTenant, deniedRootLiteral, disabledProviders, disabledTools, insideDeniedRoot, tenantRoot } from "./tenant.ts";
 import { defaultBaseUrl, effectiveBaseUrl, getConfig, resolveConfig, setConfig } from "./config.ts";
 import { Sandbox, outsideReadOf } from "./sandbox.ts";
-import { commandPolicyViolation, outsideReadDirs } from "./tools/bash.ts";
+import { bashTool, commandPolicyViolation, listJobs, outsideReadDirs, shell } from "./tools/bash.ts";
+import { startJob } from "./tools/bash/jobs.ts";
+import { startService } from "./services.ts";
 import { bridgeRootCandidates } from "./paths.ts";
 import { toolDefs } from "./tools/registry.ts";
 
@@ -70,6 +72,22 @@ test("非租户：bypass 全权档可用，沙箱 bypassing 生效", () => {
   assert.equal(new Sandbox(alice, "bypass").bypassing, true);
 });
 
+test("租户只保护其根下的 Bridge 管理目录，项目同名目录保持可用", () => {
+  tenantEnv();
+  try {
+    const sb = new Sandbox(alice, "workspace");
+    const write = { forWrite: true };
+    assert.throws(() => sb.resolve(".bridge/state.json", write), /Bridge managed/);
+    assert.throws(() => sb.resolve(".bridge/dimensio/runtime-config.json", write), /Bridge managed/);
+    const quick = path.join(alice, ".bridge", "dimensio", "quick", "sample");
+    fs.mkdirSync(quick, { recursive: true });
+    assert.doesNotThrow(() => new Sandbox(quick, "workspace").resolve("draft.md", write));
+    assert.doesNotThrow(() => sb.resolve(".bridge/dimensio/memory/topic.md", write));
+    assert.doesNotThrow(() => sb.resolve("project/.bridge/state.json", write));
+    assert.doesNotThrow(() => sb.resolve("notes.txt", write));
+  } finally { restore(); }
+});
+
 test("租户：工作区只能落在自己的文件夹里", () => {
   tenantEnv();
   try {
@@ -122,6 +140,43 @@ test("租户：设备工具不进禁用名单（bridge 给的是按人令牌，�
     assert.ok(!names.includes("Bash") && !names.includes("Preview"));
     // 以前内置的本机厂商（12-04 起是插件服务卡，成员只在插件勾了「成员也能用」时看得到）：没有接管它的插件就报怎么装
     assert.throws(() => resolveConfig(getConfig(), { provider: "local" as any }), /本机模型已改为插件/);
+  } finally { restore(); }
+});
+
+test("租户：无命令行时直接调用 Bash、后台任务、服务启动都在创建进程和回收端口前拒绝", async (t) => {
+  tenantEnv(false);
+  try {
+    const owner = "tenant-shell-test";
+    const ctx = {
+      ownerId: owner, sandbox: new Sandbox(alice, "workspace"), readFileState: new Map(),
+      setTodos: () => {}, limits: { bashTimeoutMs: 1000, bashMaxTimeoutMs: 2000 }, agentSeesImages: false,
+    };
+    const command = "exit 0";
+    const argsFor = t.mock.method(shell, "argsFor", () => { throw new Error("unexpected shell launch"); });
+    const denied = [
+      await bashTool.run({ command }, ctx),
+      await bashTool.run({ command, background: true }, ctx),
+      await bashTool.run({ command, timeout: 5000 }, ctx),
+      await bashTool.run({ command, verify: true }, ctx),
+      await startJob(command, 1000, alice, true, owner),
+    ];
+    for (const result of denied) {
+      assert.equal(result.ok, false);
+      assert.equal(result.summary, "blocked");
+      assert.deepEqual(result.content, [{ t: "text", text: "this account has no command line" }]);
+      assert.equal(result.verification?.passed, undefined);
+    }
+    assert.equal(argsFor.mock.callCount(), 0);
+    assert.deepEqual(listJobs(owner), []);
+    // 即便守卫失效也不能真的操作端口。
+    const service = { command, cwd: alice, owner, get port(): number { throw new Error("port lookup"); } };
+    await assert.rejects(startService(service), { status: 403, message: "this account has no command line" });
+    tenantEnv(true);
+    await assert.rejects(startService(service), /port lookup/);
+    assert.equal((await bashTool.run({ jobs: true }, ctx)).ok, true);
+    await assert.rejects(bashTool.run({ command }, ctx), /unexpected shell launch/);
+    await assert.rejects(startJob(command, 1000, alice, false, owner), /unexpected shell launch/);
+    assert.equal(argsFor.mock.callCount(), 2);
   } finally { restore(); }
 });
 

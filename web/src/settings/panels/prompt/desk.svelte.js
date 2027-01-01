@@ -34,7 +34,7 @@ const WRITTEN = ['append', 'name'];
 const draftKey = (id, kind) => id + ':' + kind;
 const savedText = (p, kind) => (kind === 'tweak' ? p?.tweak?.text : p?.text) ?? '';
 
-/** @param {typeof claudeProduct} [product] 哪一家的：接口、分段目录、名称与能力都由它给 */
+/** @param {typeof claudeProduct & { previewKey?: () => string }} [product] 哪一家的：接口、分段目录、名称与能力都由它给 */
 export function createDesk(product = claudeProduct) {
   const { assignPreset, createPreset, loadPresets, officialText, pp, previewPreset, removePreset, savePreset, settlePreset } = product.store;
   const { last, seen, owner, lost } = roomOf(product.id);
@@ -58,7 +58,8 @@ export function createDesk(product = claudeProduct) {
     if (dirty) { if (draft.kind === 'tweak') out.tweak = { base: draft.base, text: draft.text }; else out.text = draft.text; }
     return out;
   });
-  const ask = $derived(s ? { id: s.id, patch, cwd: q.cwd, model: q.model, sum: JSON.stringify([s.id, q.cwd, q.model, FIELDS.map((k) => patch[k] ?? s[k])]) } : null);
+  // 预设之外的共用指令也会改变全文。只用于区分预览缓存，不随预设的 patch 提交。
+  const ask = $derived(s ? { id: s.id, patch, cwd: q.cwd, model: q.model, sum: JSON.stringify([s.id, q.cwd, q.model, FIELDS.map((k) => patch[k] ?? s[k]), product.previewKey?.()]) } : null);
 
   const NAME = () => ({
     fix: t('固定添加'), body: t('正文'), edit: t('正文中的改动'), note: product.noteName,

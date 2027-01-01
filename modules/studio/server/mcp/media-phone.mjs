@@ -90,7 +90,7 @@ function baseResultText(kind, info) {
   return '已生成。绝对文件路径：' + info.file;
 }
 
-export function makeAdapter({ ctx, genKey, getGen }) {
+export function makeAdapter({ ctx, genKey, getGen, agent = 'claude', callId }) {
   return {
     newId: () => vertexMedia.newId(),
     // 走 Studio 任务执行器：作品 id 预先定好（gen_media_start 已经报出去了）。额度在任务里判：到那时才知道花的是谁的，用他自己 Key 的不计
@@ -134,14 +134,15 @@ export function makeAdapter({ ctx, genKey, getGen }) {
         ...(job.result.length > 1 ? { more: job.result.slice(1).map((x) => ({ id: x.id, file: fileOf(x.id) })) } : {}),
       };
     },
-    models: (args) => mediaModelsText(lookupOwner(ctx) || 'admin', args, { kinds: ['image', 'video', 'speech', 'music'].filter((k) => !agentMediaDeny('claude', k)) }),
+    models: (args) => mediaModelsText(lookupOwner(ctx) || 'admin', args, { kinds: ['image', 'video', 'speech', 'music'].filter((k) => !agentMediaDeny(agent, k)) }),
     emit: (ev) => {
       const gen = (getGen && getGen()) || getCurrentGen(genKey);
       if (!gen) return;
       // The served URL lets the page render the artifact inline; the media-serve
       // route resolves it from the SAME caller's media dir.
       if (ev.type === 'gen_media' && ev.id) ev.url = '/api/vertex/media?id=' + ev.id;
-      genEmit(gen, ev);
+      // 并行工具可生成同类作品；作品 id 不能标识它属于哪次工具调用。
+      genEmit(gen, callId ? { ...ev, callId } : ev);
     },
     resultText,
     errorText: (kind, e) => {
@@ -157,12 +158,12 @@ export function makeAdapter({ ctx, genKey, getGen }) {
 
 // 工具 → 设置里的媒体种类（设置 › Media Studio「agent 能生成什么」）
 const TOOL_KIND = { generate_image: 'image', generate_video: 'video', generate_speech: 'speech', generate_music: 'music' };
-function guarded(t) {
+function guarded(t, agent) {
   // 查模型只读、不花钱：不判种类、不计额度
   if (!TOOL_KIND[t.name]) return t.handler;
   return async (args, extra) => {
     // 建工具集之后设置可能又改了：调用时再判一次（工具集下一条消息才换新）
-    const deny = agentMediaDeny('claude', TOOL_KIND[t.name]);
+    const deny = agentMediaDeny(agent, TOOL_KIND[t.name]);
     if (deny) return { isError: true, content: [{ type: 'text', text: deny }] };
     if (t.name === 'generate_video' && args) {
       // 分辨率上限：工具字段和 params 里的都夹
@@ -176,7 +177,7 @@ function guarded(t) {
 const ADMIN_CTX = () => contextFor({ kind: 'admin', user: null });
 
 // Build a media MCP scoped to one caller. ctx 不传 = 管理员 / 默认实例（主机媒体目录、'admin' gen key）。
-export function makeMediaMcp({ ctx = null, genKey, getGen } = {}) {
+export function makeMediaMcp({ ctx = null, genKey, getGen, agent = 'claude', callId } = {}) {
   const c = ctx || ADMIN_CTX();
   const owner = studioOwner(c) || 'admin';
   return createSdkMcpServer({
@@ -184,9 +185,9 @@ export function makeMediaMcp({ ctx = null, genKey, getGen } = {}) {
     version: '1.0.0',
     tools: buildMediaTools({
       flavor: 'phone',
-      adapter: makeAdapter({ ctx: c, genKey: genKey || c.key || 'admin', getGen }),
+      adapter: makeAdapter({ ctx: c, genKey: genKey || c.key || 'admin', getGen, agent, callId }),
       defaults: toolDefaults(owner),
-    }).filter((t) => !agentMediaDeny('claude', TOOL_KIND[t.name]))   // 管理员关掉的种类不给
-      .map((t) => tool(t.name, t.description, t.schema, guarded(t))),
+    }).filter((t) => !agentMediaDeny(agent, TOOL_KIND[t.name]))   // 管理员关掉的种类不给
+      .map((t) => tool(t.name, t.description, t.schema, guarded(t, agent))),
   });
 }

@@ -14,6 +14,14 @@ export default {
 
   // 上下文与额度
   '上下文与额度': 'Context and limits',
+  '分类占用（估算）': 'Estimated breakdown',
+  '系统与项目说明': 'System and project instructions',
+  '消息与工具结果': 'Messages and tool results',
+  '可用空间': 'Free space',
+  '未分类': 'Unclassified',
+  '上次输入命中缓存 {n}': '{n} cached input tokens last call',
+  '缓存预计将在 {n} 分钟内过期': 'Cache may expire in {n} min',
+  '缓存可能已过期': 'Cache may have expired',
   '已用 {used} · 共 {total}': '{used} used · {total} total',
   '已用 {used}': '{used} used',
   '已释放 {n}': '{n} freed',

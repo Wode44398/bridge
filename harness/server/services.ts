@@ -5,6 +5,7 @@ import { shell, killTree, childEnv } from "./tools/bash.ts";
 import { consoleDecoder } from "./tools/console-decode.ts";
 import { killProcessTree } from "./proc-tree.ts";
 import { disposeOwner, registerResource } from "./resources.ts";
+import { tenantShell } from "./tenant.ts";
 import { startProxy, type PreviewProxy, type BrowserLog } from "./preview-proxy.ts";
 
 // Background service manager. The Bash tool waits for the child to CLOSE, so
@@ -306,6 +307,8 @@ export async function startService(
   opts: { command: string; port: number; cwd: string; name?: string; owner?: string },
   signal?: AbortSignal,
 ): Promise<Service> {
+  // 回收端口会停止原服务，必须在此之前确认启动权限。
+  if (!tenantShell()) throw Object.assign(new Error("this account has no command line"), { status: 403 });
   // A fresh start on an occupied port almost always means "restart my server".
   // Reclaim it from BOTH our own tracked services and any untracked OS orphan,
   // and wait for the port to truly free before spawning the replacement.

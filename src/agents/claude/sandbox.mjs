@@ -24,16 +24,21 @@ const SANDBOX_SECRET_RE = /config\.json|credentials?|(^|[\\/])\.env|(^|[\\/])sec
 // Windows 保留设备名：名字在第一个点之前（去掉尾随空格）是这些就指向设备。COM / LPT 后面的上标 ¹²³ 也算（Win32 同样认）
 const WIN_DEVICE_RE = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]|conin\$|conout\$) *(?:\..*)?$/i;
 // platform 参数只给单测用（在 Windows 上验 Linux 语义），生产一律取 process.platform。
+function sdkPath(p, platform = process.platform) {
+  let s = String(p);
+  // Windows：SDK 把 cwd 呈现成 POSIX 根 "/"，模型常发 "/foo" 这种「相对 cwd 的绝对写法」，按相对工作区解析
+  //（它不是真实 Windows 盘符绝对 C:\ 也不是 UNC \\；否则合法的区内读会被误拒——实测 /mine.txt 会被错拦）。
+  // 【只在 Windows 这样做】：Linux/macOS 上 "/data/config.json" 就是真的绝对路径——以前不分平台一律剥掉
+  // 开头的斜杠，结果服务端上 Read("/任意文件") 被当成 cwd 里的相对路径放行，沙箱用户能读整机（09-28 修）。
+  const isWinAbs = /^[a-zA-Z]:[\\/]/.test(s) || /^[\\/]{2}/.test(s);
+  if (platform === 'win32' && !isWinAbs && /^[\\/]/.test(s)) s = s.replace(/^[\\/]+/, '');
+  return s;
+}
+
 export function withinDir(root, p, platform = process.platform) {
   const P = platform === 'win32' ? path.win32 : path.posix;
   try {
-    let s = String(p);
-    // Windows：SDK 把 cwd 呈现成 POSIX 根 "/"，模型常发 "/foo" 这种「相对 cwd 的绝对写法」，按相对工作区解析
-    //（它不是真实 Windows 盘符绝对 C:\ 也不是 UNC \\；否则合法的区内读会被误拒——实测 /mine.txt 会被错拦）。
-    // 【只在 Windows 这样做】：Linux/macOS 上 "/data/config.json" 就是真的绝对路径——以前不分平台一律剥掉
-    // 开头的斜杠，结果服务端上 Read("/任意文件") 被当成 cwd 里的相对路径放行，沙箱用户能读整机（09-28 修）。
-    const isWinAbs = /^[a-zA-Z]:[\\/]/.test(s) || /^[\\/]{2}/.test(s);
-    if (platform === 'win32' && !isWinAbs && /^[\\/]/.test(s)) s = s.replace(/^[\\/]+/, '');
+    const s = sdkPath(p, platform);
     const base = P.resolve(root);
     const abs = P.resolve(base, s);
     const inside = (t) => t === base || t.startsWith(base.endsWith(P.sep) ? base : base + P.sep);
@@ -139,7 +144,7 @@ export function sandboxViolation(name, input, cwd, platform = process.platform) 
 }
 
 // 无 shell 用户：SDK 层直接拿掉这些工具（连尝试都做不到），与 hook 双保险。
-export const SHELL_DENY = ['Bash', 'BashOutput', 'KillShell', 'KillBash', 'PowerShell'];
+export const SHELL_DENY = ['Bash', 'BashOutput', 'KillShell', 'KillBash', 'PowerShell', 'Monitor'];
 
 // 管理员「全服统一」加装的扩展（extensions/shared/）对沙箱用户只读开放：技能正文、参考资料要读得到，
 // 有命令行的成员要能照 SKILL.md 去那个目录跑脚本。写（Write/Edit）照旧拦；管理员自用的扩展目录不在这棵树里。
@@ -222,7 +227,34 @@ function hiddenReason(name, p, rel, hide, platform) {
 
 // opts.extraRoots：这一轮另认的根（principal.allowedRoots 的同名参数；协作空间的共用记忆目录在工作目录之外时由 Claude 这一轮传入）。
 // 额外根和 ctx.cwd 同一口径：命令行「一条命令引用多处路径」照旧按单根判；系统数据写保护、.git 内部保护不看根，对它照样生效。
-export function sandboxFence(ctx, name, input, { extraRoots } = {}) {
+function expandHome(value, home) {
+  if (typeof value !== 'string' || !/^~(?:[\\/]|$)/.test(value)) return value;
+  return path.join(home || os.homedir(), value.slice(1));
+}
+
+function resolvedToolInput(name, input, home) {
+  const key = PATH_TOOL_KEY[name];
+  if (!key || !input) return input;
+  const value = expandHome(input[key], home);
+  return value === input[key] ? input : { ...input, [key]: value };
+}
+
+export function sandboxFence(ctx, name, input, { extraRoots, home } = {}) {
+  input = resolvedToolInput(name, input, home);
+  // Glob 还可在 pattern 中携带自己的目录。只检查确定的目录部分，不把通配符当作真实文件名。
+  if (name === 'Glob' && typeof input?.pattern === 'string' && input.pattern) {
+    const pattern = expandHome(input.pattern, home);
+    const parts = pattern.split(/[\\/]/);
+    const wildcard = parts.findIndex(s => /[*?{\[]|[+@!]\(/.test(s));
+    if (wildcard >= 0 && parts.slice(wildcard).includes('..')) return '无法确定匹配目录是否在授权范围内。';
+    const prefix = wildcard < 0 ? pattern : parts.slice(0, wildcard).join('/') + '/';
+    if (wildcard !== 0 && prefix) {
+      const base = input.path || ctx.cwd;
+      const target = path.isAbsolute(prefix) ? prefix : path.resolve(ctx.cwd, sdkPath(base), prefix);
+      const v = sandboxFence(ctx, name, { path: target }, { extraRoots, home });
+      if (v) return v;
+    }
+  }
   const mine = ctx?.kind === 'user' && !ctx.snap ? memberSkillRootIfAny(ctx.user) : null;
   if (sharedExtRead(name, input) || (mine && sharedExtRead(name, input, { root: mine }))) return null;
   const rr = readRootDecision(ctx, name, input);
@@ -240,14 +272,14 @@ export function sandboxFence(ctx, name, input, { extraRoots } = {}) {
 // PreToolUse 主闸：SDK 对【每一次】工具调用都先过它——包括只读 Read/Glob/Grep（canUseTool 对只读
 // 工具不开火，路径围栏只有落在这里才真生效）。permissionDecision:'deny' 直接拦死且绕过 canUseTool。
 // 这是沙箱用户真正的硬边界（canUseTool 仅作"会弹确认工具"的兜底）。
-export function makeSandboxPreToolUse(ctx, { extraRoots } = {}) {
+export function makeSandboxPreToolUse(ctx, { extraRoots, home } = {}) {
   return async (input) => {
-    const name = input.tool_name, ti = input.tool_input || {};
+    const name = input.tool_name, ti = resolvedToolInput(name, input.tool_input || {}, home);
     if (!ctx.shell && SHELL_DENY.includes(name)) {
       return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: NO_SHELL_MSG } };
     }
     // 多根围栏（开源路线 C5）：落在 allowedRoots(ctx) 任意一个根内即放行；今天沙箱身份只有 [ctx.cwd]。另放行全服扩展目录的只读。
-    const v = sandboxFence(ctx, name, ti, { extraRoots })
+    const v = sandboxFence(ctx, name, ti, { extraRoots, home })
       // 自己的系统数据（.bridge 顶层的 routines.json、偏好、CLI 配置、对话记录）只许 bridge 改（开源路线 S2-5，runtime/member-boundary.mjs）
       || systemWriteViolation(name, ti, ctx.dataDir, ctx.cwd)
       // 没有命令行的：不许改 .git 内部（仓库配置能让服务端替他跑的 git 执行任意命令）

@@ -11,7 +11,7 @@ import * as codexProjects from './codex-projects.mjs';
 import { codexGenKey } from './agents/codex/gen.mjs';
 import { ownsThread } from './ownership.mjs';
 import { USER_ONLY_WAITING, userOnlyNote } from '@bridge/core/runtime/user-only.mjs';
-import { pendingOfGen, answerPlan, userOnlyWaiting } from './pending-cards.mjs';
+import { cardSources, pendingForSession, pendingOfGen, answerPlan, userOnlyWaiting } from './pending-cards.mjs';
 
 const LABEL = 'Codex';
 const TERMINAL = new Set(['done', 'error', 'interrupted']);
@@ -32,7 +32,7 @@ function needSid(ctx, kit, v) {
 
 // 在等人的卡（卡面、只能用户本人答的过滤、拼答复）在 pending-cards.mjs，协作驱动也用
 export { pendingOfGen, answerPlan };
-const userOnlyNoteOf = (ctx, gens) => userOnlyNote(gens.filter((g) => userOnlyWaiting(ctx, g)).map((g) => g.sessionId));
+const userOnlyNoteOf = (ctx, gens) => userOnlyNote([...new Set(gens.filter((g) => userOnlyWaiting(ctx, g)).map((g) => g.sessionId))]);
 
 function partialText(events, max = 2000) {
   let s = '';
@@ -57,8 +57,6 @@ function turnResult(ctx, sid, g) {
   }
   if (err) return { sessionId: sid, status: 'error', error: String(err.message || '这一轮出错了'), ...(err.limit ? { limit: err.limit } : {}) };
   if (interrupted || g.done) return { sessionId: sid, status: 'stopped', partial: interrupted?.result ? clip(interrupted.result, 2000) : partialText(g.events) };
-  const pending = pendingOfGen(ctx, g);
-  if (pending.length) return { sessionId: sid, status: 'needs_input', pending, partial: partialText(g.events), next: '用 chat.answer（agent:"codex"）回答，再 chat.wait 等结果' };
   const own = userOnlyWaiting(ctx, g);
   return {
     sessionId: sid, status: 'running', startedAt: g.startedAt || 0, partial: partialText(g.events),
@@ -72,6 +70,11 @@ export async function waitCodexTurn(ctx, sid, seconds, signal) {
   const deadline = Date.now() + Math.max(0, seconds) * 1000;
   for (;;) {
     const g = findGenBySession(key, sid);
+    const pending = pendingForSession(ctx, sid);
+    if (pending.length) return { sessionId: sid, status: 'needs_input', pending, partial: partialText(g?.events || []), next: '用 chat.answer（agent:"codex"）回答，再 chat.wait 等结果' };
+    if ((!g || g.done) && cardSources(ctx, sid).some((s) => userOnlyWaiting(ctx, s))) {
+      return { sessionId: sid, status: 'running', userOnlyPending: true, next: USER_ONLY_WAITING };
+    }
     if (!g) return null;
     const r = turnResult(ctx, sid, g);
     if (r.status !== 'running' || Date.now() >= deadline || signal?.aborted) return r;
@@ -98,7 +101,7 @@ async function list(ctx, args) {
     return {
       id: s.id, title: s.title || '', updatedAt: s.mtime || 0, project: s.projectId || '',
       ...(s.projectName ? { projectName: s.projectName } : {}), ...(s.accountId ? { account: s.accountId } : {}),
-      ...(g ? { running: true } : {}), ...(g && pendingOfGen(ctx, g).length ? { pending: true } : {}),
+      ...(g ? { running: true } : {}), ...(pendingForSession(ctx, s.id).length ? { pending: true } : {}),
       ...(s.archived ? { archived: true } : {}),
     };
   });
@@ -216,9 +219,8 @@ async function wait(ctx, args, env, kit) {
 
 
 async function pending(ctx, args, env, kit) {
-  const live = liveMap(ctx);
-  const gens = args.sessionId ? [live.get(needSid(ctx, kit, args.sessionId))] : [...live.values()];
-  return { pending: gens.flatMap((g) => pendingOfGen(ctx, g)), ...userOnlyNoteOf(ctx, gens) };
+  const sources = cardSources(ctx, args.sessionId ? needSid(ctx, kit, args.sessionId) : null);
+  return { pending: sources.flatMap((g) => pendingOfGen(ctx, g)), ...userOnlyNoteOf(ctx, sources) };
 }
 
 async function answer(ctx, args, env, kit) {
@@ -239,9 +241,12 @@ function overview(ctx) {
   for (const g of getLiveGens(keyOf(ctx))) {
     if (!g.sessionId) continue;
     running.push({ sessionId: g.sessionId, startedAt: g.startedAt || 0, prompt: String(g.userText || '').slice(0, 200) });
+  }
+  const sources = cardSources(ctx);
+  for (const g of sources) {
     for (const p of pendingOfGen(ctx, g)) waiting.push({ id: p.id, sessionId: p.sessionId, kind: p.kind, summary: p.title || p.message || p.questions?.[0]?.question || '' });
   }
-  return { agent: 'codex', label: LABEL, running, pending: waiting, ...userOnlyNoteOf(ctx, getLiveGens(keyOf(ctx))) };
+  return { agent: 'codex', label: LABEL, running, pending: waiting, ...userOnlyNoteOf(ctx, sources) };
 }
 
 export const codexAgentOps = { list, search, read, send, wait, pending, answer, overview };

@@ -57,16 +57,16 @@ test('别家子会话的行：鼠标右键与触屏长按都开得出「移出�
   // 菜单里只有这一项，不落进项目那一支
   inOrder(side, ["{:else if pc.menuFor.kind === 'archived'}", "{:else if pc.menuFor.kind === 'peer'}", 'onclick={() => doRemovePeer(pc.menuFor.id)}', "t('移出会话树')", '{:else}', 'doRenameProject(menuProject())'], '行菜单');
   const acts = read('lib', 'claudePage', 'sessionActions.svelte.js');
-  assert.match(acts, /else if \(kind === 'peer'\) rows = 1;/, '菜单高度按一行估');
+  assert.match(acts, /else if \(kind === 'peer'\) rows = 3;/, '菜单高度：移出会话树，加组的两项');
   assert.match(read('lib', 'collab', 'api.js'), /export const removeFromTree = \(id\) => api\.post\('\/api\/collab\/family\/remove', \{ id \}\);/);
 });
 
-test('工作组块里别家的行：挂在 Claude 会话名下的，右键与手指原地松手都开得出「移出会话树」；规划者与挂在别家名下的不出', () => {
+test('工作组块里别家的行：挂在 Claude 会话名下的，右键与手指原地松手都开得出「移出会话树」；其余的出组菜单', () => {
   const side = read('components', 'claude', 'page', 'ClaudeSidebar.svelte');
   const f = side.slice(side.indexOf('function dndFromBlock(target)'), side.indexOf('// 会话菜单里工作组的几项'));
   assert.match(f, /const linked = peerFamily\.links\.some\(\(l\) => l\.child === target\.sessionId && l\.agent === target\.agent\);/);
-  assert.match(f, /onMenu: linked \? \(f\) => openMenu\(\{ clientX: f\.x, clientY: f\.y \}, 'peer', target\.sessionId\) : null \}\);/);
-  assert.match(f, /return d && linked \? \{ \.\.\.d, oncontextmenu: \(e\) => rowCtx\(e, 'peer', target\.sessionId\) \} : d;/);
+  assert.match(f, /if \(linked\) open\('peer', target\.sessionId\);\n\s*else if \(groupHeadItems\([^\n]*\) open\('group', target\.gid\);/);
+  assert.match(f, /onMenu: \(f\) => menu\([\s\S]{0,200}oncontextmenu: \(e\) => menu\(\(kind, id\) => rowCtx\(e, kind, id\)\)/);
   // 块把页面交来的属性原样挂在行外面那层；行自己没有菜单时不拦右键，事件才冒得到那一层
   assert.match(read('components', 'collab', 'inpage', 'GroupBlock.svelte'), /const \{ acts, lifted, over, \.\.\.rest \} = A \|\| \{\};/);
   assert.match(read('lib', 'longPress.js'), /function onContextMenu\(ev\) \{\s*if \(opts\.disabled\) return;/);

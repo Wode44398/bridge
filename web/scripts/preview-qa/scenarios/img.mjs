@@ -362,12 +362,28 @@ export default [
       await ctx.sleep(500);
       const s2 = await st(ctx);
       ctx.assert('放大后单指平移', s2 && s2.cx < s1.cx - 40 && s2.index === 0, s2 && { dx: s2.cx - s1.cx });
-      // 捏到 1 倍以下：松手弹回适应
-      await ctx.g.doubleTap(w / 2, h / 2); await ctx.sleep(600);   // 双击还原
-      await ctx.g.pinch({ x: w / 2, y: h / 2 }, 0.4, { radius: 90, ms: 300, steps: 12 });
+      // 放大态捏回 1 倍以下：松手弹回适应，不关闭
+      await ctx.g.pinch({ x: w / 2, y: h / 2 }, 0.2, { radius: 90, ms: 300, steps: 12 });
       await ctx.sleep(800);
       const s3 = await st(ctx);
-      ctx.assert('捏小越界松手弹回 1 倍', s3 && Math.abs(s3.effScale - 1) < 0.01, s3?.effScale);
+      ctx.assert('放大态捏小越界：弹回 1 倍、不关闭', (await isOpen(ctx)) && s3 && Math.abs(s3.effScale - 1) < 0.01, s3?.effScale);
+      // 1 倍起手轻捏（没到三成）：背景变淡、松手弹回
+      await ctx.pg.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: w / 2 - 90, y: h / 2, id: 1 }, { x: w / 2 + 90, y: h / 2, id: 2 }] });
+      for (let k = 1; k <= 8; k++) { await ctx.pg.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: w / 2 - 90 + k * 2, y: h / 2, id: 1 }, { x: w / 2 + 90 - k * 2, y: h / 2, id: 2 }] }); await ctx.sleep(20); }
+      await ctx.sleep(120);
+      const sMid = await st(ctx);
+      const bgMid = await ctx.eval(`(() => { const b = document.querySelector('.vw-backdrop'); return b ? +getComputedStyle(b).opacity : null; })()`);
+      await ctx.pg.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await ctx.sleep(800);
+      const s4 = await st(ctx);
+      const bgEnd = await ctx.eval(`(() => { const b = document.querySelector('.vw-backdrop'); return b ? +getComputedStyle(b).opacity : null; })()`);
+      ctx.metric('pinchIn', { mid: sMid?.effScale, bgMid, end: s4?.effScale, bgEnd });
+      ctx.assert('1 倍轻捏：图片缩小、背景变淡', sMid && sMid.effScale < 0.95 && bgMid != null && bgMid < 0.97, { s: sMid?.effScale, bgMid });
+      ctx.assert('1 倍轻捏松手：弹回 1 倍、背景还原、不关闭', (await isOpen(ctx)) && s4 && Math.abs(s4.effScale - 1) < 0.01 && bgEnd > 0.99, { s: s4?.effScale, bgEnd });
+      // 1 倍起手捏过三成：关闭
+      await ctx.g.pinch({ x: w / 2, y: h / 2 }, 0.4, { radius: 90, ms: 300, steps: 12 });
+      await ctx.sleep(900);
+      ctx.assert('1 倍捏小过三成松手关闭', !(await isOpen(ctx)), await isOpen(ctx));
     },
   },
   {
@@ -415,14 +431,18 @@ export default [
       const sBack = await st(ctx);
       ctx.assert('小幅慢拉回弹不关', (await isOpen(ctx)) && sBack && Math.abs(sBack.cy - s0.cy) <= 1 && Math.abs(sBack.effScale - 1) < 0.01, sBack && { cy: sBack.cy, s: sBack.effScale });
       // 跟手：按住拉到 0.25h、横向偏 40
-      const from = { x: Math.round(w * 0.5), y: Math.round(h * 0.4) }, to = { x: from.x + 40, y: from.y + Math.round(h * 0.25) };
+      const from = { x: Math.round(w * 0.3), y: Math.round(h * 0.4) }, to = { x: from.x + 40, y: from.y + Math.round(h * 0.25) };
+      const fa = await frac(ctx, from);
       await touch(ctx, 'touchStart', from);
       await touchPath(ctx, from, to, { ms: 300, steps: 12 });
       await ctx.sleep(120);
       const mid = await st(ctx);
       const bg = await ctx.eval(`(() => { const b = document.querySelector('.vw-backdrop'); return b ? +getComputedStyle(b).opacity : null; })()`);
       ctx.metric('mid', mid && { dx: mid.cx - s0.cx, dy: mid.cy - s0.cy, s: mid.effScale, backdrop: bg });
-      ctx.assert('下拉 x/y 跟手（误差 ≤ 12px，含起滑阈值）', mid && Math.abs(mid.cx - s0.cx - 40) <= 12 && Math.abs(mid.cy - s0.cy - (to.y - from.y)) <= 12, mid && { dx: mid.cx - s0.cx, dy: mid.cy - s0.cy });
+      // 跟手口径：起手时按住的那一点（图内相对位置 fa）现在在屏上的位置，应当还在手指下面（缩小是绕着这一点缩的）
+      const underFinger = mid && fa ? { x: mid.rect.x + fa.u * mid.rect.w - to.x, y: mid.rect.y + fa.v * mid.rect.h - to.y } : null;
+      ctx.metric('dismissAnchor', underFinger && { x: r1(underFinger.x), y: r1(underFinger.y) });
+      ctx.assert('下拉时按住的那一点粘在手指上（误差 ≤ 12px，含起滑阈值）', underFinger && Math.abs(underFinger.x) <= 12 && Math.abs(underFinger.y) <= 12, underFinger);
       ctx.assert('下拉时图片缩小', mid && mid.rect.w < s0.rect.w * 0.97, mid && mid.rect.w / s0.rect.w);
       ctx.assert('下拉时背景变淡', bg != null && bg < 0.9, bg);
       await ctx.shot('dragging');
@@ -490,10 +510,13 @@ export default [
       await openPainted(ctx, items, 0);
       await ctx.waitFor(`(() => { const im = __ig.slot(1)?.querySelector('img.iv-img'); return im && im.complete && im.naturalWidth > 0 && getComputedStyle(im).opacity === '1'; })()`, 20000, '邻页已解码上屏');
       await ctx.eval(`(() => { __ig.slot(1).querySelector('img.iv-img').__qaMark = 1; return true; })()`);
-      await ctx.eval(`(() => { const out = window.__opa = []; const t0 = performance.now(); const tick = () => { const im = __ig.slot(1)?.querySelector('img.iv-img'); out.push(im ? +getComputedStyle(im).opacity : -1); if (performance.now() - t0 < 900) requestAnimationFrame(tick); }; requestAnimationFrame(tick); return true; })()`);
+      // 逐帧看邻槽里「正在显示的那张」（主图；大屏上停稳后会换成高清叠层，叠层解码完才顶替主图，中间不能有空帧）
+      await ctx.eval(`(() => { const out = window.__opa = []; window.__same = null; const t0 = performance.now(); const tick = () => { const s = __ig.slot(1); const im = s?.querySelector('img.iv-img') || [...(s?.querySelectorAll('img.iv-hi') || [])].find((x) => getComputedStyle(x).opacity === '1'); out.push(im ? +getComputedStyle(im).opacity : -1);
+        if (window.__same == null && __ig.idx() === 1 && performance.now() - t0 > 250) window.__same = __pvqa.mainImg()?.__qaMark === 1;
+        if (performance.now() - t0 < 900) requestAnimationFrame(tick); }; requestAnimationFrame(tick); return true; })()`);
       await ctx.g.swipe({ x: w * 0.8, y: h * 0.55 }, { x: w * 0.2, y: h * 0.55 }, { ms: 160, steps: 8 });
       await ctx.sleep(1000);
-      const r = await ctx.eval(`({ index: __ig.idx(), same: __pvqa.mainImg()?.__qaMark === 1, minOpacity: Math.min(...window.__opa.filter((x) => x >= 0)), frames: window.__opa.length, gone: window.__opa.filter((x) => x < 0).length })`);
+      const r = await ctx.eval(`({ index: __ig.idx(), same: window.__same === true, minOpacity: Math.min(...window.__opa.filter((x) => x >= 0)), frames: window.__opa.length, gone: window.__opa.filter((x) => x < 0).length })`);
       ctx.metric('rail', r);
       ctx.assert('翻到下一张', r.index === 1, r.index);
       ctx.assert('当前图就是翻页前邻槽里那个元素（没重建）', r.same, r.same);

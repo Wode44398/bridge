@@ -94,7 +94,7 @@ const L = (zh, english) => (isEnglish() ? english : zh);
 const readCtx = (c) => ({
   sessionId: c && typeof c.sessionId === 'string' && c.sessionId ? c.sessionId : null,
   cwd: c && typeof c.cwd === 'string' && c.cwd ? c.cwd : null,
-  agent: c && c.agent === 'dimensio' ? 'dimensio' : 'claude',
+  agent: c && ['codex', 'dimensio'].includes(c.agent) ? c.agent : 'claude',
   file: c && c.file && typeof c.file === 'object' && !Array.isArray(c.file) ? { ...c.file } : null,
 });
 // 独立页地址 # 里的文件：没有句柄就当没有（名字之类只是展示用，没句柄读不了）

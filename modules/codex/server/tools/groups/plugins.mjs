@@ -3,7 +3,7 @@
 // 组内工具名 <插件>_<工具>（小写字母、数字、下划线，连字符换成下划线），撞名的后来者不列。
 // access:'read' 的免审批（readOnly 现查，approval.mjs 据此放行），其余照常问。
 // 工具结果的卡片段（CARD_MARK + JSON，Claude 页拿它画卡）只给模型文字。
-// 清单随会话冻结：之后装的插件、改的工具，新会话才拿得到。
+// 旧会话的更新入口也会使用这里实时取出的工具清单。
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { kernel } from '@bridge/core/plugins/state.mjs';

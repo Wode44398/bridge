@@ -13,6 +13,24 @@ import { fileURLToPath } from 'node:url';
 const src = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const read = (...p) => readFileSync(join(src, ...p), 'utf8');
 
+test('审批卡换号不复用上一张卡的按钮，选项快捷键不挂全局', () => {
+  const composer = read('components', 'codex', 'Composer.svelte');
+  assert.match(composer, /\{#key shownAsk\.qid\}\s*<AskPanel\b/);
+  const panel = read('components', 'codex', 'AskPanel.svelte');
+  assert.doesNotMatch(panel, /(?:window|document)\.addEventListener\(['"]keydown/);
+  assert.match(panel, /role="listbox".*onkeydown=\{optionKey\}/);
+});
+
+test('侧栏的抽屉样式和开关都由同一份折叠屏判定驱动', () => {
+  const page = read('components', 'codex', 'CodexPage.svelte');
+  const css = read('components', 'codex', 'theme.css');
+  assert.match(page, /const wide = \$derived\(layout.side\)/);
+  assert.match(page, /class:cx-compact=\{!wide\}/);
+  assert.match(css, /\.cx-host\.cx-compact\s*\{\s*container-name: cx cx-drawer;/);
+  assert.match(css, /@container cx-drawer \(min-width: 0px\)\s*\{[^@]*\.cx\[data-drawer="open"\]/);
+  assert.match(read('components', 'codex', 'TopBar.svelte'), /if \(!layout.side\) codex.drawer/);
+});
+
 test('groupSessions：已知项目按顺序，认不出的按名字归组、无名的最后', () => {
   const projects = [{ id: 'a', name: 'web', branch: 'main' }, { id: 'b', name: 'bridge' }];
   const sessions = [

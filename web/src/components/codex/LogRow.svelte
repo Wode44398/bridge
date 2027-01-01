@@ -13,6 +13,7 @@
   import { codexImages, codexMdClick, openCodexFile, viewCodexFile } from '../../lib/codex/thread/links.js';
   import { openCodexDock, openCodexAgents } from '../../lib/dock.svelte.js';
   import { OPEN_AGENT } from './agents/context.js';
+  import { agentFrame } from '../../lib/codex/agents/view.js';
   import { codex, openThread, findModel, refreshSessions, steer } from '../../lib/codex/store.svelte.js';
   import { accLabel } from '../../lib/codex/settings-logic.js';
   import { rolled, roll, anim, EASE, reduced } from '../../lib/codex/motion.js';
@@ -52,7 +53,11 @@
   /* ---------------- 子智能体 ---------------- */
 
   // 这一条说的是哪几个（主智能体自己不算）：点了打开它的转录；在转录里点则往下钻一层
-  const openAgent = getContext(OPEN_AGENT) || openCodexAgents;
+  const drill = getContext(OPEN_AGENT);
+  function openAgent(id) {
+    if (drill) drill(id, turn);
+    else openCodexAgents(agentFrame(turn, id));
+  }
   const agents = $derived(row.kind !== 'agent' ? [] : (row.threads || []).map((id, i) => ({ id, path: row.paths?.[i] || '' })).filter((a) => a.id && a.path !== '/root'));
 
   /* ---------------- 每种的样子 ---------------- */

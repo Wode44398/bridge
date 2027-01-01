@@ -32,5 +32,5 @@ export function writeGuarded(file, obj, space = 0) {
   if (existsSync(file)) {
     try { parse(file); copyFileSync(file, file + '.bak'); } catch {}
   }
-  writeJson(file, obj, space);
+  return writeJson(file, obj, space);
 }

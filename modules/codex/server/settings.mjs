@@ -37,18 +37,24 @@ export function effectiveSettings(ctx) {
 }
 
 // ── 新对话的 Codex 行为 ──────────────────────────────────────────────────────────
-// 建线程时作为线程级 config 覆盖随 thread/start 下发（键名照 Codex 0.171 的 config 结构），所以只对之后新建的对话、
-// 以及进程重启后重新载入的对话生效。枚举项留空 = 不覆盖、跟随 Codex 自己的默认。
+// 建线程时作为线程级 config 覆盖随 thread/start 下发（键名照 Codex 0.171 的 config 结构），一般只对之后新建的对话、
+// 以及进程重启后重新载入的对话生效。并发上限与压缩点会触发空闲重载。枚举项留空跟随 Codex。
 export const BEHAVIOR_CHOICES = Object.freeze({
   ...styleChoices,
+  subagentLimit: Object.freeze(Array.from({ length: 64 }, (_, i) => String(i + 1))),
   webSearch: Object.freeze(['live', 'cached', 'indexed', 'disabled']),
   reasoningSummary: Object.freeze(['auto', 'concise', 'detailed', 'none']),
   verbosity: Object.freeze(['low', 'medium', 'high']),
+  cacheExpiry: Object.freeze(['off', 'hint', 'compact']),
+  cacheMinutes: Object.freeze(['auto', '5', '10', '30', '60', '120']),
 });
 export const INSTRUCTIONS_MAX = 8000;
 const BEHAVIOR_DEFAULTS = Object.freeze({
   ...Object.fromEntries(Object.keys(styleChoices).map(key => [key, ''])),
   webSearch: '', reasoningSummary: '', verbosity: '',
+  subagentLimit: '64',
+  cacheExpiry: 'hint',
+  cacheMinutes: 'auto',
   askUser: true,         // 默认模式下也允许 Codex 向用户提问（bridge 有提问卡接得住）
   askWait: true,         // 异步提问（request_user_input_async）停下来等回答，见 agents/codex/ask-wait.mjs
   networkAccess: false,  // 「可写工作区」沙箱里的命令能不能联网（Codex 默认不能）
@@ -62,6 +68,12 @@ export function cleanBehavior(patch = {}) {
   if (!patch || typeof patch !== 'object') return out;
   for (const [k, list] of Object.entries(BEHAVIOR_CHOICES)) {
     if (!Object.hasOwn(patch, k)) continue;
+    if (k === 'cacheExpiry' || k === 'cacheMinutes') {
+      if (list.includes(patch[k])) out[k] = patch[k];
+      else if (patch[k] === null || patch[k] === '') out[k] = BEHAVIOR_DEFAULTS[k];
+      continue;
+    }
+    if (k === 'subagentLimit' && patch[k] != null && !['number', 'string'].includes(typeof patch[k])) continue;
     const v = patch[k] == null ? '' : String(patch[k]);
     if (v === '' || list.includes(v)) out[k] = v;
   }
@@ -91,6 +103,8 @@ export function reasoningSummaryOf(b = behaviorSettings()) {
  */
 export function behaviorThreadParams(b = behaviorSettings()) {
   const config = {};
+  // 点式旧键兼容旧 CLI，也避免整表覆盖用户的自定义角色。
+  if (BEHAVIOR_CHOICES.subagentLimit.includes(b.subagentLimit)) config['agents.max_threads'] = Number(b.subagentLimit);
   if (b.webSearch) config.web_search = b.webSearch;
   config.model_reasoning_summary = reasoningSummaryOf(b);
   if (b.verbosity) config.model_verbosity = b.verbosity;

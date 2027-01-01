@@ -8,6 +8,7 @@ import { INTERNAL_IDENTITY } from '@bridge/core/runtime/identity.mjs';
 // 第三个参数 { human }：不是 bridge 的 agent 操作经内部请求代发的（插话、排队据此区分「用户本人」与 agent，见 ops.steer / queueAdd）
 const POST_OPS = {
   fork: ops.fork,
+  'tools/upgrade': ops.upgradeTools,
   revert: ops.revert,
   compact: ops.compact,
   steer: ops.steer,
@@ -28,6 +29,12 @@ const POST_OPS = {
 
 export function registerCodexThreadRoutes(router, { identify }) {
   const codexCtx = codexCtxOf(identify);
+
+  router.on('GET', '/api/codex/thread/tools/status', async (req, res, url) => {
+    const ctx = codexCtx(req, res); if (!ctx) return;
+    try { replyJson(res, 200, await ops.toolsStatus(ctx, { session: url.searchParams.get('session') })); }
+    catch (e) { replyError(res, e, 502); }
+  });
 
   router.on('GET', '/api/codex/thread/turns', async (req, res, url) => {
     const ctx = codexCtx(req, res); if (!ctx) return;

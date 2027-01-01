@@ -72,7 +72,18 @@ export function agentLadder(models, strategy) {
   const { list, unrated } = rateModels(models);
   const tiers = list.length ? ladderOf(list, { floors, overrides, unrated }) : byDifficulty(models, overrides);
   for (const t of tiers) {
-    const efforts = models.find((m) => m.model === t.pick.model).efforts;
+    const selected = models.find((m) => m.model === t.pick.model);
+    const efforts = selected.efforts;
+    const ov = overrides?.[t.key];
+    if (selected.codex && ov?.model === t.pick.model) {
+      // 评分表只有常规强度，特殊档不应被近似成 max，也不沿用它的分数。
+      if (ov.effort === 'persistent' && efforts.includes(ov.effort)) {
+        t.pick = { ...t.pick, effort: ov.effort, ii: null, cost: null, unrated: true };
+        t.source = 'override';
+        t.overrideSkipped = false;
+      }
+      t.pick = { ...t.pick, ...(ov.speed ? { speed: ov.speed } : {}), ...(ov.ultra && selected.canUltra ? { ultra: true } : {}) };
+    }
     if (t.pick.effort && !efforts.includes(t.pick.effort)) t.pick = { ...t.pick, effort: efforts.length ? fitEffort(t.pick.effort, efforts) : '' };
   }
   return { tiers, list, unrated };
@@ -87,9 +98,10 @@ export function agentPreview(scope, models, strategy) {
   const { tiers, list, unrated } = agentLadder(models, strategy);
   return {
     basis: scope,
+    ...(scope === 'codex' ? { options: models.map(({ model, efforts, speeds = [], canUltra = false }) => ({ model, efforts, speeds, canUltra })) } : {}),
     tiers: tiers.map((t) => ({
       key: t.key, title: t.title, use: t.use, floor: t.floor, floorDefault: t.floorDefault, source: t.source, short: t.short,
-      overrideSkipped: t.overrideSkipped, pick: cellView(t.pick), agentTool: null,
+      overrideSkipped: t.overrideSkipped, pick: { ...cellView(t.pick), ...(t.pick.speed ? { speed: t.pick.speed } : {}), ...(t.pick.ultra ? { ultra: true } : {}) }, agentTool: null,
     })),
     candidates: list.map((c) => ({ ...cellView(c), creator: c.creator })),
     unrated: unrated.map((m) => ({ model: m.name, label: m.label, provider: m.provider, efforts: m.efforts })),

@@ -13,6 +13,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { existsSync, statfsSync } from 'node:fs';
 import { listGens } from './gen.mjs';
+import { liveCodexChildren } from './keep-awake.mjs';
 import { PROGRAM_ROOT } from './paths.mjs';
 import { busPublishAll } from './bus.mjs';
 import { APP_VERSION_NAME } from '../config/versions.mjs';
@@ -43,7 +44,7 @@ export async function refreshExtraLive() {
   try { extLive = Math.max(0, Number(await extProbe()) || 0); } catch {}
   return extLive;
 }
-const liveCount = () => liveTurns().length + extLive;
+const liveCount = () => liveTurns().length + extLive + liveCodexChildren();
 
 function disk(dir) {
   try {
@@ -141,7 +142,7 @@ export function serviceInfo({ dataRoot, harnessCount = 0 } = {}) {
     loadavg: os.loadavg(), cpus: os.cpus().length, cpuPercent: cpuPercent(),
     memTotal: os.totalmem(), memFree: os.freemem(),
     disk: dataRoot ? disk(dataRoot) : null,
-    liveTurns: turns.length + extLive,
+    liveTurns: turns.length + extLive + liveCodexChildren(),
     liveKeys: [...new Set(turns.map((g) => g.key))].length,
     extLiveTurns: extLive,
     harnessInstances: harnessCount,

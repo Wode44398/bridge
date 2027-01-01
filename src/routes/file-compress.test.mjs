@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { compressFormats, compressStatus, startCompress } from './file-derived.mjs';
+import { compressFormats, compressStatus, extractArchive, startCompress } from './file-derived.mjs';
 
 function workspace() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-zip-'));
@@ -27,6 +27,34 @@ async function finish(job, owner = 'admin') {
   throw new Error('compress job did not finish');
 }
 const canZip = compressFormats().includes('zip');
+
+for (const format of ['zip', 'rar']) {
+  test(format + ' 按文件名打包，解压后特殊字符、内容和同名原目录都保留', { skip: !compressFormats().includes(format) }, async () => {
+    const root = workspace();
+    try {
+      const names = ['@日程 100%.md', '-备注.txt', '普通 文档.txt'];
+      for (const n of names) fs.writeFileSync(path.join(root, n), n);
+      const result = await finish(startCompress(root, names, { format, name: '项目 A', owner: 'admin' }).job);
+      assert.equal(result.state, 'done', result.error);
+      const extracted = await extractArchive(root, result.path);
+      assert.ok(extracted.ok, extracted.error);
+      assert.equal(extracted.path, '项目 A (1)');
+      for (const n of names) assert.equal(fs.readFileSync(path.join(root, extracted.path, n), 'utf8'), n);
+      assert.equal(fs.readFileSync(path.join(root, '项目 A', '说明.md'), 'utf8'), '# 你好');
+      assert.ok(!fs.readdirSync(root).some((n) => n.startsWith('.part-')));
+    } finally { clean(root); }
+  });
+}
+
+test('解压失败清理自己的暂存目录，已有同名内容不变', { skip: !canZip }, async () => {
+  const root = workspace();
+  try {
+    fs.writeFileSync(path.join(root, '项目 A.zip'), '');
+    assert.ok((await extractArchive(root, '项目 A.zip')).error);
+    assert.equal(fs.readFileSync(path.join(root, '项目 A', '说明.md'), 'utf8'), '# 你好');
+    assert.ok(!fs.readdirSync(root).some((n) => n.startsWith('.part-') || n === '项目 A (1)'));
+  } finally { clean(root); }
+});
 
 test('zip：中文名、UTF-8 文件名标志、落地后没有临时文件', { skip: !canZip }, async () => {
   const root = workspace();

@@ -17,10 +17,12 @@ function git(ws: string, args: string[], maxBuffer = 16 * 1024 * 1024): Promise<
   return new Promise((resolve) => {
     execFile(
       "git",
-      [...helperGitArgs(), "-c", "core.quotepath=false", ...args],
+      // 仅约束审阅子进程，不改用户的提交、签名、凭据和远端配置。
+      [...helperGitArgs(), "-c", "core.quotepath=false", "-c", "safe.bareRepository=explicit",
+        "-c", "log.showSignature=false", "-c", "protocol.ext.allow=never", ...args],
       {
         cwd: ws,
-        env: childEnv({ GIT_OPTIONAL_LOCKS: "0" }),
+        env: childEnv({ GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" }),
         timeout: 15_000,
         maxBuffer,
         windowsHide: true,

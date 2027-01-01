@@ -35,7 +35,7 @@ Reads/edits of file CONTENT use your normal Read/Write/Edit tools — view() giv
 // 只讲什么时候想起它；view() 回什么、dirty 标记、各动作的参数在上面的 DESC 里（延迟加载），不再抄一遍（12-04）。
 export const WORKSPACE_NUDGE = '\n\n【工作区协同】`mcp__workspace__workspace` 能看见并操作用户界面里的工作区。用户说「我正在看的这个文件 / 帮我改这里 / 你看我屏幕上」时，先 view() 看他此刻打开的是什么，再用普通 Read / Edit 去改；他编辑器里有【未保存草稿】时磁盘上的是旧的，先 draft() 拿草稿全文再动手，别把用户没存的字改丢了。做完值得展示的东西（写好的文档、改好的文件）用 preview(path) 直接弹到用户眼前。你用 Write / Edit / Bash 改过工作区后，用户的文件面板会自动刷新，不用提醒用户手动刷新。';
 
-export const makeWorkspaceMcp = ({ getGen, ws, ctxKey } = {}) => createSdkMcpServer({
+export const makeWorkspaceMcp = ({ getGen, ws, ctxKey, ctx } = {}) => createSdkMcpServer({
   name: 'workspace',
   version: '1.0.0',
   tools: [
@@ -55,7 +55,9 @@ export const makeWorkspaceMcp = ({ getGen, ws, ctxKey } = {}) => createSdkMcpSer
         const err = (t) => ({ content: [{ type: 'text', text: t }], isError: true });
         try {
           if (a === 'view') {
-            const reports = getUiState(ctxKey);
+            // 草稿和截图由发起窗口回答，不能把后来活跃的跟随窗口描述成它的工作区。
+            const sender = gen?.agent === 'codex' && gen.turnOrigin?.clientId;
+            const reports = getUiState(ctxKey, sender || '');
             if (!reports.length) return text('还没有收到用户界面的视图上报（用户端可能不在线，或 App 版本较旧）。');
             // 上报里的相对路径语义：files.path 与（ws 为空时的）preview.rel 都相对【身份文件根】
             //（admin=vault）；preview.ws 非空时 rel 相对该工作空间；artifacts 的 rel 本身是绝对路径。
@@ -86,7 +88,10 @@ export const makeWorkspaceMcp = ({ getGen, ws, ctxKey } = {}) => createSdkMcpSer
               } else if (s.preview && !s.preview.open) out.push('没有打开预览');
               return out.join('\n');
             };
-            return text(reports.map(fmt).join('\n\n') + '\n\n（多设备同时在线时以最上面最新鲜的一份为准）');
+            const note = !sender ? '多设备同时在线时以最上面最新鲜的一份为准'
+              : reports[0].clientId === sender ? '第一份来自发起本轮的窗口，草稿与截图也来自该窗口。请留意上报时间'
+                : '发起本轮的窗口暂无视图上报，以下为其他窗口，不能据此确定草稿与截图对应的文件';
+            return text(reports.map(fmt).join('\n\n') + '\n\n（' + note + '）');
           }
           if (a === 'preview' || a === 'goto') {
             const rel = String(args?.path || '').replace(/\\/g, '/').replace(/^\/+/, '');
@@ -102,7 +107,7 @@ export const makeWorkspaceMcp = ({ getGen, ws, ctxKey } = {}) => createSdkMcpSer
           }
           if (a === 'move') {
             if (!args?.from || !args?.to) return err('move 需要 from 和 to');
-            const r = moveWorkspaceFile(ws, String(args.from), String(args.to));
+            const r = moveWorkspaceFile(ws, String(args.from), String(args.to), ctx);
             if (r.error) return err(r.error);
             if (gen) genEmit(gen, { type: 'wsx', op: 'fs', rel: r.to, at: Date.now() });
             return text(`已移动：${r.from} → ${r.to}（用户的文件面板已同步刷新）`);

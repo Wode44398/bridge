@@ -259,6 +259,30 @@ test('同会话双窗口合并：仅领头连 1 条 /api/attach，晚加入跟�
   assert.equal(locks.isHeld('bridge-attach:claude:s-1'), false, '收尾后锁已彻底释放');
 });
 
+test('Codex 跟随窗收到的工作台快照是回放，接下来的帧是直播', async () => {
+  const stream = createControllableStream();
+  const options = {
+    scope: 'codex', locks: createFakeLocks(), createChannel: createFakeBroadcastHub(),
+    watchFn: () => ({ touch() {}, release() {} }), openFetch: async () => stream.res, pumpFn: stream.pump,
+  };
+  const leader = await openSharedAttach('cx', new AbortController(), options);
+  const original = [], copy = [];
+  leader.start(ev => original.push(ev), () => {});
+  stream.push({ type: 'attach' });
+  stream.push({ type: 'term' });
+  await flush();
+  const follower = await openSharedAttach('cx', new AbortController(), options);
+  follower.start(ev => copy.push(ev), () => {});
+  await flush();
+  stream.push({ type: 'browser' });
+  stream.push({ type: 'done' });
+  stream.end();
+  await flush();
+  assert.deepEqual(original[1], { type: 'term' });
+  assert.deepEqual(copy[1], { type: 'term', replay: true });
+  assert.deepEqual(copy[2], { type: 'browser' });
+});
+
 test('领头放锁/关窗自动接班：跟随窗 B 晋升新领头续连 /api/attach，窗 C 无缝继续跟随且无重复渲染', async () => {
   const locks = createFakeLocks();
   const createChannel = createFakeBroadcastHub();

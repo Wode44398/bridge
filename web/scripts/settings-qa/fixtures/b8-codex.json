@@ -6,6 +6,7 @@
   "agents/codex/account-new",
   "agents/codex/new",
   "agents/codex/chat",
+  "agents/codex/prompt",
   "agents/codex/memory",
   "agents/codex/sessions",
   "agents/codex/archived",
@@ -248,7 +249,8 @@
       "danger-full-access"
      ],
      "maxRuns": null,
-     "goalsEnabled": false
+     "goalsEnabled": false,
+     "reliability": { "autoResumeOnRestart": true, "autoResumeOnNetwork": true, "autoContinueOnLimit": true }
     },
     "settings": {
      "approval": {
@@ -273,7 +275,11 @@
       "webSearch": "",
       "reasoningSummary": "",
       "verbosity": "",
+      "subagentLimit": "64",
+      "cacheExpiry": "hint",
+      "cacheMinutes": "auto",
       "askUser": true,
+      "askWait": true,
       "networkAccess": false,
       "instructions": "先说结论，再说依据。"
      }
@@ -843,6 +849,27 @@
    "body": {
     "behavior": {
      "askUser": "$next"
+    }
+   }
+  },
+  "codex.askWait": {
+   "request": "POST /api/codex/settings",
+   "body": {
+    "behavior": {
+     "askWait": "$next"
+    }
+   }
+  },
+  "codex.autoResumeOnRestart": { "request": "POST /api/codex/reliability", "body": { "autoResumeOnRestart": "$next" } },
+  "codex.autoResumeOnNetwork": { "request": "POST /api/codex/reliability", "body": { "autoResumeOnNetwork": "$next" } },
+  "codex.autoContinueOnLimit": { "request": "POST /api/codex/reliability", "body": { "autoContinueOnLimit": "$next" } },
+  "codex.cacheExpiry": { "request": "POST /api/codex/settings", "body": { "behavior": { "cacheExpiry": "$next" } } },
+  "codex.cacheMinutes": { "request": "POST /api/codex/settings", "body": { "behavior": { "cacheMinutes": "$next" } } },
+  "codex.subagentLimit": {
+   "request": "POST /api/codex/settings",
+   "body": {
+    "behavior": {
+     "subagentLimit": "63"
     }
    }
   },

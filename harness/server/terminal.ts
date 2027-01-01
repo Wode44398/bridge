@@ -7,6 +7,7 @@
 import path from "node:path";
 import { createRequire } from "node:module";
 import { childEnv } from "./tools/bash.ts";
+import { tenantShell } from "./tenant.ts";
 
 // node-pty 原生模块的最小类型面（createRequire 加载拿不到包内 typings）。
 interface PtyProcess {
@@ -84,6 +85,7 @@ function emit(t: Term, ev: TermEvent): void {
 
 // 取或创建该工作空间的终端。已退出的旧壳原地重生（保留同一个入口语义）。
 export function ensureTerm(ws: string, cols?: unknown, rows?: unknown): Term {
+  if (!tenantShell()) throw Object.assign(new Error("this account has no command line"), { status: 403 });
   const key = fold(ws);
   const existing = terms.get(key);
   if (existing && !existing.exited) {
@@ -143,10 +145,12 @@ export function ensureTerm(ws: string, cols?: unknown, rows?: unknown): Term {
 
 // 只查不建：agent 读屏时用户没开过终端就说没有，不凭空起一个壳。
 export function getTermIfAny(ws: string): Term | null {
+  if (!tenantShell()) return null;
   return terms.get(fold(ws)) ?? null;
 }
 
 export function writeTerm(ws: string, data: string): boolean {
+  if (!tenantShell()) return false;
   const t = terms.get(fold(ws));
   if (!t || t.exited) return false;
   t.lastUsed = Date.now();
@@ -156,6 +160,7 @@ export function writeTerm(ws: string, data: string): boolean {
 
 // 返回 clamp 后的实际尺寸；终端不存在/已退出返回 null。
 export function resizeTerm(ws: string, cols: unknown, rows: unknown): { cols: number; rows: number } | null {
+  if (!tenantShell()) return null;
   const t = terms.get(fold(ws));
   if (!t || t.exited) return null;
   t.cols = clampC(cols);

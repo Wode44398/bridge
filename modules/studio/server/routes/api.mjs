@@ -68,6 +68,7 @@ import { startJob, listJobs, pageJobs, getJob, getJobByKey, cancelJob, resumeJob
 import { errorBody, retryHeaders } from '../jobs/errors.mjs';
 import { listAssets, saveAsset, deleteAsset, getAsset, assetExists } from '../assets.mjs';
 import { ensurePeaks } from '../media-probe.mjs';
+import { responseSignal } from '@bridge/core/routes/file-media/jobs.mjs';
 import { providerLog, logCall, dropLog } from '../log.mjs';
 import { importVertex, importAvailable, lastImport } from '../migrate.mjs';
 import { registerModelConfigRoutes } from './model-config.mjs';
@@ -330,7 +331,8 @@ export function registerStudioApi(router, { identify }) {
     const pk = /^\/api\/studio\/assets\/([0-9a-f-]{36})\/peaks$/.exec(url.pathname);
     if (pk) {
       // 只在这个人自己的媒体目录里找（g.ctx.media 按身份分份），别人的作品 id 在这里就是 404
-      const r = await ensurePeaks(g.ctx.media, pk[1]).catch(() => null);
+      const r = await ensurePeaks(g.ctx.media, pk[1], responseSignal(res)).catch(() => null);
+      if (res.destroyed) return;
       if (!r) return assetExists(g.ctx, pk[1]) ? json(res, 400, { error: '仅配音和音乐支持波形' }) : json(res, 404, { error: '未找到该作品' });
       return json(res, 200, { ok: !!r.peaks, peaks: r.peaks || null, duration: r.duration || null });
     }

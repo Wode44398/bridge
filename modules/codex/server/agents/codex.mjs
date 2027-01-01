@@ -43,10 +43,14 @@ import { migrating, migrationSettled } from '../pool/migrate.mjs';
 import { installAdopter, rememberOwner, showQueued } from './codex/adopt.mjs';
 import { behaviorSettings, effectiveSettings, reasoningSummaryOf } from '../settings.mjs';
 import { poolSettings } from '../pool/accounts.mjs';
+import { preparePinnedCatalog } from '../pool/wake.mjs';
 import { HUB_ID, wrongSide, hubNamed, modelGone, hubRoute, resolveHubModel, hubTurnModel, hubEffort } from '../hub/provider.mjs';
 import { normSpeed } from '../models/speed.mjs';
-import { ownsThread, threadAccount, claimThread } from '../ownership.mjs';
+import { ownsThread, threadAccount, claimThread, threadPlacedAt } from '../ownership.mjs';
 import { noteDraftContext } from '../draft-context.mjs';
+import { recoveryContext } from '../recovery/policy.mjs';
+import { requireWorkflowAccount } from '../subagents/checkpoint.mjs';
+import { guardPreparation, onIncoming, usedDefaults, watchRecovery } from '../recovery/track.mjs';
 
 import { voicePaths, hearsAudio, voiceRefused } from './codex/voice.mjs';
 import { quoteFieldsOf, attachmentNote } from './codex/chat-quote.mjs';
@@ -80,7 +84,7 @@ function userAttachmentsOf(attachments, attachmentMeta) {
 /**
  * @param {object} o  { message, sessionId, codexModel, codexEffort, codexServiceTier, codexProject, attachments, attachmentMeta, ctx,
  *                      codexAccount?, codexApproval?, codexSandbox?, codexMode?, continues?,
- *                      family?, onSession?, onGen?, titleHint?, billed? }
+ *                      family?, onSession?, onGen?, onTurnStarted?, titleHint?, billed? }
  *   continues：接着跑没跑成的那一轮（它的编号）：不重发用户的话，message 不用；结果并进那一轮
  *   billed：调用方已经按服主给成员的额度过了闸、记了一轮（没给 = 没过；进沙箱的成员由 member/lane.mjs 补）；
  *   family：会话协作内核发起的轮（开会话 / 唤醒）原样挂到 gen.family 上（{ origin, calls }，见 src/collab/drivers.mjs）；
@@ -100,10 +104,14 @@ export async function runCodexChat(req, res, o) {
     res.end(JSON.stringify(body));
   };
   const before = o.continues && resumeId ? codexHist.lastTurn(resumeId, histDir) : null;
+  onIncoming(ctx, resumeId, o.recovery);
   if (o.continues && (!resumeId || (before?.turnId === o.continues && before.status === 'done'))) return refuse(409, { error: resumeId ? '此消息已完成，无需继续' : '会话不存在', code: 'nothing-to-continue' });
-  const door = resumeId ? enter(resumeId) : null;   // 到占住 gen 之前按的停止记在这里
+  const door = resumeId ? enter(resumeId, ctx) : null;   // 到占住 gen 之前按的停止记在这里
   // 正在换号的（别的设备点的、父会话调的）：等它迁完再看在哪个号上，否则这一轮写在旧号上，记录分成两份
-  if (resumeId) await migrationSettled(resumeId);
+  if (resumeId) {
+    if (!migrating(resumeId) && !hubNamed(o.codexModel)) await preparePinnedCatalog(ctx, threadAccount(resumeId) || pool.LOCAL_ID);
+    await migrationSettled(resumeId);
+  }
   const threadMeta = (resumeId && codexHist.readThreadMeta(resumeId, histDir)) || {};
   // 已有会话钉在它的号上；台账里没记号的是翻修前的老会话，都在本机账号（不能按新会话选号——会被送到没有这个线程的号上）
   let threadAcct = resumeId ? (threadAccount(resumeId) || pool.LOCAL_ID) : null;
@@ -120,20 +128,24 @@ export async function runCodexChat(req, res, o) {
   const misplaced = resumeId && threadAcct !== HUB_ID && hubNamed(o.codexModel);
   // 这个会话已经有一轮在跑（可能刚占上 gen、Codex 那边还没起轮，迁移自己看不出来）：不动它，下面会照实拒掉
   const live = resumeId ? findGenBySession(codexGenKey(ctx?.key || 'admin'), resumeId) : null;
-  const go = resumeId && !member && !misplaced && !(live && !live.done) ? relocation(ctx, { threadId: resumeId, fromId: threadAcct, model: wantModel, desktop: threadMeta.desktop }) : null;
-  if (go && await moveTo(ctx, { threadId: resumeId, fromId: threadAcct, toId: go.to })) { left = { from: threadAcct, reason: go.reason }; threadAcct = go.to; }
+  const go = resumeId && !member && !misplaced && !(live && !live.done) ? relocation(ctx, { threadId: resumeId, fromId: threadAcct, model: wantModel, speed: wantTier, desktop: threadMeta.desktop }) : null;
   // 走模型中心：老会话记着 hub，或新会话选的是「<服务>/<模型>」
   const viaHub = resumeId ? threadAcct === HUB_ID : !!resolveHubModel(wantModel, ctx);
   let route, placed = null;
   try {
+    requireWorkflowAccount(o.workflowAccount, threadAcct, go?.to);
+    if (go && await moveTo(ctx, { threadId: resumeId, fromId: threadAcct, toId: go.to, reason: go.reason })) {
+      left = { from: threadAcct, reason: go.reason };
+      threadAcct = go.to;
+    }
     if (!viaHub && hubNamed(o.codexModel) && !resolveHubModel(o.codexModel, ctx)) throw modelGone(o.codexModel);
     if (misplaced) throw wrongSide(threadAcct, '当前对话使用 ChatGPT 账号，无法使用模型中心的模型。请在模型列表中重新选择模型。');
     if (member && viaHub && resumeId) await settleHub(ctx, resumeId);
-    if (member && !viaHub) placed = await placeTurn(ctx, { threadId: resumeId || null, fromId: threadAcct, model: wantModel, billed: o.billed === true });
+    if (member && !viaHub) placed = await placeTurn(ctx, { threadId: resumeId || null, fromId: threadAcct, model: wantModel, billed: o.billed === true, workflowAccount: o.workflowAccount });
     route = viaHub
       ? hubRoute(ctx, { model: o.codexModel || threadMeta.model || null })
-      : placed ? placed.route : await pool.serverForTurn(ctx, { accountId: resumeId ? threadAcct : (o.codexAccount || null), sessionId: resumeId || null, model: wantModel });
-    if (door?.stopped) throw Object.assign(new Error('任务已停止'), { status: 409, code: 'stopped' });
+      : placed ? placed.route : await pool.serverForTurn(ctx, { accountId: resumeId ? threadAcct : (o.codexAccount || null), sessionId: resumeId || null, model: wantModel, speed: wantTier });
+    if (door?.stopped || (o.recovery && !o.canRecover())) throw Object.assign(new Error('任务已停止'), { status: 409, code: 'stopped' });
   } catch (e) {
     door?.leave();
     // 选号失败（成员没有共享号、号已删 / 停用、进程起不来）：还没开 SSE，直接回 JSON 让前端给出原因
@@ -155,8 +167,8 @@ export async function runCodexChat(req, res, o) {
   if (typeof o.onGen === 'function') { try { o.onGen(gen); } catch {} }
   if (left) send({ type: 'account-switch', sessionId: resumeId, from: left.from, to: route.accountId, reason: left.reason });
   const lane = member ? openLane(ctx, gen, { billed: o.billed === true }) : null, first = turnSeat(ctx, route.seat, route.model);
-  const over = lane?.take(first);
-  if (over) { send({ type: 'error', kind: 'quota', title: over.title, message: over.message, sessionId: resumeId || null }); lane.close(); run.close(); return; }
+  const over = lane ? lane.take(first) : o.unattendedAdmission?.();
+  if (over) { send({ type: 'error', kind: 'quota', title: over.title, message: over.message, sessionId: resumeId || null }); lane?.close(); run.close(); return; }
   const told = resumeId ? member && takeMove(resumeId) : placed?.from || placed?.crossed ? placed : null;
   if (told) send(switchEvent(resumeId || null, told));
   // 接着跑之前会话已经在别处换好了号（提醒卡上点的「切换账号继续」、别的设备点的）：在这一轮里说明
@@ -172,10 +184,7 @@ export async function runCodexChat(req, res, o) {
     } catch {}
   };
   await knowModels();
-  // 夹紧结果：model = 本体（记进 sidecar、session 事件）；turnModel = 交给 App Server 的名字；
-  // serviceTier = 交给 App Server 的 serviceTier（只有号池的 'priority'）；speed = 生效的速度档（null / 'fast' / 'ultrafast'，记进 sidecar）。
-  //   号池：订阅只有 Fast，想要 fast / ultrafast 都按 priority 试，目录里这个型号没有 priority 就是 Standard；
-  //   模型中心：App Server 不认 ultrafast，走型号名后缀「<标签>/<型号>@<档>」（hubTurnModel，见 models/speed.mjs 文件头）
+  // 换号接着跑时要按新账号重新算速度。模型中心走型号后缀，号池走 App Server 的服务档。
   const hubSpec = viaHub ? resolveHubModel(route.model, ctx)?.spec : null;
   const clampFor = (acct) => {
     if (viaHub) {
@@ -183,8 +192,8 @@ export async function runCodexChat(req, res, o) {
       const { turnModel, tier } = hubTurnModel(ctx, route.model, wantTier, effort);
       return { model: route.model, turnModel, effort, serviceTier: null, speed: tier };
     }
-    const c = clampTurn(acct, { model: wantModel, effort: wantEffort, serviceTier: wantTier ? 'priority' : null });
-    return { model: c.model, turnModel: c.model, effort: c.effort, serviceTier: c.serviceTier, speed: c.serviceTier === 'priority' ? 'fast' : null };
+    const c = clampTurn(acct, { model: wantModel, effort: wantEffort, serviceTier: wantTier });
+    return { model: c.model, turnModel: c.model, effort: c.effort, serviceTier: c.serviceTier, speed: normSpeed(c.serviceTier) };
   };
   let { model: codexModel, turnModel, effort: codexEffort, serviceTier: codexServiceTier, speed } = clampFor(route.key);
   const powerFor = () => ultraTurn({
@@ -218,6 +227,7 @@ export async function runCodexChat(req, res, o) {
     // 没有发起连接的轮（会话协作转来的、自动修复叫醒的）没人盯着：审批卡 30 分钟没人答就拒掉并停下
     unattended: !res,
     planMode: o.codexMode === 'plan',
+    workflowAccount: o.workflowAccount,
     newbornGroup: o.newbornGroup || '',   // 用户在哪个工作组里新建的：拿到线程 id 就入组（onThread）
     // 会话协作内核发起的轮才有（用户自己发的轮一律没有：内核靠它判「这一轮是不是用户在聊」）
     ...(o.family && typeof o.family === 'object' ? { family: o.family } : {}),
@@ -228,12 +238,15 @@ export async function runCodexChat(req, res, o) {
   const artifacts = artifactCollector({ cwd, home: route.home, uploads: ctx?.uploads, threadId: resumeId || null });
   // Codex 自己续跑的轮（排队消息、目标）由认领者按线程主人接住，见 codex/adopt.mjs
   installAdopter(route.server);
-  const ownerInfo = () => ({ ctx, histDir, project: codexProject, cwd, approvalPolicy: policy.approvalPolicy, sandbox: policy.sandbox, accountId: route.accountId, home: route.home, seat: route.seat });
+  const ownerInfo = () => ({ ctx, histDir, project: codexProject, cwd, approvalPolicy: policy.approvalPolicy, sandbox: policy.sandbox, accountId: route.accountId, home: route.home, seat: route.seat, serverId: route.server.id });
   let threadTools = null;
   let sessionNoted = false, drafted = false;
   let dispatchTold = threadMeta.dispatch === true;
   const selection = () => ({ model: codexModel, effort: codexEffort, ultra: power.ultra, serviceTier: speed, accountId: route.accountId, sandbox: policy.sandbox, approvalPolicy: policy.approvalPolicy });
   const sessionMeta = { ...selection(), ...chatLocation(codexProject) };
+  watchRecovery(ctx, gen, o.recovery, () => ({
+    ...selection(), userAttachments, relayPermission: threadMeta.relayPermission, defaults: usedDefaults(o, relay, eff),
+  }));
   const asking = askWait(ctx, { gen, send, enabled: () => behaviorSettings().askWait });
   const { callbacks, state, resume } = streamCallbacks({
     send, gen, cwd, artifacts, ctx, quiet: asking.holds,
@@ -241,6 +254,7 @@ export async function runCodexChat(req, res, o) {
     onThread: (tid) => {
       // 新线程登记归属；老会话第一次续聊补登所属号。台账里是别人的（只可能是成员沙箱里的进程乱报）：不认，这一轮也不跑
       if (!claimThread(ctx, tid, route.accountId) && route.seat) { stopGen(gen, 'Codex 返回的会话编号无效，本轮已停止。'); return; }
+      sessionMeta.accountSince = threadPlacedAt(tid);
       rememberOwner(tid, ownerInfo());
       lane?.started(tid);
       if (!resumeId) {
@@ -272,10 +286,12 @@ export async function runCodexChat(req, res, o) {
     const attempt = async (threadId, tooling, ask) => {
       const { text, reply } = ask;
       threadTools = await threadSetup(ctx, { projectId: codexProject?.id, threadId, memoryDraft: o.codexMemory, cwd, server: route.server, tooling, resume: !!threadId, viaHub, model: turnModel, promptPreset: o.codexPromptPreset, fresh: !resumeId });
+      guardPreparation(threadTools, gen, o, route.server);
       gen.promptOff = new Set(threadTools.preset?.off || []);   // 预设关掉的说明，逐轮附带的那部分也不给
-      const base = withMemories(tools.turnContext(ctx, gen, threadTools.tooling), threadTools.memory, cwd, message);
+      const base = withMemories(tools.turnContext(ctx, gen, threadTools.tooling, threadTools.updates), threadTools.memory, cwd, message);
+      gen.workerModel = codexModel;
       const dispatch = dispatchContext(ctx, { account: route.key, hub: viaHub, model: codexModel, told: dispatchTold, external: tools.hasExtAgents(threadTools.tooling), muted: gen.promptOff.has('dispatch') });
-      const extra = { ...power.context, ...dispatch.context };
+      const extra = { ...power.context, ...dispatch.context, ...o.workflowContext, ...recoveryContext(o) };
       const additionalContext = codexProject?.id === PROJECTLESS
         ? { ...base, ...extra, 'bridge.projectless': { kind: 'application', value:
           '本次对话不属于任何项目。当前目录为对话工作目录。中间文件放在 work/，交付文件放在 outputs/，按需创建子目录。' } }
@@ -306,7 +322,14 @@ export async function runCodexChat(req, res, o) {
           ],
           signal: gen.abort.signal,
           ...memoryGuard(route.server, threadTools.memory, callbacks),
-          onTurnStarted: (turnId) => { ask.begun = true; dispatchTold = dispatch.on; spare?.release(); callbacks.onTurnStarted(turnId); asking.started(); },
+          onTurnStarted: (turnId) => {
+            ask.begun = true;
+            dispatchTold = dispatch.on;
+            spare?.release();
+            callbacks.onTurnStarted(turnId);
+            asking.started();
+            o.onTurnStarted?.(turnId);
+          },
           onNotification: (method, params) => { asking.note(route.server, method, params); approve.onNotification(method, params); callbacks.onNotification(method, params); },
           onUsage: (contextUsage) => {
             // 新对话第一次模型调用的输入量 = 系统提示词、工具、记忆 + 用户这句话：给下一条新对话当预计占用
@@ -356,13 +379,13 @@ export async function runCodexChat(req, res, o) {
     let { r, hit } = deaf ? { r: voiceRefused(resumeId), hit: false } : judge(await runOnce(firstThread, firstTooling, opening).finally(() => spare?.release()));
     for (;;) {
       // 撞线、登录失效：原号冷却；开着无缝换号就迁到下一个号接着跑，一路换到能用的：用不了的当场记着冷却，不会来回换
-      for (let n = 0; hit && !gen.abort.signal.aborted && n < MAX_HOPS && (lane || !n || surelyOut(r)); n++) {
+      for (let n = 0; hit && !o.workflowAccount && !gen.abort.signal.aborted && n < MAX_HOPS && (lane || !n || surelyOut(r)); n++) {
         const tid = r.threadId || resumeId || state.threadSeen || null;
         asking.release();
         let queued = [];
         if (!lane && tid) {
           stuck(ctx, route.accountId, hit);   // 先记冷却，再看还有没有号可换
-          if (nextFor(ctx, { accountId: route.accountId, threadId: tid, model: codexModel })) {
+          if (nextFor(ctx, { accountId: route.accountId, threadId: tid, model: codexModel, speed: wantTier })) {
             const q = await takeQueued(route.server, tid, gen);
             queued = q.list;
             showQueued(queued, { send, threadId: tid });
@@ -373,7 +396,7 @@ export async function runCodexChat(req, res, o) {
             }
           }
         }
-        const sw = lane ? await switchSeat(ctx, { route, threadId: tid, model: codexModel, hit, billed: lane.counted }) : await switchAfterLimit(ctx, { route, threadId: tid, model: codexModel, cause: hit });
+        const sw = lane ? await switchSeat(ctx, { route, threadId: tid, model: codexModel, hit, billed: lane.counted }) : await switchAfterLimit(ctx, { route, threadId: tid, model: codexModel, speed: wantTier, cause: hit });
         if (sw.route) {
           const from = route.accountId, why = hit;
           // 跟着撞掉的几条在 Codex 历史里排在这一轮后面：先把这一轮和它们按先后落侧车，接着跑的结果并进最后一条
@@ -434,10 +457,12 @@ export async function runCodexChat(req, res, o) {
     // 这一轮实际用的设置记进 sidecar：续聊、会话操作载线程、前端恢复选择器都看它。
     // 这一轮跑着时父会话改过模型 / 档位（collab.mjs 的 configure，记在 gen.nextConfig）：盖在上面，下一轮按改过的跑
     if (convId) codexHist.updateThreadMeta(convId, histDir, { model: codexModel, effort: codexEffort || null, ultra: power.ultra, dispatch: dispatchTold || threadMeta.dispatch != null ? dispatchTold : null, serviceTier: speed || null, sandbox: policy.sandbox, approvalPolicy: policy.approvalPolicy, ...(gen.nextConfig || {}) });
+    gen.recovery?.finish(r, late?.list.at(-1));
     turnEndedOnce = true;
     tools.turnEnded(ctx, gen, { text: r.text || '', status: r.status });
   } catch (err) {
     finishCrashed({ send, histDir, convId: resumeId || state.threadSeen, message, partial: state.acc, meta: meta(), error: err });
+    gen.recovery?.finish({ status: 'failed', isError: true, errorMsg: messageOf(err) });
     // 崩溃的轮也要收工：会话协作补送攒着的汇报、父会话等子会话收工都靠它（只调一次）
     if (!turnEndedOnce) { turnEndedOnce = true; try { tools.turnEnded(ctx, gen, { text: '', status: 'failed' }); } catch {} }
   } finally {

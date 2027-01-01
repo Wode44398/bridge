@@ -107,7 +107,7 @@ export class CdpSession {
   // 最近一次 screenshot 的帧：图片像素 ↔ CSS 像素的换算比、当时的视口与标签。agent 给的
   // x,y 一律按这张图的像素读，frameToCss 换算并做越界检查（同 localPc 的做法）。
   frame = null;
-  // 带 clip 的截图出图宽度应为 wantW。桌面壳里叠了 DSF 覆盖（syncShellMetrics）时，clip.scale 的
+  // 带 clip 的截图出图宽度应为 wantW。旧桌面壳里叠了 DSF 覆盖（syncShellMetrics）时，clip.scale 的
   // 语义不再是「CSS 像素 × scale × devicePixelRatio」（实测按覆盖值而不是 覆盖×zoom 算，1280 宽的
   // 视口截出 2038），这里量出偏差按比例重截一次，并把修正系数按当时的仿真记住，下次一次到位。
   shotFix = { key: '', c: 1 };

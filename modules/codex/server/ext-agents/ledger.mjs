@@ -6,7 +6,7 @@ import { registryDir } from '../pool/accounts.mjs';
 
 const MAX = 5000;
 const ledgerFile = () => path.join(registryDir(), 'ext-agents.json');
-const running = new Set();   // 只在本进程里：重启后还写着在跑的，其实已经断了
+const running = new Map();   // 只在本进程里：重启后还写着在跑的，其实已经断了
 let cache = null, cacheFile = '', broken = false;
 
 function load() {
@@ -27,12 +27,29 @@ function save() {
 const view = (id, r) => ({ id, ...r, status: r.status === 'running' && !running.has(id) ? 'stopped' : r.status });
 
 /** 开跑：新派的登记，接着用的改成在跑。about = { owner, parent, name, model, effort }；callId = 派它的那次工具调用 */
-export function agentStarted(id, about, callId = '') {
+export function agentStarted(id, about, callId = '', controller = null, index = null) {
   const all = load(), now = Date.now();
-  all[id] = { at: now, ...all[id], ...about, calls: [...(all[id]?.calls || []), callId].filter(Boolean).slice(-200), status: 'running', startedAt: now, updatedAt: now };
-  running.add(id);
+  all[id] = { at: now, ...all[id], ...about, calls: [...(all[id]?.calls || []), callId].filter(Boolean).slice(-200), status: 'running', turnId: '', startedAt: now, updatedAt: now };
+  if (callId && index != null) {
+    const order = { ...all[id].order, [callId]: index };
+    all[id].order = Object.fromEntries(all[id].calls.filter(c => Object.hasOwn(order, c)).map(c => [c, order[c]]));
+  }
+  running.set(id, controller);
   save();
 }
+
+// 同一线程可接到下一次委派，旧界面的停止不能打断新的一轮。控制器只跟这一次调用走，不触碰父轮的信号。
+export function noteAgentTurn(id, controller, turnId) {
+  const rec = load()[id];
+  if (rec && running.get(id) === controller) rec.turnId = turnId;
+}
+export function stopExternal(ctx, parent, id, turnId) {
+  const rec = extAgent(ctx, id), controller = running.get(id);
+  if (!controller || controller.signal.aborted || rec?.parent !== parent || !turnId || rec.turnId !== turnId) return false;
+  controller.abort();
+  return true;
+}
+
 /** status：done | error | stopped */
 export function agentEnded(id, status) {
   running.delete(id);
@@ -53,11 +70,20 @@ export const extAgentsOf = (ctx, parent) => Object.entries(load()).filter(([, r]
  * 主对话的历史条目里，派外部子智能体的那几次调用标上是哪一个（item.agent）：界面据此画成子智能体。
  * 不从结果文字里认：派出后被停下的，Codex 记的结果是空的。
  */
-export function markAgentCalls(ctx, items) {
+export function markAgentCalls(ctx, items, parent) {
   const mine = items.filter((x) => x?.type === 'dynamicToolCall' && x.namespace === 'bridge_agents');
   if (!mine.length) return;
-  const byCall = new Map(Object.entries(load()).flatMap(([id, r]) => (r.owner === ctx?.key ? (r.calls || []).map((c, i) => [c, { id, path: agentPath(r.name), again: i > 0 }]) : [])));
-  for (const x of mine) if (byCall.has(x.id)) x.agent = byCall.get(x.id);
+  const byCall = new Map(mine.map(x => [x.id, []]));
+  for (const [id, r] of Object.entries(load())) {
+    if (r.owner !== ctx?.key || (parent && r.parent !== parent)) continue;
+    (r.calls || []).forEach((call, i) => byCall.get(call)?.push({ id, path: agentPath(r.name), again: i > 0, order: r.order?.[call] }));
+  }
+  for (const x of mine) {
+    const rows = byCall.get(x.id);
+    if (x.tool === 'run_batch' || rows.length > 1) {
+      if (rows.length) x.agents = rows.sort((a,b) => (a.order ?? Infinity) - (b.order ?? Infinity));
+    } else if (rows.length) x.agent = rows[0];
+  }
 }
 export const agentPath = (name) => '/root/' + name;
 

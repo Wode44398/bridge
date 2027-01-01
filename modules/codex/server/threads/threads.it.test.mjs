@@ -161,8 +161,13 @@ test('插话进当前轮；排队消息在空闲时开跑并被认领成一轮�
   // 插话：在跑的时候 steer
   const pending = chat('慢一点', sid);
   for (let i = 0; i < 100 && !hostOf(ACC).activeTurnId(sid); i++) await sleep(50);
+  const activity = [];
+  t.after(busTap((key, ev) => { if (key === ctx.key && ev.type === 'codex.activity') activity.push(ev); }));
   const s = await ops.steer(ctx, { session: sid, text: '插一句话' });
   assert.ok(s.turnId);
+  const live = getGens('codex:' + ctx.key).find(g => g.sessionId === sid && !g.done);
+  assert.ok(live.lastMessageAt >= live.startedAt);
+  assert.deepEqual(activity, [{ type: 'codex.activity', sessionId: sid, startedAt: live.startedAt, lastMessageAt: live.lastMessageAt }]);
   await pending;
   assert.ok(mock.posts().some((p) => /插一句话/.test(inputOf(p.body))), '插话应进到这一轮后续的请求里');
   await assert.rejects(ops.steer(ctx, { session: sid, text: 'x' }), /没有在跑/);

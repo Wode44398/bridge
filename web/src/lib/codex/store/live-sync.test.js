@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { load } from './test-rig.mjs';
+import { groupSessions } from '../chrome/logic.js';
 
 const { codex, threadOf, leadOf } = await load('codex/store/state.svelte.js');
 const { openThread, refreshSessions } = await load('codex/store/sessions.svelte.js');
@@ -44,6 +45,109 @@ async function opened(id) {
   assert.equal(last(id).status, 'done');
 }
 const following = (id) => isRunning(threadOf(id)) && last(id).live;
+
+test('离线时单独压缩了上下文，最后一问没变也刷新用量，旧快照不覆盖新数据', async t => {
+  const before = codexApi.sessions, id = 'offline-compact';
+  t.after(() => { codexApi.sessions = before; });
+  await opened(id);
+  const th = threadOf(id), turns = th.turns;
+  th.ctx = { used: 120000, updatedAt: 1 };
+  const compactedUsage = { usedTokens: 12000, windowTokens: 200000, updatedAt: 2, baseTokens: 8000 };
+  codexApi.sessions = async () => ({ sessions: [{ id, latest: { turnId: id + '-1' }, compactedUsage }] });
+  await refreshSessions();
+  assert.equal(th.ctx.used, 12000);
+  assert.equal(th.turns, turns);
+  th.ctx = { used: 24000, updatedAt: 3 };
+  await refreshSessions();
+  assert.equal(th.ctx.used, 24000);
+});
+
+test('重连时恢复等待项，取消迟到不会抹掉新一轮的等待', async t => {
+  const { syncRuns, cancelRecovery } = await load('codex/store/sync.js');
+  const before = codexApi.active;
+  t.after(() => { codexApi.active = before; delete codexApi.cancelRecovery; });
+  const a = { sessionId: 'recover1', turnId: 'a', waitId: 'first', reason: 'network', fireAt: Date.now() + 60000 };
+  const b = { ...a, waitId: 'second', reason: 'limit' };
+  let waiting = [a];
+  codexApi.active = async () => ({ active: false, runs: [], recoveries: waiting });
+  await syncRuns();
+  assert.equal(codex.recoveries.recover1.turnId, 'a');
+  let finish;
+  codexApi.cancelRecovery = (sid, tid, waitId) => {
+    assert.equal(sid, a.sessionId);
+    assert.equal(tid, 'a');
+    assert.equal(waitId, 'first');
+    return new Promise(r => { finish = r; });
+  };
+  const work = cancelRecovery(a);
+  waiting = [b];
+  await syncRuns();
+  finish({ cancelled: true });
+  await work;
+  assert.equal(codex.recoveries.recover1.waitId, 'second');
+  waiting = [];
+  bus.emit({ type: 'codex.recovery', sessionId: b.sessionId, recovery: null });
+  assert.ok(await until(() => !codex.recoveries.recover1));
+});
+
+test('侧栏续聊立即前移，刷新、跨设备插话及重连仍按消息时间排序', async (t) => {
+  const { sessions } = codexApi;
+  t.after(() => { codexApi.sessions = sessions; server.runs = []; });
+  const rows = [
+    { id: 'pin', pinned: true, mtime: 1 },
+    { id: 'older', mtime: 10 },
+    { id: 'newer', mtime: 20 },
+  ];
+  codexApi.sessions = async () => ({ sessions: rows.map(s => ({ ...s })) });
+  const order = () => groupSessions([], codex.sessions)[0].sessions.map(s => s.id);
+  await refreshSessions();
+  await opened('older');
+  assert.deepEqual(order(), ['pin', 'newer', 'older'], '只打开不前移');
+  assert.ok(send('继续'));
+  assert.deepEqual(order(), ['pin', 'older', 'newer'], '不等回复结束');
+  const at = Date.now() - 120_000; // 手机快两分钟，服务端确认后以服务端时间为准
+  server.runs = [run('older', 'o2', at), run('newer', 'n2', at + 10)];
+  for (const r of server.runs) bus.emit({ type: 'codex.run', live: true, ...r });
+  assert.equal(codex.sessions.find(s => s.id === 'older').mtime, at);
+  assert.deepEqual(order(), ['pin', 'newer', 'older']);
+  server.runs[0].lastMessageAt = at + 20;
+  bus.emit({ type: 'codex.activity', sessionId: 'older', startedAt: at, lastMessageAt: at + 20 });
+  await refreshSessions();
+  assert.deepEqual(order(), ['pin', 'older', 'newer']);
+  server.runs[1].lastMessageAt = at + 30;
+  const { syncRuns } = await load('codex/store/sync.js');
+  await syncRuns();
+  assert.deepEqual(order(), ['pin', 'newer', 'older']);
+  assert.equal(codex.sessions.find(s => s.id === 'newer').mtime, at + 30);
+  server.runs = [];
+  rows[1].mtime = at + 40;
+  sse.stream.onEvent({ type: 'done', result: '完成' });
+  for (const id of ['newer', 'older']) bus.emit({ type: 'codex.run', live: false, sessionId: id });
+  await refreshSessions();
+  assert.deepEqual(order(), ['pin', 'older', 'newer']);
+  rows.push({ id: 'remote', mtime: at + 50 });
+  bus.emit({ type: 'codex.run', live: true, ...run('remote', 'r1', at + 50) });
+  assert.ok(await until(() => order()[1] === 'remote'), '另一台设备首轮还未结束就可见');
+  bus.emit({ type: 'codex.run', live: false, sessionId: 'remote' });
+  await refreshSessions();
+  rows.push({ id: 'missed', mtime: at + 60 });
+  server.runs = [run('missed', 'm1', at + 60)];
+  await syncRuns();
+  assert.ok(await until(() => order()[1] === 'missed'), '回前台补上漏掉的首轮');
+});
+
+test('较早请求的列表晚到，不能把刚结束的会话时间退回去', async (t) => {
+  const { sessions } = codexApi;
+  t.after(() => { codexApi.sessions = sessions; });
+  let resolve;
+  codexApi.sessions = () => new Promise(done => { resolve = done; });
+  const stale = refreshSessions();
+  codexApi.sessions = async () => ({ sessions: [{ id: 'fresh', mtime: 200 }] });
+  await refreshSessions();
+  resolve({ sessions: [{ id: 'fresh', mtime: 100 }] });
+  await stale;
+  assert.equal(codex.sessions[0].mtime, 200);
+});
 
 test('窗口不可见时画面帧不来：上一轮照样收口，手机接着发的那一轮接得上', async (t) => {
   freeze(t);
@@ -104,6 +208,21 @@ test('断线期间跑完的轮：正开着的线程补上，没开着的下次�
   assert.equal(last('P').id, 'P-1');
   await openThread('P');
   assert.equal(last('P').id, 'P-2');
+});
+
+test('离线期间同一条消息自动续跑，按末段编号补上恢复结果，不重复显示原问题', async t => {
+  const id = 'offline-recovery';
+  const sessions = codexApi.sessions;
+  t.after(() => { codexApi.sessions = sessions; });
+  server.turns[id] = [past('first', { status: 'failed' })];
+  await openThread(id);
+  assert.equal(last(id).status, 'error');
+  server.turns[id].push(past('after', { text: '（前面的消息没有完成。请从中断的地方接着完成。）' }));
+  codexApi.sessions = async () => ({ sessions: [{ id, title: id, latest: { turnId: 'first', nativeId: 'after' } }] });
+  await refreshSessions();
+  assert.ok(await until(() => last(id).lastId === 'after'));
+  assert.equal(last(id).status, 'done');
+  assert.equal(threadOf(id).turns.length, 1);
 });
 
 test('历史里就是没有列表记的那一轮：只补读一次，不来回读', async () => {

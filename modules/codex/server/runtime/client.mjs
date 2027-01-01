@@ -113,6 +113,9 @@ function killTree(proc, { sync = false } = {}) {
 
 const delay = (ms) => new Promise((resolve) => { const t = setTimeout(resolve, ms); t.unref?.(); });
 
+// 原生子线程没有 bridge 的轮，父轮结束后它们仍可能独立工作或等待审批。
+export const hasWork = (s) => !!(s?.turns?.size || s?.runningThreads?.size || s?.holds?.size || s?.serverRequests?.size);
+
 export class AppServerClient {
   /**
    * @param {object} [options]
@@ -314,6 +317,7 @@ export class AppServerClient {
     this.loadedThreads.clear();
     this.runningThreads.clear();
     this.serverRequests.clear();
+    this.agentRequests?.reset();
     forgetResolvedCodex();
     try { this.reader?.close(); } catch {}
     this.reader = null;
@@ -396,13 +400,16 @@ export class AppServerClient {
     const { id, method } = message;
     const params = message.params || {};
     const proc = this.proc;
-    this.serverRequests.set(id, { method, params, threadId: params.threadId || null, at: Date.now() });
+    if (this.serverRequests.has(id)) return;
+    const pending = { method, params, threadId: params.threadId || null, at: Date.now() };
+    this.serverRequests.set(id, pending);
     let replied = false;
     const reply = (out) => {
       if (replied) return;
       replied = true;
       // 服务端请求 id 每条连接从 0 重新数：进程重启后迟到的回复不能写给新连接
-      if (this.proc !== proc) return;
+      const current = this.serverRequests.get(id);
+      if (this.proc !== proc || (current && current !== pending)) return;
       this.serverRequests.delete(id);
       try {
         if (out.error) this.respondError(id, out.error);
@@ -460,12 +467,19 @@ export class AppServerClient {
 
   _handleNotification(method, params) {
     if (params.threadId) {
+      const active = method === 'turn/completed' && this.agentRequests?.turnId(params.threadId);
+      if (active && params.turn?.id && params.turn.id !== active) return;
       if (method === 'turn/started') this.runningThreads.add(params.threadId);
       else if (method === 'turn/completed' || method === 'thread/closed' || method === 'thread/deleted') this.runningThreads.delete(params.threadId);
     }
-    if (method === 'serverRequest/resolved' && params.requestId != null) this.serverRequests.delete(params.requestId);
+    if (method === 'serverRequest/resolved' && params.requestId != null) {
+      const entry = this.serverRequests.get(params.requestId);
+      if (entry?.threadId && entry.threadId !== params.threadId) return;
+      this.serverRequests.delete(params.requestId);
+    }
     if (params.threadId) {
       this._onThreadNotification(method, params);
+      this.agentRequests?.note(method, params);
       for (const fn of [...(this.threadSubscribers.get(params.threadId) || [])]) {
         try { fn(method, params); } catch {}
       }
@@ -524,10 +538,10 @@ export class AppServerClient {
    * 非 graceful：立即连子进程一起杀。停完下一次请求照常懒启动；retire = 停了就作废，不再启动（移出实例表用）。
    */
   async stop({ graceful = true, timeoutMs = GRACEFUL_STOP_MS, retire = false } = {}) {
-    if (graceful && (this.turns.size || this.holds.size)) return false;
+    if (graceful && hasWork(this)) return false;
     if (this.stopping) { this.retired ||= retire; await this.stopping; return true; }
     if (this.starting) { try { await this.starting; } catch {} }
-    if (graceful && (this.turns.size || this.holds.size)) return false;
+    if (graceful && hasWork(this)) return false;
     // 过了这一步一定会停。要赶在停之前标上：停止窗口里到的请求会等它停完再起新进程
     this.retired ||= retire;
     // 自己还没起、在等上一个停完的：也要等到那一个停完才算停了，否则接着来的第三个会和最早那个同时开着一个目录

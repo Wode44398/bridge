@@ -53,6 +53,12 @@ export function agentsOfTurn(turn, base = '/root') {
   return [...seen.values()];
 }
 
+// 工作记录没有编号，须按同一轮卡片的派出顺序去重计数。旧记录无法归到某轮时由名册补号。
+export function agentFrame(turn, agentId, base) {
+  const no = agentsOfTurn(turn, base).findIndex(a => a.id === agentId) + 1;
+  return { agentId, no };
+}
+
 /** 名册按「谁派的谁」排成一列：子智能体紧跟在派它的那个后面。 */
 export function agentTree(list = []) {
   const ids = new Set(list.map((a) => a.id));

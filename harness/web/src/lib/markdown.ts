@@ -10,16 +10,27 @@ function esc(s: string): string {
 }
 
 // 行内格式（输入已转义）
-function inline(s: string): string {
+function styleText(s: string): string {
   return s
     .replace(/`([^`]+)`/g, '<code class="ic">$1</code>')
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-    .replace(/(^|[\s(（>])\*([^*\s][^*]*?)\*(?=[\s).,;:!?，。；：）]|$)/g, "$1<em>$2</em>")
-    // [文字](https://…) — 仅放行 http(s)，转义后 & 已成 &amp; 无注入面
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-      '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
-    // 拉取请求：agent 建好 PR 后按约定报的 <pr-created>链接</pr-created>（给 bridge 绑定用）——界面上只显示成链接
-    .replace(/&lt;pr-created&gt;\s*(https?:\/\/[^\s<"]+?)\s*&lt;\/pr-created&gt;/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
+    .replace(/(^|[\s(（>])\*([^*\s][^*]*?)\*(?=[\s).,;:!?，。；：）]|$)/g, "$1<em>$2</em>");
+}
+
+function inline(s: string): string {
+  // 一次识别两种链接，格式化只接触转义过的文字，生成的标签不再被下一条规则解析。
+  const links: string[] = [];
+  const slots = s.replace(/\u0000/g, "\ufffd").replace(
+    /\[([^\]]+)\]\((https?:\/\/[^\s)<>"]+)\)|&lt;pr-created&gt;\s*(https?:\/\/[^\s<>"\u0001\u0002]+?)\s*&lt;\/pr-created&gt;/g,
+    (_all, label, href, pr) => {
+      const target = pr || href;
+      if (/[\u0000-\u001f]/.test(target)) return _all;
+      const text = pr || styleText(label);
+      links.push(`<a href="${target}" target="_blank" rel="noopener noreferrer">${text}</a>`);
+      return "\u0000" + (links.length - 1) + "\u0000";
+    },
+  );
+  return styleText(slots).replace(/\u0000(\d+)\u0000/g, (_, i) => links[Number(i)]);
 }
 
 function table(lines: string[]): string {

@@ -19,6 +19,18 @@ function workspace() {
   fs.mkdirSync(path.join(root, 'Bar'), { recursive: true });
   return root;
 }
+
+test('工具移动遵守成员数据目录边界，普通文件仍可移动', t => {
+  const root = workspace();
+  t.after(() => clean(root));
+  const ctx = { sandbox: true, shell: true, dataDir: path.join(root, 'data') };
+  fs.mkdirSync(ctx.dataDir);
+  fs.writeFileSync(path.join(ctx.dataDir, 'index.json'), '{}');
+  assert.match(moveWorkspaceFile(root, 'data/index.json', 'Foo/moved.json', ctx).error, /系统目录/);
+  assert.match(moveWorkspaceFile(root, 'Foo/a.txt', 'data/new.txt', ctx).error, /系统目录/);
+  assert.ok(moveWorkspaceFile(root, 'Foo/a.txt', 'Bar/moved.txt', ctx).ok);
+  assert.equal(fs.readFileSync(path.join(ctx.dataDir, 'index.json'), 'utf8'), '{}');
+});
 const clean = (root) => { try { fs.rmSync(root, { recursive: true, force: true }); } catch {} };
 
 test('relPosition 用 path.relative 判定，大小写不同也认得出是同一棵树', () => {

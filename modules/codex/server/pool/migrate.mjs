@@ -21,13 +21,14 @@ import { hostOf, busy } from './hosts.mjs';
 import { listAppServers } from '../runtime/instances.mjs';
 import { HUB_ID, HUB_PROVIDER, hubHome, hubSeat } from '../hub/provider.mjs';
 import { rewriteProvider, providerOfHome, purgeThreadRows } from './rollout-rewrite.mjs';
+import { compactStarting } from '../context/starting.mjs';
 
 const locks = new Map();   // threadId -> 迁完（不管成没成）才落定的 Promise
 export const migrating = (threadId) => locks.has(threadId);
 /** 这个会话正在迁移就等它迁完；没在迁立即返回。开跑、再迁之前都要等：迁到一半的会话，记录在两头各有一份。 */
 export async function migrationSettled(threadId) { while (locks.has(threadId)) await locks.get(threadId); }
 const err = (status, message, code) => Object.assign(new Error(message), { status, code });
-export { findRollouts };
+export { findRollouts, settled as waitRolloutSettled };
 
 /** 整行删掉推理项（加密推理按账号签发，换号后带过去可能被拒）。 */
 export function stripReasoningLines(text) {
@@ -147,6 +148,7 @@ async function sourceFile({ threadId, fromId, from }) {
  */
 export async function migrateThread({ threadId, fromId, toId, stripReasoning = true, onCopied = null, ctx = null, seed = false }) {
   if (!threadId) throw err(400, '缺少会话 id');
+  if (compactStarting(threadId)) throw err(409, '正在压缩上下文，请稍后再切换账号');
   if (!toId || (fromId === toId && !seed)) throw err(400, '目标账号和当前账号相同');
   const to = endpoint(toId, ctx), max = to?.member ? MEMBER_MAX : 0;
   if (!to || (to.member && !to.seat)) throw err(404, '目标账号不存在');

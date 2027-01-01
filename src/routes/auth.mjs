@@ -36,10 +36,7 @@ function noteFail(k) {
   }
 }
 const clearFail = (k) => fails.delete(k);
-// 真实来源 IP：cloudflared 隧道后 remoteAddress 恒为 127.0.0.1，优先取 CF/代理头。
-function clientIp(req) {
-  return String(req.headers['cf-connecting-ip'] || (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || '');
-}
+import { rateIp } from '../runtime/rate-ip.mjs';
 
 export function registerAuthRoutes(router, { adminCredential, adminGen, identify, getCookie, bearerToken, authCookie, clearAuthCookie, userCookie, clearUserCookie }) {
   const fleet = fleetFeature();
@@ -95,9 +92,9 @@ export function registerAuthRoutes(router, { adminCredential, adminGen, identify
         return;
       }
       const tok = adm.via === 'session' ? adm.token
-        : users.createAdminSession({ gen: adminGen, label: describeClient(req.headers['user-agent']), ip: clientIp(req) });
+        : users.createAdminSession({ gen: adminGen, label: describeClient(req.headers['user-agent']), ip: rateIp(req) });
       res.writeHead(200, { 'Content-Type': 'application/json', 'Set-Cookie': authCookie(req, tok) });
-      emitBridgeEvent('user.login', { kind: 'admin', login: 'host', via: 'token', ip: clientIp(req) });
+      emitBridgeEvent('user.login', { kind: 'admin', login: 'host', via: 'token', ip: rateIp(req) });
       res.end(JSON.stringify({ ok: true, kind: 'admin', token: tok }));
       return;
     }
@@ -107,7 +104,7 @@ export function registerAuthRoutes(router, { adminCredential, adminGen, identify
     // 计数键与 owner 键同形（principal.ownerKey，C2）；用户名为空时 ownerKey 会抛，按以前的 'u:' 计。
     const who = users.accountIdOf(username) || users.normName(username);
     const key = who ? ownerKey('user', who) : 'u:';
-    const ipKey = 'ip:' + clientIp(req);
+    const ipKey = 'ip:' + rateIp(req);
     if (locked(key) || locked(ipKey)) { res.writeHead(429, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: '登录尝试过多，请稍后重试' })); return; }
     const r = await users.checkLogin(username, String(body.password || ''));
     // 多用户关着（主机形态）：只有服务账号（QQ 机器人这类）还能登；普通账号当作登录失败，
@@ -124,7 +121,7 @@ export function registerAuthRoutes(router, { adminCredential, adminGen, identify
     const tok = users.createSession(r.id || r.name);
     // token 一并回前端：在线壳靠 Set-Cookie，离线 apk 跨源不带 cookie → 存 localStorage 当 Bearer。
     res.writeHead(200, { 'Content-Type': 'application/json', 'Set-Cookie': userCookie(req, tok) });
-    emitBridgeEvent('user.login', { kind: 'user', login: r.name, id: String(r.id || ''), via: 'password', ip: clientIp(req) });
+    emitBridgeEvent('user.login', { kind: 'user', login: r.name, id: String(r.id || ''), via: 'password', ip: rateIp(req) });
     res.end(JSON.stringify({ ok: true, kind: 'user', user: r.name, token: tok }));
   });
 
@@ -132,7 +129,7 @@ export function registerAuthRoutes(router, { adminCredential, adminGen, identify
   router.on('POST', '/api/register', async (req, res) => {
     if (!FEATURES.multiUser) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: '此服务器未开放注册' })); return; }
     // 限流：按来源 IP（复用登录的 20 次/15 分钟规则）——堵邀请码爆破（注册端点之前无任何限流）。
-    const ipKey = 'ip:' + clientIp(req);
+    const ipKey = 'ip:' + rateIp(req);
     if (locked(ipKey)) { res.writeHead(429, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: '注册尝试过多，请稍后重试' })); return; }
     let body; try { body = JSON.parse(await readBody(req)); } catch { body = {}; }
     const username = String(body.username || '').trim();
@@ -150,7 +147,7 @@ export function registerAuthRoutes(router, { adminCredential, adminGen, identify
       clearFail(ipKey);
       const tok = users.createSession(setup.id);
       res.writeHead(200, { 'Content-Type': 'application/json', 'Set-Cookie': userCookie(req, tok) });
-      emitBridgeEvent('user.login', { kind: 'user', login: setup.name, id: setup.id, via: 'setup', ip: clientIp(req) });
+      emitBridgeEvent('user.login', { kind: 'user', login: setup.name, id: setup.id, via: 'setup', ip: rateIp(req) });
       res.end(JSON.stringify({ ok: true, kind: 'user', user: setup.name, token: tok }));
       return;
     }
@@ -174,7 +171,7 @@ export function registerAuthRoutes(router, { adminCredential, adminGen, identify
     clearFail(ipKey);
     const tok = users.createSession(c.id || c.name);
     res.writeHead(200, { 'Content-Type': 'application/json', 'Set-Cookie': userCookie(req, tok) });
-    emitBridgeEvent('user.login', { kind: 'user', login: c.name, id: String(c.id || ''), via: 'register', ip: clientIp(req) });
+    emitBridgeEvent('user.login', { kind: 'user', login: c.name, id: String(c.id || ''), via: 'register', ip: rateIp(req) });
     res.end(JSON.stringify({ ok: true, kind: 'user', user: c.name, token: tok }));
   });
 
@@ -204,7 +201,7 @@ export function registerAuthRoutes(router, { adminCredential, adminGen, identify
       // 页面带的是主令牌（旧版登录存下的）：cookie 里不放主令牌，换发一张管理员登录令牌（和 /api/login 同一步），
       // 回给页面换上、cookie 也设成它——不然 cookie 还是上一个号的，桌面客户端按 cookie 认人就会把电脑登记到那个号名下。
       if (adm && adm.via === 'master' && adm.token === bt) {
-        const tok = users.createAdminSession({ gen: adminGen, label: describeClient(req.headers['user-agent']), ip: clientIp(req) });
+        const tok = users.createAdminSession({ gen: adminGen, label: describeClient(req.headers['user-agent']), ip: rateIp(req) });
         return send(200, { ok: true, kind: 'admin', token: tok }, [authCookie(req, tok), clearUserCookie(req)]);
       }
       return send(200, { ok: true, kind: 'admin' });

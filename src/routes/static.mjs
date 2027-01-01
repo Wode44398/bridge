@@ -19,6 +19,7 @@ import { moduleWebDirs } from '../modules/registry.mjs';
 import { CAPABILITIES } from '../config/capabilities.mjs';
 import { PUBLIC_DIR, NO_AUTH } from '../config/index.mjs';
 import { mimeType } from '../runtime/http-file.mjs';
+import { setStaticHeaders } from '../runtime/html-shell.mjs';
 import { compressedStatic } from './static-compress.mjs';
 
 // 本表只放【共享表 MIME_TYPES 里没有的】前端产物类型（字体 / wasm / manifest / sourcemap）。
@@ -42,16 +43,17 @@ const STATIC_TYPES = {
 //   · HTML（含注入的 caps）→ 维持 no-store（serveHtml 路径，不走这里）。
 // 文本类产物（js/css/svg/json…）按 Accept-Encoding 发 br / gzip（static-compress.mjs，压一次记在内存里）。
 async function serveStatic(req, res, file, { immutable = false } = {}) {
+  const contentType = STATIC_TYPES[path.extname(file)] || mimeType(file);
+  setStaticHeaders(res, contentType);
   try {
     const st = await stat(file);
     const etag = `W/"${st.size}-${Math.round(st.mtimeMs)}"`;
     if (req && req.headers['if-none-match'] === etag) { res.writeHead(304, { ETag: etag }); res.end(); return; }
     const buf = await readFile(file);
-    const ext = path.extname(file);
     const z = await compressedStatic(req, file, st, buf);
     if (res.headersSent || res.destroyed) return;
     res.writeHead(200, {
-      'Content-Type': STATIC_TYPES[ext] || mimeType(file),
+      'Content-Type': contentType,
       'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
       ETag: etag,
       ...(z ? { 'Content-Encoding': z.enc, Vary: 'Accept-Encoding' } : {}),
@@ -66,8 +68,8 @@ async function serveStatic(req, res, file, { immutable = false } = {}) {
 
 // /app/<rel> 落到哪个文件：主构建优先，没有再去已装功能扩展（离线包）自带的 web/ 里找。
 // 以前每个资源请求同步 existsSync 一遍（本机每次 0.3–0.6ms，冷启动几十个资源一起来）；改成异步 stat。
-async function resolveAppFile(rel) {
-  const main = path.join(PUBLIC_DIR, 'app', rel);
+async function resolveAppFile(publicDir, rel) {
+  const main = path.join(publicDir, 'app', rel);
   const isFile = async (f) => { try { return (await stat(f)).isFile(); } catch { return false; } };
   if (await isFile(main)) return main;
   for (const d of moduleWebDirs()) {
@@ -77,7 +79,7 @@ async function resolveAppFile(rel) {
   return main;
 }
 
-export function registerStaticRoutes(router) {
+export function registerStaticRoutes(router, { publicDir = PUBLIC_DIR } = {}) {
   // New frontend assets at /app/* (router has no wildcard — intercept the prefix).
   router.use(async (req, res, url) => {
     if (req.method !== 'GET' || !url.pathname.startsWith('/app/')) return;
@@ -86,7 +88,7 @@ export function registerStaticRoutes(router) {
     let rel; try { rel = decodeURIComponent(url.pathname.slice(5)); } catch { rel = url.pathname.slice(5); }
     rel = rel.replace(/\.\.+/g, '').replace(/^\/+/, '');
     // 主构建里没有的，去已装功能扩展（离线包）自带的 web/ 里找——基础版的主包不含扩展前端 chunk。
-    const file = await resolveAppFile(rel);
+    const file = await resolveAppFile(publicDir, rel);
     await serveStatic(req, res, file, { immutable: rel.startsWith('assets/') });
     return false; // handled — stop dispatch
   });
@@ -100,6 +102,7 @@ export function registerStaticRoutes(router) {
       : html.replace('</head>', tag + '</head>');
   };
   const serveHtml = (file) => async (_req, res) => {
+    setStaticHeaders(res, 'text/html');
     try {
       const html = injectCaps(await readFile(file, 'utf8'));
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -110,8 +113,8 @@ export function registerStaticRoutes(router) {
     }
   };
 
-  const serveApp = serveHtml(path.join(PUBLIC_DIR, 'app', 'index.html'));    // new frontend
-  const serveLegacy = serveHtml(path.join(PUBLIC_DIR, 'index.html'));        // old single-file (fallback)
+  const serveApp = serveHtml(path.join(publicDir, 'app', 'index.html'));    // new frontend
+  const serveLegacy = serveHtml(path.join(publicDir, 'index.html'));        // old single-file (fallback)
 
   router.on('GET', '/', serveApp);
   router.on('GET', '/index.html', serveApp);
@@ -120,10 +123,14 @@ export function registerStaticRoutes(router) {
 
   // ACAO:* 必须有——离线壳（appassets 源）跨源 fetch /healthz 做局域网探活，无此头
   // 浏览器会拦掉响应让 fetch reject，导致 LAN 自动直连永远探不通、形同虚设。零信息端点，放行安全。
-  router.on('GET', '/healthz', (_req, res) => { res.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' }); res.end('ok'); });
+  router.on('GET', '/healthz', (_req, res) => {
+    setStaticHeaders(res, 'text/plain');
+    res.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
+    res.end('ok');
+  });
   // 调试控制台只在本地 NO_AUTH 桌面实例提供；隧道侧 404（其 /api/admin/* 本就 404，HTML 壳也不外露）。
   router.on('GET', '/debug.html', (req, res) => {
-    if (!NO_AUTH) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('not found'); return; }
-    serveStatic(req, res, path.join(PUBLIC_DIR, 'debug.html'));
+    if (!NO_AUTH) { setStaticHeaders(res, 'text/plain'); res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('not found'); return; }
+    serveStatic(req, res, path.join(publicDir, 'debug.html'));
   });
 }

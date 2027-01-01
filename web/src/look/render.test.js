@@ -100,12 +100,18 @@ test('行首的品牌标、谁在用；展开的一行把要选的单独包一�
 
 // 扇面、扇柄各是一条路径，墨是盖在淡影上的另一条；从半径看得出它是哪一样
 const inked = (h) => [...h.matchAll(/<path d="([^"]*)" class="lk-fk[^"]*" opacity="([^"]*)"/g)].filter((m) => m[1] && +m[2] > .99).length;
-test('分页扇：在用的两片两柄都有墨；没在用的收拢、没有墨；不知道的只有柄；只有旧数据、还没读到的什么都没有', () => {
+test('分页扇：在用的两片两柄都有墨；没在用的不画扇面、只留柄；不知道的只有柄；只有旧数据、还没读到的什么都没有', () => {
+  const reach = (h) => Math.max(...[...h.matchAll(/<path d="([^"]*)" class="lk-fk/g)].flatMap((m) => [...m[1].matchAll(/[ML](-?[\d.]+) (-?[\d.]+)/g)].map((q) => Math.hypot(+q[1] - 393 / 2, 226 - +q[2]))));   // 画出来的最远伸到离扇轴多远
   const show = (o, more = {}) => html('Fan', { W: 393, pad: 16, Y: 226, items: [{ id: 'codex', name: 'Codex', long: .35, short: .8, ...o }], ...more });
   assert.equal(inked(show({})), 4); assert.equal(inked(show({ long: null, short: null })), 2); assert.equal(inked(show({ long: 0 })), 3);
-  const off = show({ long: null, short: null, st: 'stopped', note: '未登录', tone: 'warn' }); assert.equal(inked(off), 0); assert.match(off, /lk-fk hot/); assert.match(off, /aria-label="Codex，未登录"/); assert.ok(!/lk-fk hot/.test(show({ st: 'stopped', note: '已关闭' })));
-  assert.equal(inked(show({}, { stale: true })), 0); assert.ok(!/剩余/.test(show({}, { stale: true }))); const wait = show({ loading: true }); assert.equal(inked(wait), 0); assert.match(wait, /正在加载/); assert.ok(!/剩余/.test(wait)); assert.match(wait, /class="lk-fmk"[^>]*opacity: ?1/, '不写名字了，标是唯一认得出是谁的，还没读到也要在');
+  const off = show({ long: null, short: null, st: 'stopped', note: '未登录', tone: 'warn' }); assert.equal(inked(off), 0); assert.equal((off.match(/lk-fk hot/g) || []).length, 2, '琥珀色的只有两根柄'); const full = reach(show({})); assert.ok(reach(off) < full * .4, '没在用的只到扇柄那么远'); assert.match(off, /aria-label="Codex，未登录"/); assert.ok(!/lk-fk hot/.test(show({ st: 'stopped', note: '已关闭' })));
+  assert.equal(inked(show({}, { stale: true })), 0); assert.ok(!/剩余/.test(show({}, { stale: true }))); const wait = show({ loading: true }); assert.equal(inked(wait), 0); assert.ok(reach(wait) < full * .4); assert.match(wait, /正在加载/); assert.ok(!/剩余/.test(wait)); assert.match(wait, /class="lk-fmk"[^>]*opacity: ?1/, '不写名字了，标是唯一认得出是谁的，还没读到也要在');
   assert.match(show({ long: null, short: null }), /aria-label="Codex，无数据"/); assert.match(show({ long: null }), /aria-label="Codex，5 小时内可用 80%"/);
+});
+test('分页扇交给额度的那一份：外沿是扇面此刻长到的地方，没在用的只到扇柄；要人处理的说得出来', () => {
+  let bay; const of = (o) => { void render(parts.Fan, { props: { W: 393, pad: 16, Y: 226, items: [{ id: 'codex', name: 'Codex', long: .35, short: .8, ...o }], get bay() {}, set bay(f) { bay = f; } } }).body; return bay('codex'); };   // 读了 body 才真的渲染
+  const on = of({}), off = of({ long: null, short: null, st: 'stopped', tone: 'warn' }), wait = of({ loading: true }), handle = on.rA + on.g / 2;
+  assert.ok(on.R > on.rA * 2.9, `${on.R}`); assert.ok(Math.abs(off.R - handle) < .01 && Math.abs(wait.R - handle) < .01); assert.deepEqual([on.asks, off.asks, wait.asks], [false, true, false]); assert.deepEqual([off.from, off.till], [on.from, on.till], '宽窄不变');
 });
 test('分页扇：剩不到一成，那片和它的柄一起转琥珀，左右各看各的；用光了柄还亮着', () => {
   const hot = (long, short) => (html('Fan', { W: 393, pad: 16, Y: 226, items: [{ id: 'codex', name: 'Codex', long, short }] }).match(/lk-fk hot/g) || []).length;

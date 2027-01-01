@@ -12,6 +12,7 @@ import { afterRound, coldGoal, goalContinueText, newGoal, resumeGoal, GOAL_IDLE_
 import { goalAction, startRun, stopSession, type Session } from "./session.ts";
 import { call, calls, say, scripted } from "./test-harness/scripted-adapter.ts";
 import { attachSession } from "./test-harness/session-fixture.ts";
+import { bashTool } from "./tools/bash.ts";
 import { ok, type Tool } from "./tools/types.ts";
 
 const roots: string[] = [];
@@ -112,6 +113,43 @@ test("O7 声明了验证命令：harness 自己跑，没过把失败交回、这
   const first = results[0] as { ok: boolean; content: Array<{ t: string; text?: string }> };
   assert.equal(first.ok, false);
   assert.match(first.content.map((b) => b.text ?? "").join(""), /Not accepted: .* did not pass \(exit 3\)/);
+});
+
+test("O7 无命令行时普通目标仍能达成，要求验证的目标保留命令并暂停", async (t) => {
+  const ws = tmp("dimensio-o7-no-shell-");
+  const env = { DIMENSIO_TENANT: "1", DIMENSIO_TENANT_SHELL: "0", WORKSPACE_DIR: ws };
+  const saved = Object.entries(env).map(([k]) => [k, process.env[k]] as const);
+  Object.assign(process.env, env);
+  t.after(() => {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const run = t.mock.method(bashTool, "run", async (_args: Record<string, unknown>) => ok("模拟验证", "[exit 0]"));
+  const complete = async (verify?: string) => {
+    const adapter = scripted(t)
+      .next(calls(call("done", "UpdateGoal", { status: "done", summary: "已整理" })), say("已回复"))
+      .always(say("多余的一轮"));
+    const session = attachSession(adapter, ws, { tools: [probe] });
+    await start(session, "整理笔记", { verify }).done;
+    const goal = await settle(session);
+    assert.equal(goal.round, 1);
+    return goal;
+  };
+  const plain = await complete();
+  assert.equal(plain.status, "done");
+  const checked = await complete("exit 0");
+  assert.equal(checked.status, "paused");
+  assert.equal(checked.verify, "exit 0");
+  assert.equal(checked.achieved, undefined);
+  assert.match(checked.reason!, /无命令行权限，验证命令未执行/);
+  assert.equal(run.mock.callCount(), 0);
+  process.env.DIMENSIO_TENANT_SHELL = "1";
+  const allowed = await complete("exit 0");
+  assert.equal(allowed.status, "done");
+  assert.equal(run.mock.callCount(), 1);
+  assert.equal(run.mock.calls[0].arguments[0].command, "exit 0");
 });
 
 test("O7 熔断：连续 3 轮没动手就暂停；要人（blocked）暂停并写明原因", async (t) => {

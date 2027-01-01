@@ -9,6 +9,11 @@ import { promisify } from 'node:util';
 
 const scryptAsync = promisify(crypto.scrypt);
 
+// /s/ 与 /w/ 都只解一次路径段；残缺的转义与不存在的链接走同一失效页。
+export function sharePathToken(url) {
+  try { return decodeURIComponent(url.pathname.slice(3)); } catch { return ''; }
+}
+
 // 铸链时调用：密码 → 存进分享记录的三个字段。
 export async function makePwRec(password) {
   const pwSalt = crypto.randomBytes(8).toString('hex');

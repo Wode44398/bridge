@@ -4,6 +4,7 @@ import {
   searchOverview, resolveSourceExecution, noteSourceResult, callerCanUseSearch, getSearchConfig,
 } from './store.mjs';
 import { executeBackend } from './backends.mjs';
+import { lentDispatcher } from '../../public-net.mjs';
 
 const CJK_RE = /[\u3400-\u9fff\uf900-\ufaff]/;
 export function detectQueryLang(query) {
@@ -92,7 +93,7 @@ function isPrivateHost(hostname) {
   return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
 }
 
-async function enrichShortSnippets(hits, { maxChars, budgetLeftMs, signal }) {
+export async function enrichShortSnippets(hits, { maxChars, budgetLeftMs, signal }, fetchPage = fetch) {
   if (!hits.length || budgetLeftMs < 3500) return hits;
   const targets = hits.filter((h) => (!h.snippet || h.snippet.length < 80) && /^https?:\/\//i.test(h.url)).slice(0, 2);
   if (!targets.length) return hits;
@@ -101,11 +102,20 @@ async function enrichShortSnippets(hits, { maxChars, budgetLeftMs, signal }) {
       const u = new URL(h.url);
       if (isPrivateHost(u.hostname)) return;
       const sig = signal ? AbortSignal.any([signal, AbortSignal.timeout(Math.min(4000, budgetLeftMs - 500))]) : AbortSignal.timeout(Math.min(4000, budgetLeftMs - 500));
-      const res = await fetch(u.toString(), { headers: { 'user-agent': 'Mozilla/5.0 BridgeSearch/1.0', accept: 'text/html,text/plain' }, redirect: 'follow', signal: sig });
-      if (!res.ok) return;
+      // 搜索命中的网页不是服务商配置的端点。保留服务端代理设置，每一跳都使用公网策略。
+      const res = await fetchPage(u.toString(), { dispatcher: lentDispatcher([]), headers: { 'user-agent': 'Mozilla/5.0 BridgeSearch/1.0', accept: 'text/html,text/plain' }, redirect: 'follow', signal: sig });
       const ct = res.headers.get('content-type') || '';
-      if (!/text\/(html|plain)/i.test(ct)) return;
-      const html = (await res.text()).slice(0, 120_000);
+      if (!res.ok || !/text\/(html|plain)/i.test(ct)) {
+        await res.body?.cancel();
+        return;
+      }
+      const decoder = new TextDecoder();
+      let html = '';
+      for await (const chunk of res.body || []) {
+        html += decoder.decode(chunk, { stream: true });
+        if (html.length >= 120_000) break;
+      }
+      html = (html + decoder.decode()).slice(0, 120_000);
       const cleaned = html
         .replace(/<script[\s\S]*?<\/script>/gi, ' ')
         .replace(/<style[\s\S]*?<\/style>/gi, ' ')

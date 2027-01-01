@@ -825,6 +825,82 @@ export default {
   '计划待批准': 'Plan awaiting approval',
 
   // ——— 手机端「有新版本」说明（src/config/versions.mjs APP_RELEASE_NOTES，每次出包会换，换了就回退中文原文）———
+  '保护 Codex 多窗口草稿，撤销登录时断开对话订阅':
+    'Protect Codex drafts across tabs and disconnect chat streams on login revocation',
+  '修复同一浏览器打开多个 Codex 窗口时，发送回执或新会话编号可能覆盖另一窗口草稿的问题。新会话迁移草稿时，若存储空间不足，保留原有草稿。撤销登录后，该设备已打开的对话与 Codex 子任务实时订阅随即断开，其他设备的登录与后台任务不受影响。':
+    'Fixed an issue where a delayed send confirmation or a new conversation ID could overwrite a Codex draft saved in another tab. Drafts are retained if storage runs out during migration. Revoking a login now disconnects its active chat and Codex subagent streams without interrupting other devices or background tasks.',
+  '修复 Codex 提问面板长选项显示不全':
+    'Fix clipped options in Codex questions',
+  'Codex 提问面板中的长选项和说明可自动换行，内容过多时可上下滚动。切换屏幕宽度时高亮跟随选项，审批拒绝理由和提交错误会自动滚入可视区。':
+    'Long options and descriptions wrap in Codex questions. Tall panels scroll, highlights follow layout changes, and rejection inputs and submission errors scroll into view.',
+  'Codex 可隐藏每轮末尾的文件变更列表':
+    'Hide edited files after Codex turns',
+  '在「设置 → Codex → 在此设备上」关闭「每轮末尾显示已编辑的文件」即可隐藏历史和新回复下方的文件增减列表。开关默认开启，关闭后仍可在工作区审阅更改。':
+    'Turn off “Show edited files after each turn” in Settings → Codex → On this device to hide file change lists below past and future replies. This setting is on by default and does not affect workspace review.',
+  'Codex 批量派发与子智能体独立速度':
+    'Codex batch dispatch and per-worker speeds',
+  'Codex 管理员账号会话支持一次派发多个独立任务，按空闲名额分批启动，可在工作流中查看、单独停止或继续。设置 › Codex › 子智能体调用策略新增逐档速度与 Ultra，支持的型号可选 Persistent。加速档以账号与模型实际支持为准。':
+    'Admin Codex account sessions can dispatch independent tasks in batches. Monitor, stop, and resume workers from the workflow card. Set speed and Ultra per difficulty tier and select Persistent on supported models. Speed options depend on account and model availability.',
+  'Codex 任务恢复、子智能体控制、上下文与工具更新':
+    'Codex task recovery, subagents, context and tools',
+  '① Codex 支持在服务重启、网络恢复或额度重置后继续未完成任务，可取消等待。运行时可保持电脑唤醒。② 子智能体支持单独停止、审批和按任务续跑。③ 上下文新增分类估算、缓存临期提醒和可选自动压缩。④ 旧对话可使用更新的 Bridge 工具，也可保留原对话并创建工具已更新的分支。':
+    'Resume interrupted Codex tasks after a restart, reconnection or quota reset. Keep the computer awake while working. Stop and approve individual subagents and resume unfinished tasks. View estimated context usage and cache expiry. Use updated tools in older chats or create an updated branch.',
+  'Codex 侧栏按最近聊天时间排序':
+    'Codex sidebar sorted by recent chat activity',
+  'Codex 侧栏在同一分组内按最近聊天时间排列。继续对话或插话后，会话立即移到置顶项下方，多台设备同步更新。仅查看、重命名或调整会话配置时，顺序保持不变。':
+    'Codex now sorts conversations within each sidebar group by recent chat activity. Sending a message or adding a follow-up moves the conversation up immediately across devices, while pinned items stay first. Viewing, renaming, or changing settings keeps the order intact.',
+  'Codex 子智能体工作流卡片与批次详情':
+    'Codex subagent workflow cards and batch details',
+  'Codex 子智能体卡片采用工作流点阵，集中显示完成进度、耗时与模型。点击卡片按批次查看，或按状态、模型和编号查找任务。修复长会话名册仅显示前 500 个子线程的问题。':
+    'Codex subagent cards now show a workflow grid with progress, elapsed time, and models. Browse batches or find tasks by status, model, or number. Fixed rosters being cut off at 500 threads.',
+  'Codex 自定义指令并入系统提示词，权限图标标明预设状态':
+    'Codex custom instructions move to System prompt, with a preset indicator on the permission icon',
+  'Codex 的「自定义指令」从「对话」移至「系统提示词」页底部。升级沿用原文，无需重新填写。各预设可单独关闭这份服务器共用的指令，「追加指令」仍只属于当前预设。选用非默认提示词预设或自定义「默认」预设时，权限图标右下角会显示一支小笔。悬停可查看预设名称，权限不变。':
+    'Custom instructions for Codex have moved from Chat to the bottom of System prompt. Existing instructions are preserved. Each preset can exclude the shared server instructions, while appended instructions remain specific to that preset. A pencil on the permission icon indicates a non-default preset or a customized Default preset. Hover to see the preset name. Permissions stay the same.',
+  '修复 Codex 审批、草稿、工作台事件与折叠屏侧栏':
+    'Codex approval, draft, workspace and foldable sidebar fixes',
+  '① 审批和提问快捷键仅在当前卡片生效。② 输入草稿和已上传附件按账号、线程分别保存。③ 接通文件预览、终端和浏览器活动、手机文件与媒体进度，修正工作台插件的会话归属。④ 修复部分折叠屏和竖屏设备无法展开侧栏的问题。':
+    'Shortcuts only answer the active card. Drafts and uploaded files are saved per account and thread. Fixed workspace previews, terminal and browser activity, phone files, media progress, plugin context and sidebar controls on foldables.',
+  'Codex 子智能体并发上限可调，默认 64':
+    'Adjustable Codex subagent limit, default 64',
+  '管理员可在设置 › Codex › 对话中调整每个会话的子智能体并发上限。默认 64，可设为 1 至 64，留空跟随 Codex。主智能体不占名额。调整在会话空闲后的下一轮生效。':
+    'Admins can set the concurrent subagent limit per session in Settings › Codex › Chat. Choose 1–64 (default 64) or clear the field to use the Codex default. The primary agent is excluded. Changes take effect on the next turn after the session is idle.',
+  'ChatGPT 订阅默认使用最大上下文窗口':
+    'ChatGPT plans now use the largest context window by default',
+  '模型中心的 ChatGPT 订阅默认使用各模型支持的最大上下文窗口，已添加的模型无需重新配置。手动设置的窗口保持不变，也可在调用配置中选择标准窗口或自定义数值。':
+    'Model Hub uses the largest context window each ChatGPT subscription model reports, including for existing models. Manual settings are preserved. To use a smaller window, select Standard or enter a custom value in call settings.',
+  '新增「走月」动态壁纸，支持推珠回吸与划沙':
+    'Moonwalk wallpaper with interactive sand and a magnetic moonstone',
+  '在「设置 › 外观 › 壁纸」选择「走月」，即可同时应用浅色和深色两种效果。用手指或鼠标拨动沙丘上的月光石，松手后它会沿着沙面滚回轨道，途中还能再次接住。实景预览也支持推珠和划沙。现有壁纸选择保持不变。':
+    'Choose Moonwalk in Settings › Appearance › Wallpaper to use its day and night scenes. Push the moonstone across the dunes with your finger or mouse, then let go to watch it roll back to its moving path. You can catch it on the way back or draw in the sand, including in the live preview. Your current wallpaper stays selected until you switch.',
+  '修复安卓扫码登录时壁纸遮挡相机画面的问题':
+    'Restore the Android QR scanner preview',
+  '修复安卓端扫码登录时主页壁纸遮住相机画面、登录页桥拱图标出现在取景框内的问题。退出扫码后正常恢复主页背景，展开折叠屏时取景框保持居中。':
+    'Fixed the home wallpaper covering the Android camera preview and the sign-in logo appearing in the viewfinder. Closing the scanner restores the home background, and the viewfinder stays centered when you unfold your phone.',
+  '图片翻页缩放与附件断线重传修复':
+    'Photo gestures and reliable attachment retries',
+  '① 修复滑到下一张图片后无法放大的问题，支持原始倍率下双指捏小关闭、长图和全景双击铺满，高分屏停稳后自动提升清晰度。② 修复网络中断时附件部分内容重复写入的问题。支持分段重放的服务器只需重传失败的一段，降低大文件上传失败后的重复流量。':
+    'Zoom immediately after switching photos, pinch in to dismiss at the initial scale, and double-tap tall images or panoramas to fill the screen. High-density displays load a sharper image after you pause. Interrupted attachment uploads no longer append partial chunks twice. On compatible servers, retries resend only the failed chunk.',
+  'Codex 订阅支持 Ultrafast，智能分派按速度选号':
+    'Codex subscriptions now support Ultrafast and speed-aware routing',
+  '① Codex 模型选择器按账号与模型的实际权限显示 Fast 和 Ultrafast，双闪电表示 Ultrafast。② 智能分派汇总可用账号的速度选项，发送时先匹配模型和速度，再按剩余额度分配。原账号缺少所选档位时，普通对话可切换至支持该档位的账号继续。③ 模型列表不再逐行显示账号名和邮箱，分组保留账号数量。':
+    '① The Codex model picker shows Fast and Ultrafast based on the model catalog for each account. Two lightning bolts indicate Ultrafast. ② Smart routing shows all speeds available for each model across eligible accounts. It matches the model and speed before comparing remaining usage and can move an existing conversation to a compatible account. ③ Model rows no longer display account names or email addresses. The group header still shows the account count.',
+  '设置首页扇形图：未完成设置的分页改为只显示扇柄':
+    'Settings fan: tabs not set up now show only their handles',
+  '① 设置首页扇形图中，尚未完成设置、已关闭或仍在读取的分页，不再显示为两根细条，改为只保留扇柄；需要处理的扇柄为琥珀色。② 完成设置后，扇面从扇柄处展开；进入该分页时，额度由扇面平滑变化而来。':
+    '① In the fan on the Settings home page, tabs that are not set up, turned off, or still loading no longer appear as two thin sticks. Only the handles remain, in amber when something needs your attention. ② Once a tab is set up, its blades grow out from the handles, and opening the tab turns them smoothly into its usage bars.',
+  '修复长时间使用后变卡，减少折叠屏发热':
+    'Fix slowdown during long use, less heat on foldables',
+  '①修复长时间使用后逐渐变卡：已关闭的界面（设置、工作组、旧对话等）会正常释放内存。②折叠屏展开时不再重复渲染一份隐藏的侧栏，减少后台计算与发热。':
+    '① Fixed gradual slowdown during long use: closed views (settings, work groups, earlier conversations) now release their memory. ② On unfolded foldables, the sidebar is no longer rendered a second time while hidden, reducing background work and heat.',
+  '安卓 App 有新版本时在界面内提示':
+    'The Android app now tells you about new versions',
+  '① 有新版本时，App 内顶部显示更新卡，可选择「立即更新」或「稍后」；选择「稍后」后当天不再显示，账户卡上保留「新版本」标记。② 重新连接到已更新的服务器、或切回前台时自动检查更新，不再仅在启动时检查。③ App 在后台时，新版本下载完成后发送系统通知，带横幅与振动，每天最多一条，点按直达更新页。':
+    '1. When a new version is available, the app shows an update card at the top with Update now and Later. Later hides it for the rest of the day, while the account card keeps its marker. 2. The app now also checks for updates when it reconnects to an updated server or returns to the foreground, not only at launch. 3. When a download finishes in the background, you get a system notification with a banner and vibration, at most once a day. Tap it to go straight to the update page.',
+  '工作组：长按弹出菜单，不再直接拖起':
+    'Work groups: long-press opens the menu instead of dragging',
+  '侧栏工作组里的每一行（组头行、组内会话，包括其他 agent 的会话）长按后松手均弹出菜单，按住并移开手指才进入拖动；此前其他 agent 的会话长按会直接被拖起。':
+    'Every row in a sidebar work group, including sessions from other agents, now opens its menu when you long-press and release; dragging starts only when you move your finger. Previously, long-pressing another agent’s session picked it up right away.',
   'Antigravity 减少不必要的账号切换':
     'Antigravity switches accounts less often',
   '① Antigravity 号池遇到瞬时限流或模型过载时，先在原账号上重试，不再立即切换账号；额度用尽时仍会自动切换。② 智能分派下，对话停顿一小时以内继续使用原账号，保留已有缓存，减少额度消耗。':

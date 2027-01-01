@@ -9,10 +9,12 @@
   //          工作组卡。卡由输入栏挂在 .comp-wrap 上（Composer.svelte），这一排里只有芯片；开合同别的弹层（cxPop 的 'collab'）
   import { t } from '../../lib/i18n.js';
   import Icon from './Icon.svelte';
-  import { codex, current, projectOf, permOf } from '../../lib/codex/store.svelte.js';
+  import { codex, current, projectOf, permOf, isAdmin } from '../../lib/codex/store.svelte.js';
+  import { codexPresets } from '../../lib/codex/promptPresets.svelte.js';
+  import { presetName } from '../../lib/promptPresets/create.svelte.js';
   import { cxPop, togglePop } from '../../lib/codex/ui.svelte.js';
   import { rolled } from '../../lib/codex/motion.js';
-  import { shownContext } from '../../lib/codex/context.svelte.js';
+  import { cacheClock, shownContext } from '../../lib/codex/context.svelte.js';
   import { openCodexDock } from '../../lib/dock.svelte.js';
   import { ui } from '../../lib/state.svelte.js';
   import { newbornOf } from '../../lib/collab/newborn.svelte.js';
@@ -30,9 +32,17 @@
   const host = $derived(codex.host || proj?.host || '');
   const perm = $derived(permOf());
   const permLabel = $derived(perm === 'ask' ? t('每次询问') : perm === 'full' ? t('完全访问') : t('工作区内自动'));
+  // 与权限菜单共用当前对话的选择，草稿、项目指派和切换失败回退也都跟着菜单走。
+  const preset = $derived(isAdmin() ? codexPresets.currentPreset() : null);
+  const mark = $derived(preset && (preset.id !== 'default' || preset.customized || (preset.body && preset.body !== 'official'))
+    ? (preset.id === 'default' ? t('默认（已自定义）') : presetName(preset)) : '');
+  const permTitle = $derived(t('权限：{p}', { p: permLabel }) + (mark ? ' · ' + t('提示词预设：{name}', { name: mark }) : ''));
   const ctx = $derived(shownContext());   // 新对话还没发消息时是预计占用
   const pct = $derived(Math.round(ctx?.pct || 0));
   const hot = $derived(pct >= 85);
+  const clock = cacheClock();
+  const cache = $derived(clock());
+  const cacheHint = $derived(cache?.long ? ' · ' + cache.text : '');
 
   let wrap = $state(null);
 
@@ -91,19 +101,28 @@
       class="tchip perm"
       id="tcPerm"
       data-perm={perm}
-      title={t('权限：{p}', { p: permLabel })}
-      aria-label={t('权限：{p}', { p: permLabel })}
+      class:marked={!!mark}
+      title={permTitle}
+      aria-label={permTitle}
       aria-expanded={cxPop.id === 'perm' ? 'true' : undefined}
       onclick={onPerm}
-    ><Icon name={`perm-${perm}`} /></button>
+    >
+      <Icon name={`perm-${perm}`} />
+      {#if mark}
+        <svg class="preset-pen" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+          <path d="m12 20 .6-3.2 5.1-5.1 2.6 2.6-5.1 5.1L12 20Zm6.6-9.2 1-1a1.2 1.2 0 0 1 1.7 0l.9.9a1.2 1.2 0 0 1 0 1.7l-1 1Z" />
+        </svg>
+      {/if}
+    </button>
     <button
       bind:this={ring}
       type="button"
       class="tchip ring-btn"
       class:hot
       id="usage"
-      title={ctx?.draft ? t('预计上下文占用 {p}%', { p: pct }) : hot ? t('上下文已用 {p}%，即将用尽，点击可压缩', { p: pct }) : t('上下文已用 {p}%', { p: pct })}
-      aria-label={t('上下文与额度')}
+      title={(ctx?.draft ? t('预计上下文占用 {p}%', { p: pct }) : hot ? t('上下文已用 {p}%，即将用尽，点击可压缩', { p: pct }) : t('上下文已用 {p}%', { p: pct })) + cacheHint}
+      aria-label={t('上下文与额度') + cacheHint}
+      class:cache-hint={!!cacheHint}
       aria-expanded={cxPop.id === 'usage' ? 'true' : undefined}
       onclick={onRing}
     >
@@ -112,3 +131,10 @@
     </button>
   </div>
 </div>
+
+<style>
+  .cache-hint .ring::after { content: ""; position: absolute; right: -2px; top: -2px; width: 5px; height: 5px; border-radius: 50%; background: var(--fg); box-shadow: 0 0 0 1.5px var(--menu); }
+  /* 笔和权限图标共用一个坐标系；切开轮廓而不垫底色，悬停时也保留笔尖的留白。 */
+  .perm.marked > :global(svg:first-child) { clip-path: polygon(0 0, 100% 0, 100% 36%, 36% 100%, 0 100%); }
+  .preset-pen { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); overflow: visible; pointer-events: none; }
+</style>

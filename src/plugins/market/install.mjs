@@ -72,7 +72,7 @@ async function installCommunity(kernel, id, version, ack) {
     throw new NeedAck({ id, name: e.name, version: v.version, publisher: e.publisher, kind: v.kind, caps: v.caps, capLabels: v.caps.map((c) => CAP_LABELS[c] || c), source: v.source });
   }
   const buf = await download(m, v);
-  const p = await installFromArchive(kernel, buf, { expect: { id, version: v.version } });
+  const p = await installFromArchive(kernel, buf, { expect: { id, version: v.version, kind: v.kind } });
   const wasRevoked = !!src?.revoked?.disabled;
   kernel.writeState((s) => {
     s.sources = s.sources && typeof s.sources === 'object' ? s.sources : {};

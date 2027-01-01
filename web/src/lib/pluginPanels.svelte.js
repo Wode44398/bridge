@@ -91,7 +91,7 @@ export async function openPluginStandalone(id, { which = 'panel', title = '', pa
     if (context.sessionId) hash.set('sid', String(context.sessionId));
     if (context.cwd) hash.set('cwd', String(context.cwd));
     // 只带文件的上下文（「用 X 打开」）没有会话，# 里不写 agent；SDK 读不到时按文档缺省 'claude'，和嵌在界面里（PluginFrame）给的一致
-    if (context.sessionId || context.cwd || context.agent) hash.set('agent', context.agent === 'dimensio' ? 'dimensio' : 'claude');
+    if (context.sessionId || context.cwd || context.agent) hash.set('agent', ['codex', 'dimensio'].includes(context.agent) ? context.agent : 'claude');
     // 「用「X」打开」交来的文件句柄：独立页没有宿主 init 可带，放进 #，SDK 读进 context().file。
     // 路径从来不给页面，只有句柄、名字、大小、类型、读写模式
     const f = context.file;

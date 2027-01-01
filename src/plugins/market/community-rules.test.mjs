@@ -19,6 +19,15 @@ const serverPlugin = (code, over = {}) => [
 ];
 const codes = (r) => r.errors.map((e) => e.code);
 
+test('默认入口在所有平台使用统一名称，显式声明的入口保留实际大小写', () => {
+  const check = (over) => checkSubmission({ id: 'todo-lite', author: 'octocat',
+    files: [...pagePlugin(over), f('Index.mjs', 'export function apply() {}')] });
+  assert.ok(codes(check({})).includes('entry'));
+  const explicit = check({ entry: 'Index.mjs' });
+  assert.equal(explicit.ok, true);
+  assert.equal(explicit.kind, 'server');
+});
+
 test('纯页面插件：通过、种类 page、没有能力标注', () => {
   const r = checkSubmission({ id: 'todo-lite', files: pagePlugin(), author: 'octocat' });
   assert.equal(r.ok, true, JSON.stringify(r.errors));
@@ -124,4 +133,15 @@ test('发布时略过的文件、engines 范围写法、报告', () => {
   for (const r of ['', 'latest', '>=a']) assert.equal(validRange(r), false, r);
   const r = checkSubmission({ id: 'todo-lite', files: serverPlugin("import fs from 'fs';"), author: 'a' });
   assert.match(formatReport(r, { id: 'todo-lite', author: 'a' }), /读写服务器上的文件/);
+});
+
+test('服务端引用到的页面模块按依赖关系扫描，独立的网页资源不变', () => {
+  const files = [...serverPlugin("export { apply } from './web/shared.mjs';"),
+    f('web/shared.mjs', "import './util.js'; export function apply() {}"),
+    f('web/util.js', "import './shared.mjs'; import fs from 'node:fs';"),
+    f('web/vendor.js', "import https from 'node:https';")];
+  const inspect = () => checkSubmission({ id: 'todo-lite', author: 'a', files });
+  assert.deepEqual(inspect().caps, ['files']);
+  files[0] = f('bridge-plugin.json', manifest({ entry: 'web/vendor.js' }));
+  assert.ok(inspect().caps.includes('network'));
 });

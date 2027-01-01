@@ -105,6 +105,8 @@ export function createDockHost({ id, initialView = 'review', keys, sortable = nu
     const next = ws || '';
     if (state.ws === next) return;
     state.ws = next;
+    // 共享终端按工作目录分配，旧目录的提示不能带进新目录。
+    state.termLive = false;
     // 上次见过这个工作空间就先用上次的 meta 画，同时立刻复核一次（用的人只在 meta 为空时才自己去拉）
     const last = next ? metaMemo[next] : null;
     state.meta = last ? { ...last } : null;

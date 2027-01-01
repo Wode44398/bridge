@@ -200,6 +200,7 @@ export default {
   '任务出错': 'Task failed',
   '任务失败': 'Task failed',
   'Claude 工作时保持唤醒': 'Keep computer awake while Claude works',
+  'Claude 或 Codex 工作时保持唤醒': 'Keep computer awake while Claude or Codex works',
   '有会话在跑时不让电脑进入睡眠；屏幕照常关闭': 'Stops the computer from sleeping while a session is running. The screen still turns off.',
   '会话运行期间阻止电脑进入睡眠，屏幕仍会正常关闭。': 'Stops the computer from sleeping while a session is running. The screen still turns off.',
   '使用电池时也保持唤醒': 'Keep awake on battery power',

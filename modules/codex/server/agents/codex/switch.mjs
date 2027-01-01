@@ -6,8 +6,9 @@
 import { setThreadAccount, threadPlacedAt } from '../../ownership.mjs';
 import * as pool from '../../pool/index.mjs';
 import { isAuthError, isLimitError, markLimited, cooling } from '../../pool/limits.mjs';
-import { eligible, loggedIn, nextAccount, pickAccount, spent } from '../../pool/router.mjs';
+import { eligible, loggedIn, nextAccount, pickAccount, smartTarget, spent } from '../../pool/router.mjs';
 import { migrateThread } from '../../pool/migrate.mjs';
+import { cancelIdleCompact } from '../../context/idle.mjs';
 import { LOCAL_ID, activeAccountId, activePickedAt, getAccount, routerSettings } from '../../pool/accounts.mjs';
 
 const AUTH_HOLD_MS = 30 * 60_000;   // 登录失效的号先让选号绕开这么久
@@ -60,17 +61,17 @@ export const withStuck = (r, { limit, said }) => ({ ...r, limit, ...(said ? { er
  * 在 accountId 上没跑成的会话接下来能换到哪个号；不换回 ''。模型中心的会话不换：换到 ChatGPT 号上提供方对不上。
  * 没开自动换号，但这一轮跑着的时候用户已经亲手切到了另一个号，照他选的。
  */
-export function nextFor(ctx, { accountId, threadId, model = null }) {
-  return accountId === 'hub' ? '' : nextAccount(ctx, accountId, { model }) || handPicked(ctx, threadId, accountId);
+export function nextFor(ctx, { accountId, threadId, model = null, speed = null }) {
+  return accountId === 'hub' ? '' : nextAccount(ctx, accountId, { model, speed }) || handPicked(ctx, threadId, accountId);
 }
 
 /**
  * @returns {Promise<{ route:object|null, limit:object|null, said?:string }>}
  *   route：接手的号（已迁好会话、改好 sidecar）；null = 不换（选号关、无缝换号关、没有可用的号、迁移失败）；limit / said 见 stuck
  */
-export async function switchAfterLimit(ctx, { route, threadId, model, cause = 'limit' }) {
+export async function switchAfterLimit(ctx, { route, threadId, model, speed = null, cause = 'limit' }) {
   const { limit, said } = stuck(ctx, route.accountId, cause);
-  const toId = nextFor(ctx, { accountId: route.accountId, threadId, model });
+  const toId = nextFor(ctx, { accountId: route.accountId, threadId, model, speed });
   if (!toId) return { route: null, limit: { ...limit, reason: 'no-switch' }, said };
   try {
     if (threadId) {
@@ -96,30 +97,36 @@ function handPicked(ctx, threadId, fromId) {
  *   用户之后亲手切过当前账号 → 跟过去（从桌面版导入的不跟，桌面版还在用那份记录）；
  *   原号额度用尽、登录失效 → 选号开着按选号挑，关着用当前账号；都用不了就不动，由这一轮照实报。
  * 只是停用的不替他换：那个号随时可能再启用；他停用之后又亲手切了当前账号，就是要换了。
- * @param {{ threadId:string, fromId:string, model?:string|null, desktop?:boolean, peek?:boolean }} o  peek：只看会不会换（预热用）
+ * @param {{ threadId:string, fromId:string, model?:string|null, speed?:string|null, desktop?:boolean, peek?:boolean }} o  peek：只看会不会换（预热用）
  * @returns {{ to:string, reason:string }|null}
  */
-export function relocation(ctx, { threadId, fromId, model = null, desktop = false, peek = false }) {
+export function relocation(ctx, { threadId, fromId, model = null, speed, desktop = false, peek = false }) {
   if (fromId === 'hub') return null;
   const leave = pool.mustLeave(fromId);
-  if (leave) { const to = heir(ctx, { model, fromId }); return to ? { to, reason: leave } : null; }
+  if (leave) { const to = heir(ctx, { model, speed, fromId, peek }); return to ? { to, reason: leave } : null; }
   const a = getAccount(fromId);
   if (!a) return null;   // 注册表读不出来
   const out = spent(a), hand = out || !desktop ? handPicked(ctx, threadId, fromId) : '';
   if (hand) return { to: hand, reason: 'picked' };
-  if (!out || a.disabled) return null;
+  if (a.disabled) return null;
+  if (!out) {
+    // 仅发起新一轮时按型号与速度迁移，预热、压缩等操作不触发。null 表示显式标准速度。
+    const to = !desktop && speed !== undefined && smartTarget(ctx, fromId, model, speed);
+    return to ? { to, reason: speed ? 'speed' : 'model' } : null;
+  }
   const exclude = [fromId], active = activeAccountId();
   const to = !routerSettings().enabled ? eligible(ctx, { exclude }).find((x) => x.id === active)?.id
-    : peek ? eligible(ctx, { exclude })[0]?.id : pickAccount(ctx, { model, exclude }).accountId;
+    : pickAccount(ctx, { model, speed, exclude, peek }).accountId;
   return to ? { to, reason: cooling(fromId)?.reason === 'auth' ? 'auth' : 'rate-limit' } : null;
 }
 
-/** 照 relocation 说的迁。迁不动回 false：会话留在原号上，随后照实报原因。 */
-export async function moveTo(ctx, { threadId, fromId, toId }) {
+/** 为兑现所选型号或速度而迁移时，失败不能让原号悄悄换模型或降档。 */
+export async function moveTo(ctx, { threadId, fromId, toId, reason = '' }) {
   try {
     await migrateThread({ ctx, threadId, fromId, toId, onCopied: () => setThreadAccount(ctx, threadId, toId) });
     return true;
   } catch (e) {
+    if (reason === 'speed' || reason === 'model') throw e;
     console.warn('[codex] 会话换号失败：', e?.message || e);
     return false;
   }
@@ -161,8 +168,8 @@ async function drained(server, threadId, gen) {
 
 // 选号关着时 pickAccount 对管理员直接回当前号，不看它登没登录、在不在冷却（那一轮自己会报）。替会话换号不能这样：
 // 删掉当前号后，当前号会退回本机账号，它多半没登录过。先要此刻能用的，都不行才用登录着的那个当前号（额度用尽的，过去等恢复）
-function heir(ctx, { model, fromId }) {
-  const exclude = [fromId], first = pickAccount(ctx, { model, exclude }).accountId;
+function heir(ctx, { model, speed, fromId, peek }) {
+  const exclude = [fromId], first = pickAccount(ctx, { model, speed, exclude, peek }).accountId;
   const fit = eligible(ctx, { model, exclude }), list = fit.length ? fit : eligible(ctx, { exclude });
   if (list.length) return list.some((a) => a.id === first) ? first : list[0].id;
   return first && first !== fromId && loggedIn(getAccount(first)) ? first : null;
@@ -170,8 +177,10 @@ function heir(ctx, { model, fromId }) {
 
 // 收到了消息、还没占住 gen 的（在等迁移、在换号，记录大的要几秒）：停止接口在 gen 表里找不到它们，记在这里
 const entering = new Map();   // threadId -> Set<{ stopped, leave }>
+export const isEntering = id => entering.has(id);
 /** 从收到消息到占住 gen（或被拒）之间挂着；leave 之后停止就走 gen 那条路了。 */
-export function enter(threadId) {
+export function enter(threadId, ctx) {
+  cancelIdleCompact(ctx, threadId);
   const all = entering.get(threadId) || new Set();
   const door = { stopped: false, leave() { all.delete(door); if (!all.size && entering.get(threadId) === all) entering.delete(threadId); } };
   entering.set(threadId, all.add(door));

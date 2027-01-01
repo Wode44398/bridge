@@ -3,6 +3,8 @@
 
 import { t, tr, isEn } from '../../i18n.js';
 import { sessionLookup, spawnedSession } from '../../collabRelay.js';
+import { MEDIA_TOOL, mediaKindOf, mediaSegments } from './media.js';
+export { mediaKindOf, mediaFromText } from './media.js';
 
 const sep = () => (isEn() ? ', ' : '，');
 
@@ -129,14 +131,14 @@ const shortUrl = (u) => clip(String(u || '').replace(/^https?:\/\//i, '').replac
 export const nsKey = (ns) => String(ns || '').replace(/^bridge(?:[_-]|$)/i, '') || (/^bridge$/i.test(String(ns || '')) ? 'bridge' : '');
 const isBridge = (ns) => /^bridge(?:[_-]|$)/i.test(String(ns || ''));
 
-const MEDIA_TOOL = { generate_image: 'image', generate_video: 'video', generate_speech: 'audio', generate_music: 'music' };
-export const mediaKindOf = (row) => (row?.kind === 'tool' && /media/i.test(nsKey(row.ns)) ? MEDIA_TOOL[row.tool] || null : null);
 export const isWidgetRow = (row) => row?.kind === 'tool' && /visualize/i.test(nsKey(row.ns)) && /show_widget$/.test(row.tool || '') && typeof row.args?.widget_code === 'string';
 
+export function mediaPending(kind) {
+  return kind === 'image' ? t('正在生成图片') : kind === 'video' ? t('正在生成视频') : kind === 'audio' ? t('正在生成语音') : t('正在生成音乐');
+}
+
 function mediaVerb(kind, n, running) {
-  if (running) {
-    return kind === 'image' ? t('正在生成图片') : kind === 'video' ? t('正在生成视频') : kind === 'audio' ? t('正在生成语音') : t('正在生成音乐');
-  }
+  if (running) return mediaPending(kind);
   return kind === 'image' ? t('已生成 {n} 张图片', { n })
     : kind === 'video' ? t('已生成 {n} 段视频', { n })
       : kind === 'audio' ? t('已生成 {n} 段语音', { n })
@@ -260,7 +262,9 @@ export function toolView(row) {
     case 'media': {
       const kind = MEDIA_TOOL[tool];
       if (!kind) return Object.assign(v, { ico: 'image', verb: t('已查看媒体模型') });
-      return Object.assign(v, { ico: 'image', verb: mediaVerb(kind, Math.max(1, mediaCount(row)), running), pre: '', obj: clip(a.prompt || a.text || '', 60) });
+      const verb = row.status === 'fail' ? t('生成失败') : row.status === 'stop' ? t('已停止生成')
+        : mediaVerb(kind, Math.max(1, mediaCount(row)), running);
+      return Object.assign(v, { ico: 'image', verb, pre: '', obj: clip(a.prompt || a.text || '', 60) });
     }
     case 'visualize':
       if (/show_widget$/.test(tool)) return Object.assign(v, { ico: 'chart', verb: running ? t('正在绘制图表') : t('已绘制图表'), obj: clip(a.title || '', 60) });
@@ -275,24 +279,8 @@ export function toolView(row) {
 
 /* ---------------- 生成的媒体 ---------------- */
 
-// 媒体库的文件名就是作品 id（uuid.扩展名），Claude 页的 ChatMediaImage / Video / Audio 按 id 取图
-const MEDIA_ID_RE = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.([a-z0-9]{2,5})\b/gi;
-
-/** 回执文字里的作品（一次可能出多件），顺序照出现顺序、去重。形状同 Claude 页的媒体段。 */
-export function mediaFromText(kind, text, prompt = '') {
-  const seen = new Set(), out = [];
-  for (const [, id, ext] of String(text || '').matchAll(MEDIA_ID_RE)) {
-    const k = id.toLowerCase();
-    if (seen.has(k)) continue;
-    seen.add(k);
-    out.push({ kind: 'media', id, mediaKind: kind, status: 'ready', elapsed: 0, error: null, prompt: String(prompt || ''), dataUrl: null, ext: ext.toLowerCase() });
-  }
-  return out;
-}
-
 export function mediaCount(row) {
-  const kind = mediaKindOf(row);
-  return kind ? mediaFromText(kind, row.text).length : 0;
+  return mediaSegments(row).filter((s) => s.status === 'ready').length;
 }
 
 /* ---------------- 子智能体 ---------------- */
@@ -433,7 +421,7 @@ export function mediaPaths(text) {
 export const pathKey = (p) => String(p || '').replace(/\\/g, '/').toLowerCase();
 
 /**
- * 一轮正文里已经就地摆出来的文件：Codex 自带生图、媒体工具只回了文件路径的产物（与 Turn.svelte 的 outs 同一套判断）。
+ * 一轮正文里已经就地摆出来的文件：Codex 自带生图和媒体工具回执里的产物。
  * 收尾的「做出来的文件」不再重复列它们——服务端收产物时会把生图目录里新出的图也算进去，不去重就一张图出两次。
  */
 export function inlinePaths(rows) {
@@ -441,7 +429,7 @@ export function inlinePaths(rows) {
   for (const r of rows || []) {
     if (r?.kind === 'image' && r.gen && r.path) { out.add(pathKey(r.path)); continue; }
     const mk = mediaKindOf(r);
-    if (mk && r.status === 'ok' && !mediaFromText(mk, r.text).length) for (const p of mediaPaths(r.text)) out.add(pathKey(p));
+    if (mk && r.status === 'ok') for (const p of mediaPaths(r.text)) out.add(pathKey(p));
   }
   return out;
 }

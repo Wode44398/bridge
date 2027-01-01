@@ -154,6 +154,7 @@ export async function runHeadlessTurn(ctx, o, attempt = 0) {
   // 空间外 / 净室 / 插件沙箱（ctx.snap）：OFF，启动参数与以前逐字相同
   const mem = claudeMemoryPlan(ctx, { cwd: ctx.cwd, snap: ctx.snap || null, clean });
   if (mem.on) startClaudeMemory(ctx, mem.info);
+  const fenceOpts = { home: engineEnv?.HOME || engineEnv?.USERPROFILE, extraRoots: mem.fenceRoots };
   const baseOptions = {
     ...claudeCliOptions(),
     cwd: ctx.cwd,
@@ -175,7 +176,7 @@ export async function runHeadlessTurn(ctx, o, attempt = 0) {
     // 沙箱身份同样套硬边界（PreToolUse hook 含只读 + 无 shell disallow + 设置隔离）；插件钩子排在后面。
     // 停进程闸全员挂（runtime/kill-guard.mjs）：无人值守、宿主一律放行，没有分类器把关，按端口 / 进程名停进程只能在这里拦。
     hooks: mergeHooks({
-      PreToolUse: [...(ctx.sandbox ? [{ hooks: [makeSandboxPreToolUse(ctx, mem.fenceRoots.length ? { extraRoots: mem.fenceRoots } : {})] }] : []), ...(boxed(ctx) ? [] : [{ matcher: 'Bash|PowerShell', hooks: [makeKillGuardHook()] }])],
+      PreToolUse: [...(ctx.sandbox ? [{ hooks: [makeSandboxPreToolUse(ctx, fenceOpts)] }] : []), ...(boxed(ctx) ? [] : [{ matcher: 'Bash|PowerShell', hooks: [makeKillGuardHook()] }])],
       PostToolUse: [{ hooks: [toolEndHook] }, ...(mem.on ? memoryReceiptHooks({ ctx, cwd: ctx.cwd, sessionId: () => sessionId, origin: () => String(tbase.kind || 'routine') }) : [])],
     }, plug.hooks),
     ...(ctx.sandbox ? { settingSources: [] } : {}),
@@ -189,9 +190,9 @@ export async function runHeadlessTurn(ctx, o, attempt = 0) {
       if (name === 'AskUserQuestion') return { behavior: 'deny', message: UNATTENDED_DENY };
       if (name === 'ExitPlanMode') return { behavior: 'allow', updatedInput: input, updatedPermissions: [{ type: 'setMode', mode: 'default', destination: 'session' }] };
       if (ctx.sandbox) {
-        if (!ctx.shell && (name === 'Bash' || name === 'PowerShell')) return { behavior: 'deny', message: NO_SHELL_MSG };
+        if (!ctx.shell && SHELL_DENY.includes(name)) return { behavior: 'deny', message: NO_SHELL_MSG };
         // 多根围栏（principal.allowedRoots，开源路线 C5）+ 全服扩展目录只读豁免，与主聊天同一口径
-        const v = sandboxFence(ctx, name, input, mem.fenceRoots.length ? { extraRoots: mem.fenceRoots } : {}); if (v) return { behavior: 'deny', message: v };
+        const v = sandboxFence(ctx, name, input, fenceOpts); if (v) return { behavior: 'deny', message: v };
       }
       // 插件的审批策略（ctx.claude.permission）：无人值守的轮里主要用来拦——没表态就照常放行
       const pr = await pluginPermission({ ...tbase, sessionId }, { tool: name, input, mode: 'default', signal: abort.signal });

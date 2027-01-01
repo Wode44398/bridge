@@ -12,6 +12,7 @@
   import { groupMenuItems } from '../../lib/collab/groupActs.svelte.js';
   import { originOf } from '../../lib/collabFamily.svelte.js';
   import Popover from './Popover.svelte';
+  import ToolUpdate from './ToolUpdate.svelte';
   import Icon from './Icon.svelte';
 
   let { id: curId = '', title: curTitle = '', onrename: curRename = null } = $props();
@@ -109,7 +110,7 @@
   }
 </script>
 
-<Popover id="thread" side="bottom" align="start" width={250} label={t('线程操作')}>
+<Popover id="thread" class="cx-thread-menu" scrollable side="bottom" align="start" width={250} label={t('线程操作')}>
   <div class="pop-sec">
     <button class="mi" role="menuitem" onclick={rename}>
       <Icon name="edit" class="mi-ico" /><span class="lb">{t('重命名')}</span>
@@ -117,6 +118,9 @@
     <button class="mi" role="menuitem" disabled={!!busy && busy !== 'fork'} aria-busy={busy === 'fork'} onclick={fork}>
       <Icon name="branch" class="mi-ico" /><span class="lb">{busy === 'fork' ? t('正在分叉…') : t('从此处分叉')}</span><span class="sub mono">/fork</span>
     </button>
+    {#if open && id}
+      {#key id}<ToolUpdate session={id} disabled={!!busy} onbusy={v => busy = v ? 'tools' : ''} />{/key}
+    {/if}
     <button class="mi" role="menuitem" onclick={copyId}>
       <Icon name="copy" class="mi-ico" /><span class="lb">{copied ? t('已复制') : t('复制线程 ID')}</span>
       {#if copied}<Icon name="check" class="done-ck" />{/if}
@@ -150,6 +154,7 @@
 </Popover>
 
 <style>
+  :global(.cx-host .pop.cx-thread-menu) { max-height: var(--avail); overflow-y: auto; overscroll-behavior: contain; }
   .gi { display: inline-flex; flex: none; }
   .gi :global(svg) { width: 100%; height: 100%; }
   .one { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

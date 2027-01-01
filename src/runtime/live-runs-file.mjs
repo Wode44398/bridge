@@ -10,6 +10,7 @@
 import { writeFileSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { listGens } from './gen.mjs';
+import { liveCodexChildren } from './keep-awake.mjs';
 import { refreshExtraLive } from './service-control.mjs';
 
 const TICK_MS = 5_000;
@@ -25,7 +26,7 @@ export function agentOfGenKey(key) {
 
 /** 眼下的忙闲快照（dimensio 传进来：异步现问的结果）。 */
 export function liveRunsSnapshot(dimensio = 0, now = Date.now()) {
-  const byAgent = { claude: 0, codex: 0, agy: 0, dimensio: Math.max(0, Number(dimensio) || 0) };
+  const byAgent = { claude: 0, codex: liveCodexChildren(), agy: 0, dimensio: Math.max(0, Number(dimensio) || 0) };
   for (const g of listGens()) if (!g.done) byAgent[agentOfGenKey(g.key)] += 1;
   const total = byAgent.claude + byAgent.codex + byAgent.agy + byAgent.dimensio;
   return { at: now, pid: process.pid, total, byAgent };

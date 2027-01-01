@@ -6,8 +6,28 @@ import { test } from 'node:test';
 import assert from 'node:assert';
 import path from 'node:path';
 import os from 'node:os';
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, linkSync, existsSync, rmSync } from 'node:fs';
 import { stripLinks } from './runtime/paths.mjs';
+
+test('导入保留同一目录树内的硬链接，按原有权限保留或清除仓库目录', () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'archive-links-'));
+  try {
+    const repo = path.join(root, 'repo');
+    const git = path.join(repo, '.git');
+    mkdirSync(git, { recursive: true });
+    const note = path.join(root, 'note.txt');
+    writeFileSync(note, 'note');
+    linkSync(note, path.join(repo, 'copy.txt'));
+    assert.equal(stripLinks(root), 0);
+    assert.ok(existsSync(git));
+    assert.equal(stripLinks(root, { exclude: n => n === '.git' }), 1);
+    assert.ok(!existsSync(git));
+    assert.ok(existsSync(path.join(repo, 'copy.txt')));
+    assert.throws(() => stripLinks(repo), /硬链接/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('stripLinks removes junctions/symlinks, keeps files, never follows into targets', () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'striplinks-'));

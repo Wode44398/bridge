@@ -4,7 +4,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync, existsSync, realpathSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, lstatSync, symlinkSync, rmSync, existsSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -51,6 +51,59 @@ const ALICE = { kind: 'user', user: 'alice01', tier: 'user' };
 const BOB = { kind: 'user', user: 'bob01', tier: 'user' };
 const mint = (who, body) => internalRequest(who, 'POST', '/api/share', body);
 const get = (p, headers = {}, method = 'GET') => fetch(base + p, { method, headers });
+
+test('残缺的路径转义在两种分享链接中都显示失效页', async () => {
+  for (const p of ['/s/%', '/w/%']) {
+    const r = await get(p);
+    assert.equal(r.status, 404);
+    assert.match(r.headers.get('content-type'), /text\/html/);
+    await r.text();
+  }
+});
+
+test('批量分享按直链规则逐项授权，保留内容区和用户指定名称', async () => {
+  const member = { kind: 'user', user: 'share-batch', tier: 'pro' };
+  const own = path.join(tmp, 'users', member.user);
+  const sys = path.join(own, '.bridge');
+  mkdirSync(path.join(sys, 'uploads'), { recursive: true });
+  writeFileSync(path.join(sys, 'index.json'), '{}');
+  writeFileSync(path.join(sys, 'uploads', 'gen.md'), 'A');
+  writeFileSync(path.join(own, 'note.md'), 'B');
+  const share = (body) => internalRequest(member, 'POST', '/api/share-space', body);
+  const direct = await mint(member, { path: '.bridge/index.json' });
+  assert.equal(direct.status, 403);
+  assert.equal((await share({ paths: ['note.md', '.bridge/index.json'] })).status, direct.status);
+  assert.equal((await share({ ws: sys, paths: ['index.json'] })).status, direct.status);
+  const r = await share({ paths: ['note.md', { path: '.bridge/uploads/gen.md', name: 'note.md' }, '.bridge/uploads'] });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.count, 3);
+  const bucket = path.join(tmp, 'share-spaces', r.json.token);
+  assert.equal(readFileSync(path.join(bucket, 'note.md'), 'utf8'), 'B');
+  assert.equal(readFileSync(path.join(bucket, 'note (2).md'), 'utf8'), 'A');
+  assert.equal(readFileSync(path.join(bucket, 'uploads', 'gen.md'), 'utf8'), 'A');
+});
+
+test('目录分享逐层核对授权，内部引用复制为独立内容，失败时不发布不完整目录', async () => {
+  const folder = path.join(VAULT, '合集');
+  const source = path.join(VAULT, '资料');
+  const buckets = path.join(tmp, 'share-spaces');
+  mkdirSync(path.join(folder, 'node_modules'), { recursive: true });
+  mkdirSync(source);
+  writeFileSync(path.join(source, '笔记.md'), '原稿');
+  symlinkSync(source, path.join(folder, '引用'), 'junction');
+  const share = () => internalRequest(HOST, 'POST', '/api/share-space', { paths: ['ref.png', '合集'] });
+  const r = await share();
+  assert.equal(r.status, 200);
+  const dest = path.join(buckets, r.json.token, '合集');
+  writeFileSync(path.join(source, '笔记.md'), '改稿');
+  assert.ok(!lstatSync(path.join(dest, '引用')).isSymbolicLink());
+  assert.equal(readFileSync(path.join(dest, '引用', '笔记.md'), 'utf8'), '原稿');
+  assert.ok(!existsSync(path.join(dest, 'node_modules')));
+  const before = readdirSync(buckets);
+  symlinkSync(OUTSIDE, path.join(folder, '其他目录'), 'junction');
+  assert.equal((await share()).status, 403);
+  assert.deepEqual(readdirSync(buckets), before);
+});
 
 test('铸链：返回 url / size / mime；取件回原字节、类型、长度、文件名；HEAD 只回头；Range 回 206', async () => {
   const r = await mint(HOST, { path: 'ref.png', ttlSeconds: 300 });

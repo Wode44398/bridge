@@ -20,6 +20,7 @@ import { HUB_ID, hubThreadRoute, hubAvailable } from './hub/provider.mjs';
 import { registerDownloadedCli, warmIfEnabled } from './runtime/startup.mjs';
 import { watchEgress } from './runtime/updater.mjs';
 import { wireAccountLifecycle } from './lifecycle.mjs';
+import { registerRecoveryRoutes, startRecovery } from './recovery.mjs';
 import './member/door.mjs';       // 进沙箱的成员用服主的号：门上代签
 import './member/accounts.mjs';   // 成员自己的账号：设置页的接口、停用与移除
 import { codexLive } from './live.mjs';
@@ -47,6 +48,7 @@ export function handbookHome() {
 export function register(router, { authOk, identify }) {
   registerCodexBrowserRoutes(router);                          // loopback-only Codex MCP → shared workspace browser（老会话）
   registerCodexHistoryRoutes(router, { authOk, identify });    // /api/codex/sessions、session、session/delete、artifact、active、attach、stop、usage
+  registerRecoveryRoutes(router, { identify });
   registerCodexPoolRoutes(router, { identify });               // /api/codex/pool*
   registerCodexThreadRoutes(router, { identify });             // /api/codex/thread/*
   registerCodexSubagentRoutes(router, { identify });           // /api/codex/subagents*
@@ -66,7 +68,7 @@ export function startup() {
   startDesktopSync();
   startPool().catch((e) => console.warn('[codex] 号池启动失败：', e?.message || e));
   wireAccountLifecycle();
-  registerDownloadedCli().then(() => warmIfEnabled());
+  registerDownloadedCli().then(() => { warmIfEnabled(); startRecovery(); });
 }
 
 // 这个身份在跑的 Codex 轮与在等人的卡（GET /api/active 与总线 hello 的 ext）

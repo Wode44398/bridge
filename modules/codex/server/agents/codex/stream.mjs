@@ -4,6 +4,8 @@ import path from 'node:path';
 import { recordStep } from '@bridge/core/collab/step.mjs';   // 协作在跑表的「最近一步」（O(1)，推送由协作内核限频）
 import { runFileChange } from '../../tools/turn-hooks.mjs';
 import { turnUsageMeter } from '../../codex-usage.mjs';
+import { cacheEstimate } from '../../context/cache.mjs';
+import { contextSnapshot } from '../../codex-history.mjs';
 import { codexStepMeta } from './step-act.mjs';   // 最近一步的结构化活动 { act, obj }（前端落地方案 S2）
 
 // 一个工具条目 → 在跑表里的一句话（只取看得懂的那一点，不带输出）
@@ -78,6 +80,7 @@ const agentCall = (t, events) => t?.kind === 'bridge_tool' && t.namespace === 'b
 export function streamCallbacks({ send, gen, cwd, artifacts, meta, onThread, ctx = null, quiet = null }) {
   const state = { acc: '', sessionSent: false, threadSeen: null, lastDiff: null };
   const measure = turnUsageMeter(gen.startedAt);
+  let estimate, baseTokens, previous;
   let turnUsage;
   // 协作在跑表：这一轮所用型号（认领 Codex 自己续跑的轮时 meta 不带型号，就不记）
   try { if (meta && meta.model) gen.collabModel = String(meta.model); } catch {}
@@ -96,7 +99,18 @@ export function streamCallbacks({ send, gen, cwd, artifacts, meta, onThread, ctx
       state.resumed = false;
     },
     onText: (d, m = {}) => { state.acc += d; send({ type: 'text', ...(m.itemId ? { itemId: m.itemId } : {}), text: d }); recordStep(gen, 'write', null, gen.ctxKey); },
-    onUsage: (contextUsage) => send({ type: 'context-usage', sessionId: gen.sessionId, contextUsage, turnUsage }),
+    onUsage: (contextUsage) => {
+      if (contextUsage) {
+        if (previous === undefined) previous = ctx?.codexHist ? contextSnapshot(gen.sessionId, ctx.codexHist) : null;
+        try { Object.assign(contextUsage, estimate ||= cacheEstimate(ctx, meta?.model || previous?.model)); } catch {}
+        baseTokens ||= contextUsage.baseTokens || previous?.baseTokens;
+        if (baseTokens) contextUsage.baseTokens = baseTokens;
+        // resume 不再携带动态工具定义，认领的轮也没有原始建线程参数。
+        if (!contextUsage.parts && previous?.parts) contextUsage.parts = previous.parts;
+        else if (previous?.parts?.tools && !contextUsage.parts?.tools) contextUsage.parts = { ...contextUsage.parts, tools: previous.parts.tools };
+      }
+      send({ type: 'context-usage', sessionId: gen.sessionId, contextUsage, turnUsage });
+    },
     onCommentary: (d, m = {}) => send({ type: 'commentary', itemId: m.itemId || '', text: d }),
     onMidMessage: (d, m = {}) => {
       if (quiet?.(m.itemId)) return;
@@ -130,6 +144,7 @@ export function streamCallbacks({ send, gen, cwd, artifacts, meta, onThread, ctx
       }
     },
     onNotification: (method, params) => {
+      if (method === 'error' && !params?.willRetry) gen.recovery?.streamFailed(params?.error);
       // 原始通知先于 onUsage，保留整轮快照仅供直播，避免把它混进持久化的上下文窗口数据。
       if (method === 'thread/tokenUsage/updated') state.turnUsage = turnUsage = measure(params.tokenUsage);
       const ev = notificationEvent(method, params || {}, state);

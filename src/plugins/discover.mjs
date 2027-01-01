@@ -493,8 +493,11 @@ export async function installFromArchive(kernel, buf, opts = {}) {
   try {
     sanitizeTree(work);
     const root = findPluginRoot(work);
-    const { manifest } = readPluginDir(root);
+    const { manifest, entryPath } = readPluginDir(root);
     const ex = opts.expect;
+    if (ex?.kind && ex.kind !== (entryPath ? 'server' : 'page')) {
+      throw new PluginError(400, '插件入口与社区索引声明的类型不一致，请更新索引后重试。');
+    }
     if (ex && ex.id && manifest.id !== ex.id) throw new PluginError(400, `包里的插件是「${manifest.id}」，不是「${ex.id}」`);
     if (ex && ex.version && String(manifest.version || '') !== ex.version) throw new PluginError(400, `包里的版本是 ${manifest.version || '（没写）'}，索引说是 ${ex.version}`);
     if (opts.builtin) {

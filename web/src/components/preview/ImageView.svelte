@@ -156,20 +156,32 @@
   });
   $effect(() => { if (current && geo) onmeta?.(geo); });
 
-  // 升级原图：动图（预览档只有首帧）一认出来就换；否则放大到预览档的像素不够用了才换（适应时差得多也换：HiDPI 屏上 1280 档偏软）
+  // 升级高清：动图（预览档只有首帧）一认出来就换；否则预览档的像素不够铺当前显示大小了才换。
+  // 适应窗口时也算：折叠屏展开 / 平板 / 高分屏上，1280 档要铺两千来个设备像素，放大 15% 以上肉眼就看得出发软
   const wantHi = $derived.by(() => {
     if (!current || !isImg || errored || !item.url || mainFull || fellBack || item.dataUrl) return false;
     if (meta?.anim) return true;
     if (!geo || !mainNat) return false;
     const s = view?.s || 1;
-    return s * Math.max(geo.bw, geo.bh) * dpr > Math.max(mainNat.w, mainNat.h) * (s > 1.05 ? 1.1 : 1.6);
+    return s * Math.max(geo.bw, geo.bh) * dpr > Math.max(mainNat.w, mainNat.h) * (s > 1.05 ? 1.1 : 1.15);
   });
+  // 停稳计时中放大、或稍晚才读到动图标记，需求仍为真，但这时必须停止等待。
+  const immediateHi = $derived((view?.s || 1) > 1.05 || !!meta?.anim);
   $effect(() => {
-    if (wantHi && !hiOn) {
+    if (!wantHi || hiOn) return;
+    const go = () => {
+      if (hiOn) return;
       hiOn = true;
-      untrack(() => { const m = !meta?.anim && item.maxUrl ? item.maxUrl : ''; hiMax = !!m; hiSrc = m || item.url; });   // max 档只出首帧：动图要原图
-    }
+      const m = !meta?.anim && item.maxUrl ? item.maxUrl : '';   // max 档只出首帧：动图要原图
+      hiMax = !!m; hiSrc = m || item.url;
+    };
+    // 已经在放大 / 动图：马上换。只是适应窗口时不够清晰：在这一页停住 450ms 再拉——连着翻页时不给每一张都拉一份高清
+    if (immediateHi) { untrack(go); return; }
+    const tm = setTimeout(() => untrack(go), 450);
+    return () => clearTimeout(tm);
   });
+  // 高清还没到就翻走了：放掉这次请求（翻回来再拉），路过的页不把高清下完
+  $effect(() => { if (!current && hiSrc && !hiOk) untrack(() => { hiSrc = ''; hiMax = false; hiOn = false; }); });
   // 头部信息晚到才认出是动图（HiDPI 屏适应时就要升级、等不到 imageMeta）：已挂的 max 档换成原图（max 档超上限时只有首帧）
   $effect(() => { if (hiMax && meta?.anim) untrack(() => { hiMax = false; hiSrc = item.url; }); });
 

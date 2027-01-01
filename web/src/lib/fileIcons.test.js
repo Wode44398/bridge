@@ -42,6 +42,7 @@ test('三档尺寸出三种结构', () => {
   assert.match(l, /class="fi fi-l"/);
   assert.match(l, />PDF<\/text>/);               // 大尺寸才出扩展名小字
   assert.doesNotMatch(fileIcon('a.pdf', { size: 32 }), /<text/);
+  assert.match(fileIcon('a.a&b', { size: 64 }), />A&amp;B<\/text>/);
   assert.match(fileIcon('a.png', { size: 40 }), /data-k="image"/);
 });
 

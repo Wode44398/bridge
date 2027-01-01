@@ -131,16 +131,6 @@ export function pickerGroups(groups, { q = '', expanded = [], selected = '', lim
   return out;
 }
 
-/** 一个模型在号池里哪些号上有（多号时才标）：号 id → 名字，用「、」连起来。 */
-export function accountsText(ids, accounts, labelOf = (a) => a.label || a.id) {
-  const list = Array.isArray(accounts) ? accounts : [];
-  if (list.length < 2 || !Array.isArray(ids) || !ids.length) return '';
-  return ids.map((id) => {
-    const a = list.find((x) => x.id === id);
-    return a ? labelOf(a) : '';
-  }).filter(Boolean).join(t('、'));
-}
-
 // 按型号名认品牌（BrandLogo 的 logoKey）。服务没带标（自定义服务、转发站）时拿它补；认不出回空串。
 const MODEL_BRANDS = [
   [/\b(gpt|o\d|codex|openai)/i, 'openai'], [/claude|anthropic/i, 'claude-color'], [/gemini|gemma/i, 'gemini-color'],

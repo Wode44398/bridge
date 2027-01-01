@@ -7,6 +7,8 @@ import {
 } from '@bridge/core/runtime/gen.mjs';
 import { busPublish } from '@bridge/core/runtime/bus.mjs';
 import { noticeCodexEnd } from './notices.mjs';
+import { cancelIdleCompact, scheduleIdleCompact } from '../../context/idle.mjs';
+import { compactStarting } from '../../context/starting.mjs';
 import { relayOfGen } from '../../tools/relay-text.mjs';
 import { phoneSayTap } from '@bridge/core/runtime/phone-say.mjs';
 
@@ -68,7 +70,8 @@ export function openCodexGen(req, res, ctx, { sessionId, projectId, userText, ac
     source,
     settled: new Promise((resolve) => { settle = resolve; }),
   };
-  const slot = tryStartGen(key, gen, { singleSession: true, ...limits });
+  const slot = source === 'chat' && compactStarting(sessionId)
+    ? { ok: false, reason: 'session' } : tryStartGen(key, gen, { singleSession: true, ...limits });
   if (!slot.ok) {
     if (res) {
       res.writeHead(409, { 'Content-Type': 'application/json' });
@@ -80,6 +83,7 @@ export function openCodexGen(req, res, ctx, { sessionId, projectId, userText, ac
     writeSseHeaders(res);
     genSubscribe(gen, res);
   }
+  cancelIdleCompact(ctx, sessionId);
   const hb = startMultiHeartbeat(gen.subscribers);
   let announced = false;
   const announce = () => { if (!announced && gen.sessionId) { announced = true; publishRun(ctx, gen); } };
@@ -88,13 +92,15 @@ export function openCodexGen(req, res, ctx, { sessionId, projectId, userText, ac
     key,
     gen,
     // phoneSayTap：这一轮动过手机时把 Codex 说的话推到那台手机上，轮末放租约（核心 runtime/phone-say.mjs）
-    send: (obj) => { genEmit(gen, obj); if (obj?.type === 'session') announce(); phoneSayTap(ctx?.key || 'admin', gen.sessionId, obj); },
+    send: (obj) => { gen.recovery?.event(obj); genEmit(gen, obj); if (obj?.type === 'session') announce(); phoneSayTap(ctx?.key || 'admin', gen.sessionId, obj); },
     close: () => {
+      gen.recovery?.close();
       clearInterval(hb);
       genFinish(gen);
       settle();
       publishRun(ctx, gen);
       try { noticeCodexEnd(ctx, gen); } catch (e) { console.log('[codex] 收尾通知没发出去：', e?.message || e); }
+      try { scheduleIdleCompact(ctx, gen); } catch (e) { console.warn('[codex] 空闲压缩未安排', e?.message || e); }
       setTimeout(() => { clearCurrentGenIfMatches(key, gen); }, KEEP_DONE_MS).unref?.();
     },
   };

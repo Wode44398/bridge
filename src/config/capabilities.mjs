@@ -9,6 +9,7 @@
 // HERE — everything else just imports.
 
 export const CAPABILITIES = {
+  uploadReplay: true, // 同一附件 id 的 at 分段可原位重放，末段保存落盘回执
   claude: {
     models: [
       // Fable 5.2（2026-11-09，SDK 0.3.321 / 内核 2.1.321 首次收录，CLI fable 别名与 latest_per_family.fable 同日切到它）。

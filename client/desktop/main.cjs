@@ -1132,8 +1132,7 @@ function machineId() {
   return machineIdMemo;
 }
 
-const deviceEncrypt = (text) => { const { safeStorage } = require('electron'); return safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(text) : Buffer.from(text, 'utf8'); };
-const deviceDecrypt = (buf) => { const { safeStorage } = require('electron'); return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(buf) : buf.toString('utf8'); };
+const { encrypt: deviceEncrypt, decrypt: deviceDecrypt } = serverLink.deviceCodec(require('electron').safeStorage);
 
 // 按服务器 origin 记住解出来的设备记录：device.json 只有本进程在写（登记 / 吊销后忘掉），写的地方当场作废。
 // 以前每次调用都现读盘 + safeStorage 解密，而它在热路径上——preload 的同步 connection:sync、设备通道的每次状态广播（R2/T4）。
@@ -1230,7 +1229,9 @@ async function ensureDeviceRegistered(opts = {}) {
     if (!res.ok) { log('[device] 登记被拒：HTTP ' + res.status); return null; }
     const j = await res.json().catch(() => null);
     if (!j || !j.token || !j.device?.id) return null;
-    serverLink.writeDevice(CLIENT_HOME, origin, { deviceId: j.device.id, owner: me.owner, name: j.device.name, token: j.token }, deviceEncrypt);
+    const saved = serverLink.writeDevice(CLIENT_HOME, origin, { deviceId: j.device.id, owner: me.owner, name: j.device.name, token: j.token }, deviceEncrypt,
+      () => log('[device] 无法更新设备凭据文件，请检查配置目录写入权限'));
+    if (!saved) log('[device] 新设备凭据仅在本次运行期间有效');
     forgetDeviceLink();
     log(`[device] 已登记为 ${j.device.name}（${j.device.id}，归 ${me.owner}）`);
     deviceAgent?.restart();
@@ -7712,6 +7713,8 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     registerIpc();
     reconcileInstall();
+    try { serverLink.migrateDevices(CLIENT_HOME, deviceEncrypt); }
+    catch { log('[device] 设备凭据迁移未完成，请检查配置目录写入权限'); }
     ensureToastIdentity();   // Windows toast 的发送者身份，必须在建窗/发通知之前钉好
     createDevice();          // 这台电脑当设备：登记与设备通道等服务端连上后再开（startBridge）
     if (!SMOKE_MODE) void startWebBridge();   // Web Bridge 扩展随时能连进来（agent 列浏览器时现查）

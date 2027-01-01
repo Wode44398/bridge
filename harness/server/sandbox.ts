@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { insideGrantedSkillDir, isExtensionRegistryPath } from "./extensions.ts";
 import { sessionsDir } from "./store.ts";
 import { customProvidersDir } from "./paths.ts";
-import { accessLock, insideDeniedRoot, tenantMode } from "./tenant.ts";
+import { accessLock, insideDeniedRoot, tenantMode, tenantRoot } from "./tenant.ts";
 
 // Credential stores recognised by NAME: never readable or writable wherever they
 // live, even if a permission rule says "allow" — the sandbox only tightens.
@@ -407,6 +407,20 @@ export class Sandbox {
       if (verdict) throw new SandboxError(`${verdict}: ${p}${via}`);
       if (opts.forWrite && PROTECTED_WRITE_RE.test(abs)) throw new SandboxError(`Refusing to write inside a protected path: ${p}${via}`);
       return;
+    }
+    // 租户的服务端状态由专用接口维护。已授予的工作区记忆目录仍走上面的独立规则。
+    const tenant = opts.forWrite && tenantRoot();
+    if (tenant) {
+      const stateRoot = fold(path.join(tenant, ".bridge"));
+      if (isInside(stateRoot, fold(abs))) {
+        const segments = path.relative(stateRoot, fold(abs)).split(path.sep);
+        // 临时会话的工作目录、项目记忆、知识文档也在这棵树下，不能整棵设成只读。
+        const [area, item] = segments;
+        const managed = segments.length === 1 || area === "collab-memory"
+          || (area === "dimensio" && (segments.length === 2 || item === "sessions" || item === "custom-providers"))
+          || (area === "claude" && (segments.length === 2 || (item === "projects" && /\.jsonl(\.|$)/.test(abs))));
+        if (managed) throw new SandboxError(`Refusing to modify Bridge managed data: ${p}${via}`);
+      }
     }
     const rel = path.relative(root, abs);
     const outside =

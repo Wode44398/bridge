@@ -11,6 +11,7 @@
   import { codex, send, continueTurn, isAdmin, errText } from '../../lib/codex/store.svelte.js';
   import { codexApi } from '../../lib/codex/api.js';
   import { accLabel, whoseLabel } from '../../lib/codex/settings-logic.js';
+  import { codexPrefs } from '../../lib/codex/prefs.svelte.js';
   import { turnSummary } from '../../lib/codex/turns.js';
   import { splitPath, bar5 } from '../../lib/codex/thread/diff.js';
   import { fmtUntil, pickAccount, firstLine, isMultiline, fmtSize, inlinePaths, answerShows, pathKey } from '../../lib/codex/thread/words.js';
@@ -75,7 +76,7 @@
   /* ---------------- 改动卡 ---------------- */
 
   const MAX_FILES = 8;
-  const sum = $derived(turn.live ? null : turnSummary(turn));
+  const sum = $derived(turn.live || !codexPrefs.showEditedFiles ? null : turnSummary(turn));
   const files = $derived(sum?.files?.filter((f) => f.a || f.d) || []);
   const review = () => openCodexDock('review');
 

@@ -1,7 +1,7 @@
 // 每个号的模型目录（model/list 按号不同：免费号只见几个、未登录的 home 见内置的一组）。
 // 进程起来后拉一次、30 分钟刷新；不为拉目录去启动停着的进程（停着就回上次的）。
 // 发送时按所选号的目录夹紧：模型不在目录里换成那个号的默认模型，effort 不在 supportedReasoningEfforts 里换成模型默认的，
-// Fast（priority）只在模型的 serviceTiers 里有它时才给。目录还没拿到时退回 capabilities.mjs 的静态表。
+// 速度只按实际运行账号的 serviceTiers 往下就近。目录还没拿到时退回 capabilities.mjs 的静态表。
 
 import {
   CODEX_MODELS, CODEX_MODEL_DEFAULT, CODEX_EFFORT_DEFAULT, codexEffortAllowed, codexServiceTierAllowed,
@@ -10,6 +10,7 @@ import { listAppServers } from '../runtime/instances.mjs';
 import { setModelSupport } from '../pool/router.mjs';
 import { learnEfforts } from '../runtime/efforts.mjs';
 import { attachUltraBases } from './ultra.mjs';
+import { SPEEDS, effectiveSpeed, poolSpeeds, serviceTierOf } from './speed.mjs';
 
 const TTL_MS = 30 * 60_000;
 const cache = new Map();     // accountId -> { models, at }
@@ -18,7 +19,7 @@ const listeners = new Set();
 
 /** 某个号的目录变了（第一次拉到，或型号有增减）：fn(accountId)。界面据此重拉选择器。 */
 export function onCatalogChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
-const sig = (list) => JSON.stringify((list || []).map(m => [m.id, m.ultraBase, m.supportedReasoningEfforts.map(e => e.effort)]));
+const sig = (list) => JSON.stringify((list || []).map(m => [m.id, m.ultraBase, m.supportedReasoningEfforts.map(e => e.effort), poolSpeeds(m.serviceTiers)]));
 
 export function normalizeModel(m) {
   if (!m || typeof m !== 'object' || !m.model) return null;
@@ -39,6 +40,20 @@ export function normalizeModel(m) {
 }
 
 export function cachedModels(accountId) { return cache.get(accountId)?.models || null; }
+export function catalogOutdated(id, now = Date.now()) {
+  const hit = cache.get(id);
+  return !hit?.models.length || now - hit.at >= TTL_MS;
+}
+
+// 只合并有资格接手的账号在同一型号上明确给出的速度，不能把某个账号的整份目录当成全池能力。
+export function combinedTiers(model, ids, lookup = cachedModels) {
+  const tiers = new Map();
+  for (const id of ids) {
+    const row = lookup(id)?.find(m => m.model === model || m.id === model);
+    for (const t of row?.serviceTiers || []) tiers.set(t.id, t);
+  }
+  return [...tiers.values()];
+}
 
 /** 某个号的模型目录。force：忽略缓存。进程没在跑就回缓存（可能为 null）。 */
 export async function modelsFor(accountId, { force = false } = {}) {
@@ -90,11 +105,20 @@ export function mergedModels(ctx = null) {
   return seen.size ? [...seen.values()] : null;
 }
 
-export function supports(accountId, model) {
+function catalogSupport(accountId, model, speed = null) {
   const list = cachedModels(accountId);
-  return !list || list.some((m) => m.model === model || m.id === model);
+  if (!list?.length) return null;
+  return list.some(m => (m.model === model || m.id === model)
+    && (!speed || poolSpeeds(m.serviceTiers).includes(speed)));
 }
-setModelSupport(supports);
+export const supports = (id, model) => catalogSupport(id, model) !== false;
+setModelSupport(catalogSupport);
+
+export function staticSpeeds(model) {
+  return SPEEDS.filter(speed => codexServiceTierAllowed(model, serviceTierOf(speed)));
+}
+
+const tierFor = (want, speeds) => serviceTierOf(effectiveSpeed(want, speeds));
 
 /**
  * 夹紧这一轮的模型 / 强度 / 服务档。
@@ -106,20 +130,20 @@ export function clampTurn(accountId, { model, effort, serviceTier }) {
     // 目录还没拉到：兜底表认得的照表夹紧；不认得但像 Codex 型号名的（兜底表之后出的新模型）原样交给 Codex，
     // 强度也原样给——换成兜底表里的旧型号反而是悄悄换模型
     if (!CODEX_MODELS.has(model) && /^gpt-[a-z0-9][\w.-]{0,80}$/i.test(String(model || ''))) {
-      return { model, effort: effort || CODEX_EFFORT_DEFAULT, serviceTier: serviceTier === 'priority' ? serviceTier : null, source: 'static' };
+      return { model, effort: effort || CODEX_EFFORT_DEFAULT, serviceTier: tierFor(serviceTier, ['fast']), source: 'static' };
     }
     const m = CODEX_MODELS.has(model) ? model : CODEX_MODEL_DEFAULT;
     return {
       model: m,
       effort: codexEffortAllowed(m, effort) ? effort : CODEX_EFFORT_DEFAULT,
-      serviceTier: codexServiceTierAllowed(m, serviceTier) ? serviceTier : null,
+      serviceTier: tierFor(serviceTier, staticSpeeds(m)),
       source: 'static',
     };
   }
   const pick = list.find((x) => x.model === model || x.id === model) || list.find((x) => x.isDefault) || list[0];
   const efforts = pick.supportedReasoningEfforts.map((e) => e.effort);
   const eff = efforts.includes(effort) ? effort : (pick.defaultReasoningEffort || efforts[0] || null);
-  const tier = serviceTier && pick.serviceTiers.some((t) => t.id === serviceTier) ? serviceTier : null;
+  const tier = tierFor(serviceTier, poolSpeeds(pick.serviceTiers));
   return { model: pick.model, effort: eff, serviceTier: tier, source: 'catalog' };
 }
 

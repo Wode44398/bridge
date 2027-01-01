@@ -61,7 +61,7 @@ export function registerMemberSkillRoutes(router, { identify }) {
     if (!user) return;
     try {
       if ((url.searchParams.get('type') || 'skill') !== 'skill') throw Object.assign(new Error('只能添加技能'), { status: 400 });
-      const name = decodeURIComponent(url.searchParams.get('name') || 'upload.zip');
+      const name = url.searchParams.get('name') || 'upload.zip';
       const buf = await readRawBuffer(req, MAX_UPLOAD);
       if (!buf.length) throw Object.assign(new Error('空文件'), { status: 400 });
       const item = await installMemberSkill(user, name, buf, {

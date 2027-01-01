@@ -41,8 +41,9 @@
   // 首页发出第一句后、服务端给出线程 id 之前，新线程那份里已经有这一轮：这时就该是线程视图了
   const home = $derived(!codex.sessionId && !thread.turns.length);
   const theme = $derived(ui.theme === 'light' ? 'light' : 'dark');
-  // 手机宽度（容器查询 ≤640 那一档）抽屉化；工作区以侧列摆的门槛与其它分页一致
+  // 折叠屏还要看屏幕比例，抽屉的 CSS 和所有开关统一跟随同一个判断。
   const wide = $derived(layout.side);
+  $effect(() => { if (wide) codex.drawer = false; });
   let wco = $state(false);
   let pickOpen = $state(false);
   let rootEl = $state(null);
@@ -196,7 +197,7 @@
 <svelte:window onkeydown={onKey} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="cx-host" class:light={theme === 'light'} class:dnd-on={drag.overKey === 'chat:codex'}
+<div class="cx-host" class:light={theme === 'light'} class:cx-compact={!wide} class:dnd-on={drag.overKey === 'chat:codex'}
   use:dropZone={codexDrop} ondragover={onWsDragOver} ondrop={onWsDrop}>
   <div class="cx" bind:this={rootEl}
     style:--side-open-w={sideWidth + 'px'}
@@ -206,14 +207,14 @@
     data-dock={codexDock.open && wide ? 'open' : 'closed'}
     data-view={codex.view}
     data-home={home ? '1' : '0'}
-    data-drawer={codex.drawer ? 'open' : 'closed'}
+    data-drawer={drawerOn ? 'open' : 'closed'}
     data-attn={attn ? '1' : '0'}
     data-admin={me.kind === 'admin' ? '1' : '0'}>
     <TitleBar />
     <Rail />
     <div class="cx-sheet">
       <Sidebar onAddProject={addProject} />
-      <main class="cx-main">
+      <main class="cx-main" inert={drawerOn}>
         <TopBar />
         <div class="cx-body">
           <div class="cx-scroll" use:touchGuard>

@@ -1,27 +1,18 @@
 // 从 bridge 工作空间拖一份文件到 Codex 页上：先备成 uploads 素材，再挂进输入栏的待发附件。
 // 手指（全域拖拽 dropZone）与鼠标（HTML5 拖拽）两条路都收在 dropWsFiles 里。
 
-import { api } from '../../api.js';
-import { kindOf } from '../../preview.svelte.js';
 import { dropToast } from '../../dragdrop.svelte.js';
 import { WS_FILE, dtHasWsFiles, wsDescriptorFrom } from '../../fileDrag.js';
 import { t } from '../../i18n.js';
-import { addAttachments } from '../composer/atts.svelte.js';
+import { addWsFiles } from '../composer/atts.svelte.js';
 import {
   refOfPayload, canQuoteRef, quoteRef, mouseRefOver, mouseRefDrop, endAnyMouseDrag, endCxMouseDrag,
   isCxProjRef, dtHasCxProj, rawCxProjDrag, canRefCxFolder, refCxFolder,
 } from '../chrome/sideDnd.svelte.js';
 
 export async function dropWsFiles(rels, ws = '') {
-  const out = [];
-  for (const rel of rels) {
-    try {
-      const d = await api.fileToUpload(rel, true, ws);
-      out.push({ name: d.name, path: d.path, size: 0, mime: '', kind: kindOf(d.name) });
-    } catch {}
-  }
-  if (out.length) addAttachments(out);
-  dropToast(out.length ? t('已添加到 Codex 输入框') : t('准备失败'));
+  const n = await addWsFiles(rels, ws);
+  dropToast(n ? t('已添加到 Codex 输入框') : t('准备失败'));
 }
 
 // 手指：工作空间文件 = 挂进输入栏；侧栏线程 / 任何一家的会话 = 引用进当前线程（松在侧栏另一条线程上的由那一行接）；

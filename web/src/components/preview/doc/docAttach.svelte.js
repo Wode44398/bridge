@@ -38,7 +38,8 @@ export function createDocAttach(P) {
       const ws = st.ws ? '&ws=' + encodeURIComponent(st.ws) : '';
       for (let off = 0; ; off += CHUNK) {
         const last = off + CHUNK >= file.size ? 1 : 0;
-        const r = await api.post(`/api/files/upload?path=${encodeURIComponent(folder)}&id=${id}&last=${last}&mk=1&name=${encodeURIComponent(name)}${ws}`, file.slice(off, off + CHUNK));
+        // at / size：断线重放不写重、总长不对不落盘（见服务端 runtime/append-part.mjs）
+        const r = await api.post(`/api/files/upload?path=${encodeURIComponent(folder)}&id=${id}&last=${last}&at=${off}${last ? `&size=${file.size}` : ''}&mk=1&name=${encodeURIComponent(name)}${ws}`, file.slice(off, off + CHUNK));
         if (last) { finalName = r?.name || name; break; }
       }
     }

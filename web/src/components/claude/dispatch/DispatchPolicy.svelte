@@ -209,7 +209,7 @@
   function resetFloors() { if (!canEditBody) return; dragging = false; for (const k of TIER_KEYS) draft.floors[k] = null; }
   function setOverride(key, ov) {
     if (!canEditBody || !TIER_KEYS.includes(key)) return;
-    draft.overrides[key] = ov && ov.model ? { model: ov.model, effort: ov.effort || '' } : null;
+    draft.overrides[key] = ov && ov.model ? { model: ov.model, effort: ov.effort || '', ...(ov.speed ? { speed: ov.speed } : {}), ...(ov.ultra ? { ultra: true } : {}) } : null;
   }
 
   // —— 保存 / 放弃 ——
@@ -541,7 +541,7 @@
               </span>
             {/if}
           </div>
-          <TierTable {shell} {tiers} {candidates} {unrated} {primary} canEdit={canEditBody} {allowTP} pending={!pvFresh}
+          <TierTable {shell} {tiers} options={pvAny?.options || []} {candidates} {unrated} {primary} canEdit={canEditBody} {allowTP} pending={!pvFresh}
             store={S} {follow} overrideName={claudeDispatch.modelName} emptyText={noPreview}
             onoverride={setOverride} onModal={(v) => { modals.tier = v; }} />
         </section>

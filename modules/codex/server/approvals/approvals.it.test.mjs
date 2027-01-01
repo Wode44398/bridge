@@ -181,12 +181,14 @@ test('权限审批：本会话允许回 scope:session，原样还回申请的权
 }));
 
 function userInputCall(body, callId) {
-  const tool = toolDefinition(body, 'request_user_input');
+  // 新版 Codex 把同步提问放在 message_user 命名空间；模拟器必须沿用本轮的实际声明。
+  const group = body.tools?.find(t => t.type === 'namespace' && t.tools?.some(x => x.name === 'request_user_input'));
+  const tool = toolDefinition(group || body, 'request_user_input');
   if (!tool) return mockText('没有 request_user_input 工具');
   const props = tool.parameters?.properties?.questions?.items?.properties || {};
   const question = { id: 'pick', header: '方案', question: '用哪种方案？', options: [{ label: 'A', description: '方案 A' }, { label: 'B', description: '方案 B' }] };
   for (const key of Object.keys(question)) if (!(key in props)) delete question[key];
-  return mockFunctionCall('request_user_input', { questions: [question] }, callId);
+  return mockFunctionCall('request_user_input', { questions: [question] }, callId, { namespace: group?.name });
 }
 
 test('提问：Plan 模式往返（选项 + 另写）；home 开了特性开关后默认模式也能问', { skip, timeout: TIMEOUT }, () => withHarness({

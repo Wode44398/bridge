@@ -95,7 +95,7 @@ export function buildHubCatalog(services, official = officialModels()) {
       e.visibility = 'list';
       e.priority = priority++;
       e.upgrade = null;
-      // 速度档不走 Codex 自己的 service_tier（App Server 只认 priority / default，没有 Ultrafast）：
+      // 模型中心的速度档由网关处理，不继承模板账号的 service_tier：
       // 一律清空，选了速度档就换用下面登记的「…@fast / …@ultrafast」别名（见 models/speed.mjs）
       e.service_tiers = [];
       e.additional_speed_tiers = [];

@@ -7,6 +7,8 @@ export const NEW = 'new';
 
 export const codex = $state({
   booted: false,
+  recoveries: {},          // 仅等待恢复的线程，不占运行名额
+  pendingSessions: {},     // 只存待处理会话号，子线程的审批可能比主轮更晚到达
   // —— 列表 ——
   projects: [],            // [{ id, name, path }]
   sessions: [],            // [{ id, title, mtime, projectId, projectName, accountId, parentId, archived }]
@@ -17,7 +19,7 @@ export const codex = $state({
   projectId: '',           // 新线程落在哪个项目（首页那句话里的项目名、托盘第一颗）
   threads: {},             // id -> 线程（见 blankThread）
   unread: {},              // id -> 'done' | 'error'：在后台跑完、还没看
-  liveRuns: {},            // id -> { startedAt, userText }：总线报的在跑（别的设备发起的也在这里）
+  liveRuns: {},            // id -> { startedAt, lastMessageAt, userText }：总线报的在跑（别的设备发起的也在这里）
   // —— 输入栏 ——
   model: '',
   effort: '',
@@ -91,7 +93,7 @@ export const lastTurn = (thread) => (thread?.turns?.length ? thread.turns[thread
 export function leadOf(id) {
   const th = codex.threads[id];
   const t = lastTurn(th);
-  if (th?.ask) return 'ask';
+  if (th?.ask || codex.pendingSessions[id] === true) return 'ask';
   if (t?.live) return t.status === 'ask' ? 'ask' : t.status === 'write' ? 'write' : t.status === 'exec' ? 'exec' : 'think';
   if (codex.liveRuns[id]) return 'think';
   const u = codex.unread[id];
@@ -106,4 +108,17 @@ export function projectOf(id) {
 
 export function sessionMeta(id) {
   return codex.sessions.find((s) => s.id === id) || null;
+}
+
+// 历史要等一轮结束才更新。侧栏在开跑和插话时就前移，收尾到列表刷新之间也保留位置。
+export function noteActivity(session, at, local = false) {
+  if (!session) return false;
+  if (at) {
+    // 发送时先用设备时间，收到服务端确认后允许纠正快钟，但不能盖过已保存的更新一轮。
+    const base = session.beforeSend ?? session.mtime ?? 0;
+    if (local) session.beforeSend = base;
+    else delete session.beforeSend;
+    session.mtime = Math.max(base, at);
+  }
+  return true;
 }

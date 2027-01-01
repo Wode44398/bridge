@@ -1,39 +1,65 @@
 <script>
-  // 这一轮派出（或接着用）的子智能体：摆在工作记录之后，记录收起后仍看得见。点一行打开它的转录。
-  import { getContext } from 'svelte';
-  import { t } from '../../../lib/i18n.js';
-  import { openCodexAgents } from '../../../lib/dock.svelte.js';
+  import { getContext, untrack } from 'svelte';
+  import { openCodexAgents, pushCodexAgent } from '../../../lib/dock.svelte.js';
   import { rosterOf } from '../../../lib/codex/agents/roster.svelte.js';
-  import { agentActive, agentsOfTurn } from '../../../lib/codex/agents/view.js';
+  import { agentsOfTurn } from '../../../lib/codex/agents/view.js';
+  import { asWorkflow, bindAgents, measuredRate, statusLabel, tally } from '../../../lib/codex/agents/workflow.js';
+  import { codexPrefs } from '../../../lib/codex/prefs.svelte.js';
   import { OPEN_AGENT } from './context.js';
-  import AgentLine from './AgentLine.svelte';
+  import WorkflowCard from '../../claude/WorkflowCard.svelte';
+  import AgentAction from './AgentAction.svelte';
+  import './workflow.css';
 
-  // base = 这份记录是谁的
   let { turn, sid = '', base = '/root' } = $props();
-
-  const MAX = 5;
-  const open = getContext(OPEN_AGENT) || openCodexAgents;
-  const list = $derived.by(() => {
-    const roster = new Map(rosterOf(sid).list.map((a) => [a.id, a]));
-    return agentsOfTurn(turn, base).map((a) => roster.get(a.id) || a);
+  const nested = getContext(OPEN_AGENT);
+  const refs = $derived(agentsOfTurn(turn, base));
+  const roster = $derived(rosterOf(sid));
+  const list = $derived(bindAgents(refs, roster.index));
+  const counts = $derived(tally(list));
+  const key = $derived('cx-' + sid + '-' + (turn.id || turn.key));
+  let series = $state([]);
+  let last = 0;
+  $effect(() => {
+    const at = roster.at;
+    if (!codexPrefs.tokenSpeed || !at || at === last) return;
+    const value = measuredRate(list);
+    last = at;
+    series = value === null ? [] : [...untrack(() => series).slice(-12), value];
   });
-  // 放不下时在进行的先摆，其余收进「查看全部」
-  const shown = $derived(list.length <= MAX ? list : [...list.filter(agentActive), ...list.filter((a) => !agentActive(a))].slice(0, MAX - 1));
+  const rate = $derived(codexPrefs.tokenSpeed && series.length ? { tps: series.at(-1), series: series.slice(0, -1) } : null);
+  const tool = $derived(asWorkflow(list, key, rate));
+  const filters = $derived(['running', 'waiting', 'error', 'stopped', 'unknown'].filter(s => counts[s]));
+  function show(filter = '') {
+    const scope = { sid, key, turnId: turn.id, turnKey: turn.key, refs, filter, base };
+    if (nested) pushCodexAgent(scope);
+    else openCodexAgents('', scope);
+  }
 </script>
 
 {#if list.length}
-  <div class="changes sq agents">
-    {#each shown as a (a.id)}<AgentLine agent={a} onopen={open} />{/each}
-    {#if shown.length < list.length}
-      <button type="button" class="all" onclick={() => openCodexAgents()}>{t('查看全部 {n} 个子智能体', { n: list.length })}</button>
+  <div class="cx-workflow summary">
+    <WorkflowCard {tool} codex onOpen={() => show()} />
+    {#if filters.length}
+      <div class="quick">
+        {#each filters as state}
+          <button type="button" class:bad={state === 'error'} onclick={() => show(state)}>
+            <i class={state}></i>{statusLabel(state)} {counts[state]}
+          </button>
+        {/each}
+        <AgentAction {sid} {list} agent={list.length === 1 ? list[0] : null}/>
+      </div>
     {/if}
   </div>
 {/if}
 
 <style>
-  .agents { margin-top: 0; }
-  .agents > :global(* + *) { border-top: 1px solid var(--line1); }
-  .all { width: 100%; min-height: 36px; padding: 7px 14px 7px 38px; color: var(--fg3); font-size: 12.5px; transition: background-color var(--d-2), color var(--d-2); }
-  .all:hover { background: var(--fill1); color: var(--fg); }
-  @media (pointer: coarse), (max-width: 640px) { .all { min-height: 44px; font-size: 14px; } }
+  .summary { width: 318px; max-width: 100%; align-self: flex-start; }
+  .quick { display: flex; align-items:center; justify-content: space-between; flex-wrap: wrap; padding: 0 4px; }
+  .quick button { display: flex; align-items: center; gap: 6px; padding-inline: 7px; min-height: 34px; font-size: 13px; border-radius: 7px; color: var(--fg2); font-variant-numeric: tabular-nums; }
+  i { width: 6px; height: 6px; box-sizing: border-box; border-radius: 2px; background: var(--fg); }
+  i:not(.running, .error) { background: none; border: 1px solid var(--fg3); }
+  i.error { background: var(--del); }
+  .quick button.bad { color: var(--del); }
+  @media (hover:hover) { .quick button:hover { background: var(--fill1); } }
+  @media (pointer:coarse), (max-width:640px) { .quick button { min-height: 42px; } }
 </style>

@@ -5,6 +5,9 @@ import { foldRepeatedLines, PAGE_TEXT_LINKS_MAX, pageTextExpression } from '../c
 import { scalePng } from '../png-scale.mjs';
 import { delay, LONG_LIVED, MUTATION_KEY, pngSize, SHOT_MAX_PX } from './shared.mjs';
 
+// 本地裁缩一张整屏图的像素上限：2560×1440 @2 约半秒，再大就让 Chromium 裁
+const LOCAL_CROP_MAX_PX = 16_000_000;
+
 export class CdpPageMethods {
   // 在页面里求值，按值取回。replMode 允许顶层 await 与跨调用重复声明 let/const。
   // replMode 只 await 顶层的 `await x`：表达式本身求值为 Promise（`snap()`、`(async()=>…)()`）时，
@@ -147,6 +150,9 @@ export class CdpPageMethods {
     const cssW = m?.w > 0 ? m.w : this.viewport.width;
     const cssH = m?.h > 0 ? m.h : this.viewport.height;
     const dpr = m?.dpr > 0 ? m.dpr : (this.emu.dpr || 1);
+    // clip 从文档原点算起，不是从视口算起：不加滚动量，截的就是页面顶上那块（滚走了的部分只剩底色）
+    const sx = m?.sx || 0;
+    const sy = m?.sy || 0;
     const params = { format: 'png', captureBeyondViewport: false };
     if (opts.region) {
       const [rx, ry, rw, rh] = opts.region.map(Number);
@@ -155,15 +161,15 @@ export class CdpPageMethods {
       const w = Math.max(1, Math.min(cssW - a.x, rw * k));
       const h = Math.max(1, Math.min(cssH - a.y, rh * k));
       const s = Math.min(1, SHOT_MAX_PX / (Math.max(w, h) * dpr));   // 设备像素原样，太大才缩
-      params.clip = { x: a.x, y: a.y, width: w, height: h, scale: s };
-      const buf = await this.capture(params, Math.round(w * dpr * s));
+      params.clip = { x: a.x + sx, y: a.y + sy, width: w, height: h, scale: s };
+      const buf = await this.capture(params, Math.round(w * dpr * s), { x: a.x, y: a.y, w, h, cssW, cssH });
       return { buf, zoom: { css: [a.x, a.y, w, h].map(Math.round), ...pngSize(buf) } };
     }
     const fit = Math.min(1, SHOT_MAX_PX / Math.max(cssW, cssH));
     if (Math.abs(dpr - 1) > 0.01 || fit < 1 || this.dsfOverride > 0) {
-      params.clip = { x: 0, y: 0, width: cssW, height: cssH, scale: fit / dpr };
+      params.clip = { x: sx, y: sy, width: cssW, height: cssH, scale: fit / dpr };
     }
-    const buf = await this.capture(params, Math.round(cssW * fit));
+    const buf = await this.capture(params, Math.round(cssW * fit), { x: 0, y: 0, w: cssW, h: cssH, cssW, cssH });
     const { width: imgW, height: imgH } = pngSize(buf);
     this.frame = {
       imgW: imgW || Math.round(cssW * fit), imgH: imgH || Math.round(cssH * fit),
@@ -174,7 +180,21 @@ export class CdpPageMethods {
   }
 
 
-  async capture(params, wantW) {
+  // wantW = 出图应有的宽。view = 这块在视口里的位置 { x, y, w, h, cssW, cssH }（CSS 像素，后两个是视口宽高），超出视口的不给。
+  async capture(params, wantW, view = null) {
+    // 桌面壳（离屏渲染）：带 clip 截过一次（只截一块，或 scale≠1），页面里走显卡的 2D 画布就从画面里消失——之后的截图
+    // 和用户正看着的面板里都没有，刷新才回来。所以视口以内的一律不带 clip 截整屏，在本地裁、缩。整屏图的分辨率不够
+    // （旧壳把页面缩在小面板里渲染）、或大到在这里解码会把服务卡住几秒，才落回下面的 clip。
+    if (this.desktopBroker && params.clip && view && view.cssW * view.cssH * (this.measured?.dpr || 1) ** 2 <= LOCAL_CROP_MAX_PX) {
+      const r = await this.send('Page.captureScreenshot', { format: params.format, captureBeyondViewport: false });
+      if (!r?.data) throw new Error('captureScreenshot returned no data');
+      const full = Buffer.from(r.data, 'base64');
+      // 视口 × DPR 不是整数时图会多出不到一像素（393 × 1.5 → 590），横竖各按各的比例换算
+      const size = pngSize(full);
+      const kx = size.width / view.cssW;
+      const ky = size.height / view.cssH;
+      if (view.w * kx >= wantW - 2) return scalePng(full, wantW, view.h * wantW / view.w, { x: view.x * kx, y: view.y * ky, width: view.w * kx, height: view.h * ky });
+    }
     // 用户自己的浏览器：不让 Chromium 代缩（clip.scale≠1 会临时套设备指标覆盖，截图途中链路一断就留在页面上——
     // 页面缩在窗口左上角，只有刷新或改窗口大小才好）。按原尺寸截（scale 1 打断了也不留痕），在本地缩。
     if (this.webBridge && params.clip && Math.abs(params.clip.scale - 1) > 1e-6) {
@@ -261,12 +281,17 @@ export class CdpPageMethods {
       const dpr = box.dpr > 0 ? box.dpr : 1;
       const scale = Math.min(1, SHOT_MAX_PX / (Math.max(width, height) * dpr));
       const beyond = box.top < 0 || box.left < 0 || box.top + height > box.vh || box.left + width > box.vw;
-      const r = await this.send('Page.captureScreenshot', {
-        format: 'png', captureBeyondViewport: beyond,
-        clip: { x: box.left + box.sx, y: box.top + box.sy, width, height, scale },
-      });
-      if (!r?.data) throw new Error('captureScreenshot returned no data');
-      const buf = Buffer.from(r.data, 'base64');
+      const params = { format: 'png', captureBeyondViewport: beyond, clip: { x: box.left + box.sx, y: box.top + box.sy, width, height, scale } };
+      // 桌面壳里带 clip 有副作用（见 capture），在视口里的（差不到一像素也算）走本地裁；超出视口的没有别的截法
+      const inside = box.top > -1 && box.left > -1 && box.top + height < box.vh + 1 && box.left + width < box.vw + 1;
+      let buf;
+      if (this.desktopBroker && inside) {
+        buf = await this.capture(params, Math.round(width * dpr * scale), { x: box.left, y: box.top, w: width, h: height, cssW: box.vw, cssH: box.vh });
+      } else {
+        const r = await this.send('Page.captureScreenshot', params);
+        if (!r?.data) throw new Error('captureScreenshot returned no data');
+        buf = Buffer.from(r.data, 'base64');
+      }
       return { buf, element: { css: [box.left, box.top, width, height].map(Math.round), clamped: width !== box.width || height !== box.height, ...pngSize(buf) } };
     } finally {
       this.send('Runtime.releaseObjectGroup', { objectGroup: group }, 5_000).catch(() => {});

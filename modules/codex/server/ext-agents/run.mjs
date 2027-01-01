@@ -1,49 +1,22 @@
-// 外部子智能体：ChatGPT 账号的会话把活派给模型中心的型号。
-// 不走 Codex 自己的 spawn_agent：一个 app-server 进程只有一个提供方，而且 ChatGPT 账号上派给子智能体的任务说明由 OpenAI 加密，别家模型读不到。
-// 这里由 bridge 的工具收下明文任务，在模型中心那个进程里开一条线程跑完，把最后的答复交回去。
-// 权限、工作目录、计划模式跟派它的那一轮走；要批准的命令弹在派它的对话里；那一轮不管怎么结束，它都跟着停：没人看得到、停得了的不能留着跑。
+// 在独立线程中执行，不改父线程的速度或推理强度。模型中心和官方账号共用生命周期、权限与审批。
+export { NOT_FOR_AGENTS, pickModel, whyNoExternal } from './route.mjs';
+import { workerRoute } from './route.mjs';
+import { withSlot } from './scheduler.mjs';
+import { AGENTS_GROUP } from '../tools/groups/agents.mjs';
 import { genEmit } from '@bridge/core/runtime/gen.mjs';
-import { fitEffort } from '@bridge/core/collab/models.mjs';
 import { codexSearchPolicy } from '@bridge/core/runtime/model-hub/search/index.mjs';
-import { agentPolicy } from '@bridge/core/runtime/dispatch-agents.mjs';
 import * as approvals from '../approvals/index.mjs';
 import { behaviorThreadParams, reasoningSummaryOf } from '../settings.mjs';
 import { memoryConfig } from '../settings/host-memory.mjs';
 import { compactLimitFor } from '../compact.mjs';
 import { codexMemoryRoots, codexMemorySection } from '../collab-memory.mjs';
-import { codexEfforts } from '../hub/catalog.mjs';
-import { hubCatalog, hubEffort, hubRoute, hubTurnModel, resolveHubModel } from '../hub/provider.mjs';
 import { touch } from '../pool/hosts.mjs';
 import { callHandler, namespaceSpec } from '../tools/hub.mjs';
 import { SEARCH_GROUP } from '../tools/groups/basic.mjs';
 import { PROJECTLESS } from '../projectless.mjs';
-import { agentEnded, agentPath, agentStarted, extAgent, extAgentsOf } from './ledger.mjs';
+import { agentEnded, agentPath, agentStarted, extAgent, extAgentsOf, noteAgentTurn } from './ledger.mjs';
 
-// 这两档不给子智能体：Ultra 会自己再往下派，Persistent 会一直跑
-export const NOT_FOR_AGENTS = new Set(['ultra', 'persistent']);
 const SEARCH_NS = 'bridge_search';
-
-/** 此刻不能派的原因（给模型看）；能派回 ''。 */
-export function whyNoExternal(ctx) {
-  const p = agentPolicy(ctx, 'codex');
-  return p.subagent && p.pool === 'hub' ? '' : '用户没有允许派模型中心的型号（设置 › Codex › 子智能体调用策略 › 可用模型）。改用 spawn_agent。';
-}
-
-const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
-/** 型号名 → 「<服务>/<型号>」。也认型号本名和显示名，指得出唯一一个才算。 */
-export function pickModel(ctx, want) {
-  if (resolveHubModel(want, ctx)) return String(want);
-  const all = hubCatalog(ctx).flatMap((s) => s.models.map((m) => ({ ...m, service: s.name })));
-  const hits = all.filter((m) => same(m.model, want) || same(m.label, want));
-  if (hits.length === 1) return hits[0].id;
-  const list = (hits.length ? hits : all).slice(0, 60).map((m) => `${m.id}（${m.label} · ${m.service}）`).join('\n');
-  throw new Error(!all.length ? '模型中心里没有给 Codex 用的模型。' : `${hits.length ? `有 ${hits.length} 个型号叫「${want}」` : `模型中心里没有「${want}」`}，model 要写下面左边的完整写法：\n${list}`);
-}
-
-function pickEffort(spec, want) {
-  const levels = codexEfforts(spec?.efforts).filter((e) => !NOT_FOR_AGENTS.has(e));
-  return (levels.length && want && fitEffort(want, levels)) || hubEffort(spec, NOT_FOR_AGENTS.has(want) ? '' : want, 'medium');
-}
 
 // 取了名、线程还没开出来的：并行派的几个不能撞名
 const naming = new Set();
@@ -62,9 +35,10 @@ const BRIEF = (name) => `你是主智能体派出的子智能体「${name}」。
 const PLANNING = '主对话正处于计划模式：只调查和分析，不改任何文件，不执行会改变状态的操作。';
 const PLANNED = '计划模式已结束，先前「只调查、不改文件」的限制取消，按收到的任务执行。';
 
-async function threadOf(ctx, { cwd, name, turnModel, home, projectless }) {
-  const b = behaviorThreadParams(), sp = codexSearchPolicy({ viaHub: true, callerKind: ctx.kind });
+async function threadOf(ctx, { cwd, name, turnModel, home, projectless, viaHub, ultra }) {
+  const b = behaviorThreadParams(), sp = codexSearchPolicy({ viaHub, callerKind: ctx.kind });
   const search = sp.active && sp.mode === 'dynamic' ? await namespaceSpec(SEARCH_GROUP, ctx, cwd) : null;
+  const tools = [search, ultra && await namespaceSpec(AGENTS_GROUP, ctx, cwd)].filter(Boolean);
   const limit = compactLimitFor(b.compactFrac, turnModel, { home });
   const instructions = [
     BRIEF(name),
@@ -74,12 +48,12 @@ async function threadOf(ctx, { cwd, name, turnModel, home, projectless }) {
   ].filter(Boolean).join('\n\n');
   return { params: {
     developerInstructions: instructions,
-    ...(search ? { dynamicTools: [search] } : {}),
+    ...(tools.length ? { dynamicTools: tools } : {}),
     config: {
       ...b.config, ...memoryConfig({ generate: false, allowTools: true }),
       ...(search ? { web_search: 'disabled' } : {}), ...(limit ? { model_auto_compact_token_limit: limit } : {}),
       suppress_unstable_features_warning: true,
-      agents: { enabled: false },   // 不再往下派：名册与停止都只管这一层
+      agents: { enabled: false },   // Ultra 仅开放共享预算的 Bridge 工具，不再另开一组原生名额
       features: { ...approvals.homeFeatures({ userInputInDefaultMode: false }), memories: false },
     },
   } };
@@ -94,54 +68,80 @@ const RESULT_MAX = 100_000;
  * @param {{ callId?: string, signals?: (AbortSignal|null)[] }} o  callId = 这次工具调用的条目号，对话里那一行的 id；signals = 用户停止之外还要跟着停的
  * @returns {Promise<{ text: string, isError: boolean }>} 第一行是「agent_id=…」，主线程接着用同一个时填它
  */
-export async function runExtAgent(ctx, gen, args, { callId = '', signals = [] } = {}) {
+const claimed = new Set();
+export async function runExtAgent(ctx, caller, args, { callId = '', signals = [], index = null } = {}) {
+  if (ctx.kind !== 'admin' || !caller?.sessionId || caller.done) throw new Error('子任务需要正在执行的管理员会话。');
+  const gen = caller.workerParent || caller;
+  const signal = AbortSignal.any([caller.abort.signal, gen.abort.signal, ...signals.filter(Boolean)]);
+  const claim = args.agent_id;
+  if (claim && claimed.has(claim)) throw new Error('该子任务已在执行。');
+  if (claim) claimed.add(claim);
+  try {
+    return await withSlot(ctx, gen, signal, throttle => execute(ctx, gen, args, {
+      callId: caller.workerCallId || callId, signal, index, throttle, nested: caller !== gen,
+    }), caller !== gen);
+  } finally { if (claim) claimed.delete(claim); }
+}
+
+async function execute(ctx, gen, args, { callId, signal, index, throttle, nested }) {
   const message = String(args.message || '').trim();
   if (!message) throw new Error('message 不能为空');
   const old = args.agent_id ? extAgent(ctx, args.agent_id) : null;
   if (args.agent_id && old?.parent !== gen.sessionId) throw new Error('这个对话没有派过这个子智能体，去掉 agent_id 另派一个。');
   if (old?.status === 'running') throw new Error('这个子智能体还在跑，等它答完再发。');
-  if (!old && !args.model) throw new Error('要写 model。');
-
-  const model = args.model ? pickModel(ctx, args.model) : old.model;
-  const effort = pickEffort(resolveHubModel(model, ctx)?.spec, args.reasoning_effort || old?.effort);
-  const route = hubRoute(ctx, { model }), { server } = route;
-  const { turnModel } = hubTurnModel(ctx, model, null, effort);
+  if (nested && old) throw new Error('下级任务只能启动新任务。');
+  const { route, model, effort, turnModel, speed, requested, accountId, ultra } = await workerRoute(ctx, gen, args, old, nested);
+  const { server } = route;
+  signal.throwIfAborted();
   const name = old?.name || nameFor(ctx, gen.sessionId, args.task_name);
   const slot = gen.sessionId + '/' + name, projectless = gen.projectId === PROJECTLESS;
   const plan = gen.planMode ? PLANNING : old?.planned ? PLANNED : '';
-  const stop = AbortSignal.any([gen.abort.signal, ...signals.filter(Boolean)]);
+  const controller = new AbortController();
+  const stop = AbortSignal.any([controller.signal, signal]);
   const send = (ev) => genEmit(gen, ev);
-  const approve = approvals.approvalHandler(ctx, { getGen: () => gen, send: (ev) => send(ev?.type === 'perm_request' ? { ...ev, agent: name } : ev), signal: stop });
-  // 搜索工具按「这一轮」认调用者：给它自己的一份，别的中枢工具它没有
-  const own = { agent: 'codex', sessionId: '', turnId: '', ctxKey: gen.ctxKey, cwd: gen.cwd, approvalPolicy: gen.approvalPolicy, sandbox: gen.sandbox, abort: { signal: stop }, events: [], subscribers: new Set(), done: false };
-  const searching = callHandler(ctx, () => own);
+  const approve = approvals.approvalHandler(ctx, { getGen: () => gen, send: (ev) => send(ev?.type === 'perm_request' ? { ...ev, agent: name } : ev), signal: stop, interrupt: () => controller.abort() });
+  // 子轮用自己的线程号核验调用；只开放搜索和显式启用的单层再委派。
+  const own = { workerParent: gen, workerCallId: callId, accountId: route.accountId, agent: 'codex', sessionId: '', turnId: '', ctxKey: gen.ctxKey, cwd: gen.cwd, approvalPolicy: gen.approvalPolicy, sandbox: gen.sandbox, abort: { signal: stop }, events: [], subscribers: new Set(), done: false };
+  const workerTools = callHandler(ctx, () => own);
 
   let id = '', status = 'error';
   naming.add(slot);
   try {
-    const thread = await threadOf(ctx, { cwd: gen.cwd, name, turnModel, home: route.home, projectless });
+    const thread = await threadOf(ctx, { cwd: gen.cwd, name, turnModel, home: route.home, projectless, viaHub: !accountId, ultra });
+    const context = {};
+    if (plan) context['bridge.plan'] = { kind: 'application', value: plan };
+    if (ultra || old?.ultra) context['bridge.ultra'] = { kind: 'application', value: ultra
+      ? '用户已开启独立 Ultra。可主动使用 bridge_agents.run_batch 并行处理独立子任务；本层最多再派一层，名额不足自行完成。'
+      : '已关闭独立 Ultra，不得继续派发。' };
+    stop.throwIfAborted();
     const r = await server.runTurn({
-      message, threadId: old?.id || null, model: turnModel, effort, cwd: gen.cwd, sandbox: gen.sandbox, approvalPolicy: gen.approvalPolicy,
+      message, threadId: old?.id || null, model: turnModel, effort, serviceTier: accountId ? speed : null, cwd: gen.cwd, sandbox: gen.sandbox, approvalPolicy: gen.approvalPolicy,
       thread, writableRoots: projectless ? [] : codexMemoryRoots(ctx, gen.cwd), signal: stop,
-      turn: { summary: reasoningSummaryOf(), ...(plan ? { additionalContext: { 'bridge.plan': { kind: 'application', value: plan } } } : {}) },
-      onServerRequest: [(req) => (req?.params?.namespace === SEARCH_NS ? searching(req) : undefined), approve],
+      turn: { summary: reasoningSummaryOf(), ...(Object.keys(context).length ? { additionalContext: context } : {}) },
+      onServerRequest: [(req, client) => (req?.params?.namespace === SEARCH_NS || (ultra && req?.params?.namespace === 'bridge_agents') ? workerTools(req, client) : undefined), approve],
       onSession: (tid) => {
         id = own.sessionId = tid;
-        agentStarted(tid, { owner: ctx.key, parent: gen.sessionId, name, model, effort, planned: !!gen.planMode }, callId);
+        agentStarted(tid, { owner: ctx.key, parent: gen.sessionId, name, model, effort, speed, requested, accountId, ultra: !!ultra, ultraCapable: !!(old?.ultraCapable || ultra), planned: !!gen.planMode }, callId, controller, nested ? null : index);
         naming.delete(slot);
-        send({ type: 'tool', tool: { kind: 'subagent', id: callId || tid, activity: old ? 'interacted' : 'started', agentThreadId: tid, agentPath: agentPath(name) } });
+        send({ type: 'tool', tool: { kind: 'subagent', id: index != null || nested ? callId + ':' + tid : callId || tid,
+          ...(index != null && !nested ? { batchCall: callId, batchIndex: index } : {}), activity: old ? 'interacted' : 'started', agentThreadId: tid, agentPath: agentPath(name) } });
       },
-      onTurnStarted: (turnId) => { own.turnId = turnId; },
+      onTurnStarted: (turnId) => { own.turnId = turnId; noteAgentTurn(id, controller, turnId); },
       // 名册的「正在做什么」与实时转录：bridge 自己接着的轮不进 agentLive，要另喂一份
       onNotification: (method, params) => { approve.onNotification(method, params); server.agentLive.note(method, params); },
     });
-    status = ENDS[r.status] || 'error';
+    status = controller.signal.aborted ? 'stopped' : ENDS[r.status] || 'error';
+    if (/429|rate.limit|too many requests|限流/i.test(r.errorMsg || '')) throttle();
     const text = String(r.text || '').slice(0, RESULT_MAX), bad = status !== 'done';
-    return { isError: bad, text: [`agent_id=${id} name=${name}`, bad && `没有完成：${r.errorMsg || (status === 'stopped' ? '被停止' : '未知错误')}`, text].filter(Boolean).join('\n\n') };
+    const reason = controller.signal.aborted ? '已单独停止此子智能体，收到新的续跑指令前请勿重试。' : r.errorMsg || (status === 'stopped' ? '被停止' : '未知错误');
+    return { id, name, speed, model, effort, ultra, status, isError: bad, text: [`agent_id=${id} name=${name}` + (requested !== 'standard' ? ` speed=${speed}${requested !== speed ? ' requested=' + requested : ''}` : ''), bad && `没有完成：${reason}`, text].filter(Boolean).join('\n\n') };
   } finally {
     own.done = true;
     naming.delete(slot);
-    if (id) agentEnded(id, status);
+    if (id) {
+      if (accountId && server.ready && !stop.aborted) await server.unloadIdleThread(id).catch(() => {});
+      agentEnded(id, status);
+    }
     touch(route.key);   // 长任务刚跑完别被空闲回收
   }
 }

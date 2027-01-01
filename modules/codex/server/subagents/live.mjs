@@ -39,6 +39,8 @@ function append(item, { field, part, delta }) {
 export class AgentLive {
   constructor() {
     this.threads = new Map();    // threadId -> { turnId, startedAt, items: Map<itemId, item> }
+    this.lastTurns = new Map();  // 两轮可能在同一秒开始和结束，名册只按更新时间缓存会把旧结果当成新结果
+    this.usageByThread = new Map();
     this.watchers = new Map();   // threadId -> Set<fn>
   }
 
@@ -46,10 +48,31 @@ export class AgentLive {
   note(method, params) {
     const id = params?.threadId;
     if (!id) return;
+    if ((method === 'turn/started' || method === 'turn/completed') && typeof id === 'string' && id.length <= 128
+      && typeof params.turn?.id === 'string' && params.turn.id.length <= 128) {
+      this.lastTurns.delete(id);
+      this.lastTurns.set(id, params.turn.id);
+      if (this.lastTurns.size > 8192) this.lastTurns.delete(this.lastTurns.keys().next().value);
+    }
+    if (method === 'thread/tokenUsage/updated') {
+      const { totalTokens, outputTokens } = params.tokenUsage?.total || {};
+      if (Number.isSafeInteger(totalTokens) && totalTokens >= 0) {
+        // total 是累计快照，重复通知不能累加；结束后仍要供名册和批次详情读取。
+        this.usageByThread.delete(id);
+        this.usageByThread.set(id, {
+          tokens: totalTokens,
+          ...(Number.isSafeInteger(outputTokens) && outputTokens >= 0 ? { outputTokens } : {}),
+        });
+        if (this.usageByThread.size > 8192) this.usageByThread.delete(this.usageByThread.keys().next().value);
+      }
+      return;
+    }
     const ev = this._apply(id, method, params);
     if (!ev) return;
     for (const fn of [...(this.watchers.get(id) || [])]) { try { fn(ev); } catch {} }
   }
+
+  usage(id) { return this.usageByThread.get(id); }
 
   _open(id, turnId, startedAt = Date.now()) {
     const st = { turnId: turnId || '', startedAt, items: new Map() };
@@ -132,6 +155,8 @@ export class AgentLive {
 
   /** 进程退出：在跑的全部按中断收尾。 */
   reset() {
+    this.usageByThread.clear();
+    this.lastTurns.clear();
     for (const id of [...this.threads.keys()]) {
       const ev = this._drop(id);
       for (const fn of [...(this.watchers.get(id) || [])]) { try { fn(ev); } catch {} }

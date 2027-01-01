@@ -14,7 +14,9 @@ import { notifyCrossWindowFs, onCrossWindowFs } from './files/fsBroadcast.js';
 
 const cid = (() => {
   try {
-    let v = sessionStorage.getItem('bridge-uic');
+    // 同源 opener 和复制标签页会复制 sessionStorage。只在本页刷新时续用原编号。
+    const reload = globalThis.performance?.getEntriesByType?.('navigation')?.[0]?.type === 'reload';
+    let v = reload && sessionStorage.getItem('bridge-uic');
     if (!v) { v = Math.random().toString(36).slice(2, 10) + Date.now().toString(36); sessionStorage.setItem('bridge-uic', v); }
     return v;
   } catch { return 'c' + Math.random().toString(36).slice(2, 10); }
@@ -99,9 +101,10 @@ export function onAgentGoto(fn) { gotoSubs.add(fn); return () => gotoSubs.delete
 
 // —— ② wsx 指令入站 ——
 const seen = new Set();
-export async function handleWsx(ev) {
+export async function handleWsx(ev, stillHere = () => true) {
   try {
-    if (!ev || !ev.op) return;
+    if (!ev || !ev.op || (ev.client && ev.client !== cid)) return;
+    const answer = result => api.uiAnswer(ev.id, ev.client ? { ...result, client: cid } : result).catch(() => {});
     const key = ev.id || (ev.op + ':' + (ev.rel || '') + ':' + (ev.at || ''));
     if (seen.has(key)) return;
     seen.add(key);
@@ -115,12 +118,13 @@ export async function handleWsx(ev) {
       case 'goto': {
         // rootRel：调用方已换算好的「相对文件根」（agy 的 ui_open 由服务端算，见 agentUi.openAgyTarget）；没带照旧按 ws 换算
         const rootRel = typeof ev.rootRel === 'string' ? ev.rootRel : await wsRelToRootRel(ev.rel || '', ev.ws || '');
-        if (rootRel == null) return;   // 工作空间在文件根之外：面板去不了，静默放弃
+        if (rootRel == null || !stillHere()) return;
         if (gotoSubs.size) { for (const fn of gotoSubs) { try { fn(rootRel); } catch {} } }
         else {
           // 面板没开：预置初始路径（独立文件分页下次挂载时消费），宽屏顺手拉开工作台文件视图
           // ——必须把路径当定位目标交给 dock，否则它自己那条「预置成工作空间根」的缺省会盖掉。
           const [{ ui }, dockMod] = await Promise.all([import('./state.svelte.js'), import('./dock.svelte.js')]);
+          if (!stillHere()) return;
           ui.filesPath = rootRel;
           try { if (window.innerWidth >= 1024 && ui.screen === 'claude') dockMod.openDockFiles({ rel: rootRel }); } catch {}
         }
@@ -129,17 +133,18 @@ export async function handleWsx(ev) {
       case 'preview': {
         if (!ev.rel) return;
         const { openPreview } = await import('./preview.svelte.js');
+        if (!stillHere()) return;
         openPreview({ origin: 'cloud', rel: ev.rel, ws: ev.ws || '' }, 0, { host: 'app' });
         break;
       }
       case 'capture': {
-        try { const r = await captureNow(); api.uiAnswer(ev.id, r).catch(() => {}); }
-        catch (e) { api.uiAnswer(ev.id, { error: String(e?.message || e) }).catch(() => {}); }
+        try { answer(await captureNow()); }
+        catch (e) { answer({ error: String(e?.message || e) }); }
         break;
       }
       case 'draft': {
         const d = draftProvider ? draftProvider() : null;
-        api.uiAnswer(ev.id, d || { error: '用户端当前没有打开的编辑器' }).catch(() => {});   // i18n-ignore 回传给 agent 的工具结果（AI 读，服务端拼进中文工具文案）
+        answer(d || { error: '用户端当前没有打开的编辑器' });   // i18n-ignore 回传给 agent 的工具结果（AI 读，服务端拼进中文工具文案）
         break;
       }
     }
@@ -151,7 +156,8 @@ export async function handleWsx(ev) {
 async function wsRelToRootRel(rel, ws) {
   try {
     const { dock } = await import('./dock.svelte.js');
-    let meta = dock.meta;
+    // 其他分页发起的导航也会到文件页，不能借用不同工作空间的 Claude 前缀。
+    let meta = ws && ws !== dock.ws ? null : dock.meta;
     if (!meta && (ws || dock.ws)) {
       try { meta = await api.get(`/api/claude/dock/meta?ws=${encodeURIComponent(ws || dock.ws)}`); } catch { meta = null; }
     }

@@ -206,6 +206,7 @@ export default {
   '月桥': 'Moon Bridge',
   '月尘': 'Moon Dust',
   '弦渡': 'String Crossing',
+  '走月': 'Moonwalk',
   '明暗通用': 'Light & dark',
   '随时间变化': 'Follow the time of day',
   '清晨 {dawn0} 到 {dawn1} 天慢慢亮，傍晚 {dusk0} 到 {dusk1} 慢慢暗下来；天色过半时，主页和各分页的明暗一起换。手动换一次明暗就会关掉它。':

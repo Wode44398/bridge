@@ -12,6 +12,8 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { plainOutput, toolSpawn } from '../runtime/member-box.mjs';
 import { DATA_ROOT } from '../runtime/paths.mjs';
+import { mediaGate } from './file-media/jobs.mjs';
+import { FF_INPUT_GUARD, runMediaProcess } from './file-media/tools.mjs';
 
 export const HEIF_EXT = new Set(['heic', 'heif', 'avif']);
 const SHARP_EXTRA_EXT = new Set(['gif', 'tif', 'tiff', ...HEIF_EXT]);
@@ -30,22 +32,8 @@ const WORK_ROOT = path.join(DATA_ROOT, 'thumb-cache', 'work');
 
 const TIMEOUT = { quick: 20_000, office: 60_000 };
 
-// 并发闸：超过上限的排队，先来先跑
-function gate(limit) {
-  let active = 0;
-  const queue = [];
-  return async (fn) => {
-    if (active >= limit) await new Promise((resolve) => queue.push(resolve));
-    active++;
-    try { return await fn(); }
-    finally {
-      active--;
-      queue.shift()?.();
-    }
-  };
-}
-export const quickGate = gate(3);     // ffmpeg / pdftoppm / mutool：几十到几百毫秒
-const officeGate = gate(2);           // LibreOffice：一次 5~10 秒、两三百 MB 内存
+export const quickGate = mediaGate(3);  // ffmpeg / pdftoppm / mutool：几十到几百毫秒
+const officeGate = mediaGate(2);        // LibreOffice：一次 5~10 秒、两三百 MB 内存
 
 const missingTools = new Set();
 
@@ -162,15 +150,17 @@ function cachedOfficePdf(file, stat) {
   return existsSync(pdf) ? pdf : null;
 }
 
-async function ffmpegPng(file, work, args) {
+async function ffmpegPng(file, work, args, signal) {
   const out = path.join(work, 'ff.png');
-  await quickGate(() => runTool('ffmpeg', ['-v', 'error', '-y', '-i', file, ...args, out], { file, box: { out: work } }));
+  await quickGate(() => runMediaProcess('ffmpeg', [
+    '-v', 'error', '-y', ...FF_INPUT_GUARD, '-i', file, ...args, out,
+  ], { file, out: work, signal, timeout: TIMEOUT.quick }), signal);
   if (!plainOutput(out)) throw new Error('ffmpeg no output');
   return out;
 }
 
 // 返回一张 sharp 读得了的位图路径（放在 work 里）；ext 是小写扩展名
-export async function rasterize(file, ext, work, { size = 320, stat = null } = {}) {
+export async function rasterize(file, ext, work, { size = 320, stat = null, signal } = {}) {
   if (PDF_EXT.has(ext)) return pdfFirstPage(file, work, size);
   if (OFFICE_THUMB_EXT.has(ext)) {
     const pdf = cachedOfficePdf(file, stat);
@@ -179,7 +169,7 @@ export async function rasterize(file, ext, work, { size = 320, stat = null } = {
     }
     return sofficePng(file, work);
   }
-  if (AUDIO_COVER_EXT.has(ext)) return ffmpegPng(file, work, ['-map', '0:v:0', '-frames:v', '1']);
-  if (HEIF_EXT.has(ext)) return ffmpegPng(file, work, ['-frames:v', '1']);
+  if (AUDIO_COVER_EXT.has(ext)) return ffmpegPng(file, work, ['-map', '0:v:0', '-frames:v', '1'], signal);
+  if (HEIF_EXT.has(ext)) return ffmpegPng(file, work, ['-frames:v', '1'], signal);
   throw new Error('no rasterizer for ' + ext);
 }

@@ -1,7 +1,7 @@
-// Claude 工作时保持唤醒（官方 Desktop「Keep computer awake while Claude works」/「Keep awake on battery power」，
+// Claude 和 Codex 工作时保持唤醒（官方 Desktop「Keep computer awake while Claude works」/「Keep awake on battery power」，
 // 2026-10-20）。主机级设置 keepAwake / keepAwakeOnBattery（config.json 的 claudeHost，仅管理员可改）。
 //
-// 语义（与官方一致）：有 Claude 轮在跑（含后台任务挂起中的轮）时阻止系统【空闲】睡眠，屏幕照常可以关；
+// 语义（与官方一致）：有 Claude 或 Codex 轮在跑（含后台任务挂起中的轮）时阻止系统【空闲】睡眠，屏幕照常可以关；
 // 合上笔记本盖子、手动睡眠不拦。全部轮收尾后再撑约 1 分钟才放手（紧接着的下一轮、自动续跑不必反复抓放）。
 // 「使用电池时也保持唤醒」关着时：拔了电源就放手，插回去再抓（在跑期间每分钟看一次电源）。
 //
@@ -9,9 +9,9 @@
 // 持有唤醒请求（powercfg /requests 里能看到它挂在 SYSTEM 下），按行收命令：on / off / power（回电源状态）。
 // 子进程必须跟着 bridge 走——① 读 stdin 读到 EOF（父进程退出 / 被杀，管道一断）就清掉请求自己退出；
 // ② 父进程 exit 钩子按 PID taskkill /T /F 兜底；③ 放手时直接关掉它，不留闲置进程。
-// 非 Windows 平台不做（no-op）。
+// 适用的 Linux 主机由插件注入 systemd-inhibit 驱动。
 //
-// 挂点：gen.mjs 的在跑台账（onLiveGensChange，只数 Claude 的轮，排除 codex:）+ 主机设置变化（onClaudeHostSettings）
+// 挂点：gen.mjs 的在跑台账（onLiveGensChange）+ 主机设置变化（onClaudeHostSettings）
 // + 不走 gen 的 Claude 运行（Routines 定时任务直接调 query()）用 holdKeepAwake() 计数。
 //
 // 状态分两层：wanted 只由「在跑的数量 + 收尾余量期」决定；设置开关 / 电池只决定 wanted 时要不要真向系统要唤醒。
@@ -119,7 +119,10 @@ let started = false;
 let seq = 0;                  // 并发的 evaluate 只让最新那次落定
 let external = 0;             // 不走 gen 台账的 Claude 运行（holdKeepAwake，目前是 Routines 定时任务）
 
-const liveClaude = () => countLiveGens((key) => !String(key).startsWith('codex:')) + external;
+let childTurns = 0;
+// 独立子轮没有主对话的 gen，空闲重启也要等它结束。
+export const liveCodexChildren = () => childTurns;
+const liveTurns = () => countLiveGens() + external;
 
 // 放掉唤醒请求、关掉子进程（不动 wanted / 余量计时：那只由在跑数量决定）
 function drop(why) {
@@ -166,19 +169,19 @@ async function apply() {
   if (my !== seq) return;
   if (ok) {
     holding = want;
-    console.log(want ? `[keep-awake] holding (${liveClaude()} live turn(s))` : '[keep-awake] paused (on battery)');
+    console.log(want ? `[keep-awake] holding (${liveTurns()} live turn(s))` : '[keep-awake] paused (on battery)');
   }
 }
 
 function onLive() {
-  const n = liveClaude();
+  const n = liveTurns();
   if (n > 0) {
     clearTimeout(lingerTimer); lingerTimer = null;
     if (!wanted) { wanted = true; apply().catch(() => {}); }
     return;
   }
   if (!wanted || lingerTimer) return;
-  lingerTimer = setTimeout(() => { lingerTimer = null; if (liveClaude() === 0) release('idle'); }, LINGER_MS);
+  lingerTimer = setTimeout(() => { lingerTimer = null; if (liveTurns() === 0) release('idle'); }, LINGER_MS);
   if (lingerTimer.unref) lingerTimer.unref();
 }
 
@@ -188,30 +191,32 @@ export function initKeepAwake() {
   started = true;
   onLiveGensChange(onLive);
   // 主机设置变化：按此刻在跑的数量重算一次再落定（关 → 开时轮还在跑，要立刻重新抓）
-  onClaudeHostSettings(() => { if (liveClaude() > 0) { clearTimeout(lingerTimer); lingerTimer = null; wanted = true; } apply().catch(() => {}); });
+  onClaudeHostSettings(() => { if (liveTurns() > 0) { clearTimeout(lingerTimer); lingerTimer = null; wanted = true; } apply().catch(() => {}); });
   // 父进程退出兜底：stdin 断了子进程本会自退，这里再按 PID 整树结束一次（同步，exit 钩子里只能同步）
   process.on('exit', () => { if (drv && drv.pid) killTree(drv.pid); });
   onLive();
 }
 
 /**
- * 不登记 gen 的 Claude 运行（Routines 定时任务）开跑时调：计入「在跑」，返回放手函数（收尾时调，重复调无害）。
+ * 不登记 gen 的运行（定时任务、Codex 子线程）开跑时调，返回收尾时的释放函数，重复释放无害。
  * 没 initKeepAwake 的进程（单测、脚本）只计数，不起子进程。
  */
-export function holdKeepAwake() {
+export function holdKeepAwake(agent) {
   external++;
+  if (agent === 'codex') childTurns++;
   if (started) onLive();
   let done = false;
   return () => {
     if (done) return;
     done = true;
     external = Math.max(0, external - 1);
+    if (agent === 'codex') childTurns--;
     if (started) onLive();
   };
 }
 
 /** 状态（单测 / 调试）。 */
-export function keepAwakeState() { return { wanted, holding, pid: drv ? drv.pid || null : null, live: liveClaude() }; }
+export function keepAwakeState() { return { wanted, holding, pid: drv ? drv.pid || null : null, live: liveTurns() }; }
 
 // —— 单测钩子：换驱动、缩短时长 ——
 export function _setKeepAwakeDriver(factory, { lingerMs, pollMs } = {}) {

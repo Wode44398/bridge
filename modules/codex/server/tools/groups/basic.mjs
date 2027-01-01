@@ -54,7 +54,7 @@ export const WORKSPACE_GROUP = Object.freeze({
   key: 'workspace',
   description: '工作区协同：看用户界面此刻在看什么、给他弹开文件预览、移动文件、截他看到的画面、取未保存的草稿。',
   available: (ctx) => pluginOn('workspace-tools') && loggedIn(ctx),
-  build: ({ ctx, getGen, cwd }) => makeWorkspaceMcp({ getGen, ws: cwd, ctxKey: ctx.key }),
+  build: ({ ctx, getGen, cwd }) => makeWorkspaceMcp({ ctx, getGen, ws: cwd, ctxKey: ctx.key }),
 });
 
 // 管理员代某人发的轮不挂那个人的电脑（同 Claude 页）

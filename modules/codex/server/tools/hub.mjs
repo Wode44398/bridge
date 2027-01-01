@@ -7,8 +7,7 @@
 // 命名：一组一个命名空间——bridge 组叫 bridge（manual / call），其余 bridge_<Claude 的服务键>（bridge_browser.browser、
 // bridge_media.generate_image、bridge_device.act…），组内工具名与参数表原样。mcp__* 是 Codex 保留的命名空间。
 //
-// 冻结：清单在 thread/start 时定死（resume、fork 都沿用），所以下发的是这个身份在这台服务器上可能用到的全集；
-// 开关、在线、设备有无都在每次调用时现判（available / callable），用不了回一句原因，不靠改清单。
+// 原生清单由 thread/start 决定，续聊时经 bridge.call 补差异。开关、在线、设备有无都在调用时现判。
 //
 // 组的写法（groups/ 下一组一个文件，这里只登记）：
 //   key（Claude 的服务键）/ description（命名空间说明）/ available(ctx) / build({ ctx, getGen, cwd }) → 进程内 MCP（.instance）；
@@ -22,12 +21,14 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import * as approvals from '../approvals/index.mjs';
 import { genEmit } from '@bridge/core/runtime/gen.mjs';
+import { HUB_ID } from '../hub/provider.mjs';
 import { hubAutoAllow } from './approval.mjs';
 import { codexWording, rewordResult, namespaceOf } from './wording.mjs';
 import { instructionParts } from './prompt.mjs';
 import { buildTurnContext } from './context.mjs';
 import { runTurnStart, runTurnEnd, runUserTurn } from './turn-hooks.mjs';
 import { relayTurn } from './deliver.mjs';
+import { isHubNamespace, needsUpdates, resolveUpdate, restoreUpdates } from './updates.mjs';
 import { BASIC_GROUPS } from './groups/basic.mjs';
 import { moduleGroups } from './groups/modules.mjs';
 import { SESSIONS_GROUP } from './groups/sessions.mjs';
@@ -49,9 +50,7 @@ export const HUB_GROUPS = Object.freeze([
 ]);
 const STATIC_KEYS = new Set(HUB_GROUPS.map((g) => g.key));
 
-const NS_RE = /^bridge(?:_[A-Za-z0-9_-]{1,40})?$/;
-/** 这个命名空间归不归中枢管（bridge 或 bridge_*）。 */
-export const isHubNamespace = (ns) => typeof ns === 'string' && NS_RE.test(ns);
+export { isHubNamespace };
 
 /** 这个身份眼下的全部组（内置 + 扩展给的），不看开关。 */
 export function allGroups(ctx) {
@@ -94,10 +93,12 @@ const LIST_TTL_MS = 60_000;
 const listCache = new Map();   // `${ctx.key}|${group.key}` → { at, tools }
 async function listGroupTools(group, ctx, cwd) {
   const ck = `${ctx.key}|${group.key}`;
-  const hit = listCache.get(ck);
+  // 插件和模块的参数表随开关、配置变化。旧会话下一轮需要立即看见变化。
+  const fixed = STATIC_KEYS.has(group.key) && group !== PLUGINS_GROUP;
+  const hit = fixed && listCache.get(ck);
   if (hit && Date.now() - hit.at < LIST_TTL_MS) return hit.tools;
   const tools = await withClient(group.build({ ctx, getGen: () => null, cwd }), async (c) => (await c.listTools()).tools || []);
-  listCache.set(ck, { at: Date.now(), tools });
+  if (fixed) listCache.set(ck, { at: Date.now(), tools });
   return tools;
 }
 
@@ -142,6 +143,7 @@ export async function namespaceSpec(group, ctx, cwd) {
 export async function threadSpec(ctx, { cwd = '', viaHub = false } = {}) {
   const dynamicTools = [];
   const keys = [];
+  let incomplete = false;
   for (const group of enabledGroups(ctx)) {
     if (viaHub && group === AGENTS_GROUP) continue;
     try {
@@ -150,11 +152,12 @@ export async function threadSpec(ctx, { cwd = '', viaHub = false } = {}) {
       dynamicTools.push(spec);
       keys.push(group.key);
     } catch (e) {
+      incomplete = true;
       console.error(`[codex-hub] 列出 ${group.key} 组工具失败：`, e?.message || e);
     }
   }
   const parts = instructionParts(ctx, keys, { cwd: cwd || ctx?.cwd || '' });
-  return { dynamicTools, parts, instructions: parts.map(([, text]) => text).join('\n'), tooling: keys.includes(AGENTS_GROUP.key) ? WITH_AGENTS : TOOLING };
+  return { dynamicTools, incomplete, parts, instructions: parts.map(([, text]) => text).join('\n'), tooling: keys.includes(AGENTS_GROUP.key) ? WITH_AGENTS : TOOLING };
 }
 
 /** resume 时重给的说明（动态工具不重给；按眼下能用的组拼，与冻结的清单可能略有出入）。 */
@@ -199,20 +202,35 @@ function summarize(args) {
 }
 
 /** item/tool/call 处理器：不是中枢的调用返回 undefined，交给下一级（安全默认回错误）。 */
-export function callHandler(ctx, getGen) {
+export function callHandler(ctx, getGen, loadUpdates = null) {
   return async (req, client) => {
     if (req?.method !== 'item/tool/call') return undefined;
     const params = req.params || {};
-    const ns = params.namespace;
-    if (!isHubNamespace(ns)) return undefined;
-    const tool = String(params.tool || '');
-    const args = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
+    if (!isHubNamespace(params.namespace)) return undefined;
     const gen = getGen ? getGen() : null;
     const bad = checkCaller(ctx, gen, params);
     if (bad) return fail(bad);
+    if (!enabledFor(ctx)) return fail('当前身份或服务器未启用 Codex 动态工具。');
+    if (loadUpdates && needsUpdates(gen, params)) {
+      try { await restoreUpdates(gen, () => loadUpdates(gen, client)); }
+      catch { return fail('无法核对当前会话的工具清单。'); }
+      if (getGen() !== gen || checkCaller(ctx, gen, params) || !enabledFor(ctx)) return fail('当前轮次已经结束或工具已停用。');
+    }
+    const update = resolveUpdate(gen, params);
+    if (update?.error) return fail(update.error);
+    if (update && !isOn(groupOfNamespace(ctx, 'bridge'), ctx)) return fail('当前未启用 bridge.call。');
+    // 先把更新入口还原成真实工具，再走同一套可用性核验、严格审批和工具执行。身份、请求号与轮次仍取原始请求。
+    const target = update || params;
+    const ns = target.namespace;
+    const tool = String(target.tool || '');
+    const args = target.arguments && typeof target.arguments === 'object' ? target.arguments : {};
     const group = groupOfNamespace(ctx, ns);
     if (!group) return fail(`没有 ${ns} 这组 bridge 工具。`);
+    if (group === AGENTS_GROUP && (gen.accountId === HUB_ID || client?.seat?.hub)) {
+      return fail('当前会话已使用模型中心，请直接使用原生子智能体工具。');
+    }
     if (!isOn(group, ctx)) return fail(`${ns}.${tool} 现在用不了：对应的功能没开（在 设置 › 管理插件 或 Codex 的设置里关了），或这个身份没有这项能力。`);
+    if (update?.describe) return { result: { success: true, contentItems: [{ type: 'inputText', text: JSON.stringify(update) }] } };
     let why = '';
     try { why = group.callable ? String(group.callable(ctx, gen, tool, args) || '') : ''; } catch (e) { why = String(e?.message || e); }
     if (why) return fail(`${ns}.${tool} 现在用不了：${why}`);

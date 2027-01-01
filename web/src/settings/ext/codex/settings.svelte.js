@@ -2,7 +2,7 @@
 // 数存在 lib/codex/settings.svelte.js 的 cx 里，分页和旧外壳看的是同一份；请求在这里发，那边的写法会先改本地值、吞掉错误。
 import { api } from '../../../lib/api.js';
 import { me } from '../../../lib/state.svelte.js';
-import { t } from '../../../lib/i18n.js';
+import { t, tc } from '../../../lib/i18n.js';
 import { adoptArchived, adoptCodexSettings, approvalOf, behavior, cx, dropCodex } from '../../../lib/codex/settings.svelte.js';
 import { approvalLabel, approvalOptions, idleOptions, maxRunsOptions, sandboxLabel, sandboxOptions, summaryOptions, summaryValue, verbosityOptions, webSearchOptions } from '../../../lib/codex/settings-logic.js';
 import { customized, styleDefaults, styleFields } from '../../../lib/codex/personalization.js';
@@ -26,9 +26,27 @@ const at = (who, key) => (v) => ({ approval: { [who]: { [key]: v } } });
 const act = (key) => (v) => ({ behavior: { [key]: v } });
 const own = (key) => (v) => ({ [key]: v });
 const STYLE = styleFields().map((f) => f.key);
+const RECOVERY = ['autoResumeOnRestart', 'autoResumeOnNetwork', 'autoContinueOnLimit'];
 
 /** 键 → 现在的值与选项、改成某个值该交什么 @type {Record<string, { cell: () => any, body: (v: unknown) => object }>} */
 const KEYS = {
+  ...Object.fromEntries(RECOVERY.map(key => [key, {
+    cell: () => typeof cx.effective?.reliability?.[key] === 'boolean' ? ready(cx.effective.reliability[key], L()) : null,
+    body: own(key),
+  }])),
+  cacheExpiry: {
+    cell: () => behavior().cacheExpiry == null ? null : mine(behavior().cacheExpiry, { options: [
+      { value: 'off', label: tc('开关', '关闭') }, { value: 'hint', label: t('仅提示') }, { value: 'compact', label: t('自动压缩') },
+    ] }),
+    body: act('cacheExpiry'),
+  },
+  cacheMinutes: {
+    cell: () => behavior().cacheMinutes == null ? null : mine(behavior().cacheMinutes, { options: [
+      { value: 'auto', label: t('跟随模型') },
+      ...[5, 10, 30, 60, 120].map(n => ({ value: String(n), label: t('{n} 分钟', { n }) })),
+    ] }),
+    body: act('cacheMinutes'),
+  },
   approval: { cell: () => mine(approvalOf('admin').approvalPolicy, { options: approvalOptions(cx.choices?.approvals) }), body: at('admin', 'approvalPolicy') },
   sandbox: { cell: () => mine(approvalOf('admin').sandbox, { options: sandboxOptions(cx.choices?.sandboxes) }), body: at('admin', 'sandbox') },
   network: { cell: () => mine(behavior().networkAccess === true), body: act('networkAccess') },
@@ -39,6 +57,14 @@ const KEYS = {
   askUser: { cell: () => mine(behavior().askUser !== false), body: act('askUser') },
   askWait: { cell: () => mine(behavior().askWait !== false), body: act('askWait') },
   goals: { cell: () => mine(!!cx.settings?.goalsEnabled), body: own('goalsEnabled') },
+  subagentLimit: {
+    cell: () => {
+      const limit = behavior().subagentLimit;
+      if (cx.settings && limit == null) return null;
+      return mine(limit ? Number(limit) : null);
+    },
+    body: (v) => ({ behavior: { subagentLimit: String(v ?? '') } }),
+  },
   instructions: { cell: () => mine(String(behavior().instructions ?? '')), body: act('instructions') },
   memberApproval: { cell: () => mine(approvalOf('member').approvalPolicy, { options: approvalOptions(cx.choices?.member?.approvals) }), body: at('member', 'approvalPolicy') },
   memberSandbox: { cell: () => mine(approvalOf('member').sandbox, { options: sandboxOptions(cx.choices?.member?.sandboxes) }), body: at('member', 'sandbox') },
@@ -67,7 +93,7 @@ export default {
   items: (key) => (key === 'archived' ? cx.archived.map((s) => ({ id: s.id, title: s.title || t('未命名对话'), sub: [s.projectName, s.mtime ? whenText(s.mtime, { day: true }) : ''].filter(Boolean).join(' · '),
     acts: [{ id: 'restore', label: t('恢复'), act: 'codex.restore', busy: t('恢复中…') },
       { id: 'delete', label: t('删除'), act: 'codex.remove', busy: t('正在删除…'), danger: true, confirm: { title: t('删除对话「{name}」？', { name: s.title || t('未命名对话') }), body: t('删除后无法恢复。'), yes: t('删除') } }] })) : []),
-  send: (key, next) => api.post(URL, KEYS[key].body(next)),
+  send: (key, next) => api.post(RECOVERY.includes(key) ? '/api/codex/reliability' : URL, KEYS[key].body(next)),
   apply(_key, _next, reply) { R.outdate('settings'); if (!adoptCodexSettings(reply)) readSettings(); },
   reread: () => { R.outdate('settings'); return readSettings(); },
   async act(key, at) {

@@ -1,0 +1,30 @@
+/* 工作区可能挂在 .cx-host 外，不从 Claude 分页继承颜色或光标样式。 */
+.cx-skin .cx-workflow {
+  --serif:var(--fg); --text:var(--fg); --muted:var(--fg2); --divider:var(--line2);
+  --crit:var(--del); --warn:var(--fg); --hover:var(--fill1); --hover-strong:var(--fill2); --userbubble:var(--user);
+}
+.cx-skin .cx-workflow .gi, .cx-skin .cx-workflow .wf-caret {
+  font-family:var(--icons); font-weight:normal; font-variation-settings:"opsz" 16,"wght" 533;
+}
+.cx-skin .cx-workflow .card .ttl { font-size:15px; font-weight:500; }
+.cx-skin .cx-workflow .card :is(.meta,.models) { font-size:13px; }
+.cx-skin .cx-workflow .rd { background:transparent; box-shadow:none; }
+.cx-skin .cx-workflow .rd .ag-grid .ag-name { min-height:23px; font-size:13px; }
+.cx-skin .cx-workflow .rd .ag-grid .ag-model { min-height:20px; }
+.cx-skin .cx-workflow .rd .ph-title { font-size:14px; }
+.cx-skin .cx-workflow .rd .rd-head { gap:3px; }
+.cx-skin .cx-workflow .rd .rd-head .agent-action { align-self:flex-start; margin:3px 0 0; background:var(--fill1); }
+.cx-skin .cx-workflow .rd .ag-grid.stoppable { --ag-stop:34px; grid-auto-rows:auto; }
+.cx-skin .cx-workflow .rd .ag-grid .ag-stopc { padding-top:0; }
+@media (pointer:coarse), (max-width:640px) {
+  .cx-skin .cx-workflow .rd .ag-grid.stoppable { --ag-stop:44px; }
+}
+.cx-skin .cx-workflow .rd .ph-btn { padding-block:9px; }
+.cx-skin .cx-workflow .rd .ph-btn .ph-caret.dim { color:var(--muted); }
+.cx-skin .cx-workflow .rd .ph-dots { padding:0; }
+@container (min-width:310px) {
+  .cx-skin .cx-workflow .rd .ph-dots .grid { grid-template-columns:repeat(32,6px)!important; }
+}
+@container (max-width:300px) {
+  .cx-skin .cx-workflow .card .meta { font-size:12px; gap:8px; }
+}

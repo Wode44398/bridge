@@ -1,5 +1,4 @@
-// Claude 工作时保持唤醒（runtime/keep-awake.mjs）：换成假驱动，验证有轮在跑才抓、收尾后余量期再放、
-// 设置关掉立即放、电池时按「电池时也保持」决定、codex 的轮不算。真 PowerShell 驱动另有 Windows 冒烟（见文末）。
+// Claude / Codex 共用一个系统请求，换成假驱动核对并发、空闲释放和电池设置。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
@@ -58,12 +57,21 @@ test('有轮在跑才抓；收尾后余量期过了才放', async () => {
   log.length = 0;
 });
 
-test('codex 的轮不算', async () => {
+test('Codex 单跑或与 Claude 并行只抓一次，最后一轮结束才释放', async () => {
   const g = gen('c1');
   G.tryStartGen('codex:admin', g);
   await sleep(5);
-  assert.deepEqual(log, []);
+  assert.deepEqual(log, ['on']);
+  const other = gen('cc');
+  G.tryStartGen('admin', other);
+  assert.equal(K.keepAwakeState().live, 2);
   G.genFinish(g);
+  await sleep(65);
+  assert.deepEqual(log, ['on']);
+  G.genFinish(other);
+  await sleep(70);
+  assert.deepEqual(log, ['on', 'off', 'close']);
+  log.length = 0;
 });
 
 test('设置关掉：在跑也立即放；再打开接着抓', async () => {

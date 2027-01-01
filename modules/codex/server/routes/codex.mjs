@@ -14,9 +14,13 @@ import { codexCtxOf, readJsonBody, replyJson } from './common.mjs';
 import { preloadThread } from '../threads/ops.mjs';
 import { prewarmNewThread } from '../agents/codex/spare.mjs';
 import { stopEntering } from '../agents/codex/switch.mjs';
-import { codexDraftContext, compactView } from '../draft-context.mjs';
+import { cancelRecovery, pendingRecoveries, recoverySaved, SAVE_ERROR } from '../recovery/state.mjs';
+import { stopChildTurns } from '../subagents/requests.mjs';
+import { cancelIdleCompact } from '../context/idle.mjs';
+import { cacheEstimate } from '../context/cache.mjs';
+import { codexDraftContext, compactView, sessionContext } from '../draft-context.mjs';
 import { projectOf as chatProjectOf } from '../agents/codex/chat-entry.mjs';
-import { ownsThread, threadAccount } from '../ownership.mjs';
+import { ownsThread, threadAccount, threadPlacedAt } from '../ownership.mjs';
 import { movedHome } from '../pool/homes.mjs';
 import { parseOwnerKey } from '@bridge/core/runtime/principal.mjs';
 import { deleteCodexThread } from '../threads/delete.mjs';
@@ -97,6 +101,7 @@ export function registerCodexHistoryRoutes(router, { authOk, identify }) {
     const runs = getLiveGens(genKey(ctx)).map((g) => ({
       sessionId: g.sessionId || null, projectId: g.projectId || null, accountId: g.accountId || null,
       userText: g.userText || '', startedAt: g.startedAt || 0, turnId: g.turnId || null,
+      lastMessageAt: g.lastMessageAt || g.startedAt || 0,
     }));
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
@@ -105,7 +110,7 @@ export function registerCodexHistoryRoutes(router, { authOk, identify }) {
       projectId: active ? (gen.projectId || null) : null,
       userText: active ? (gen.userText || '') : '',
       startedAt: active ? (gen.startedAt || 0) : 0,
-      runs,
+      runs, recoveries: pendingRecoveries(ctx),
     }));
   });
 
@@ -119,7 +124,8 @@ export function registerCodexHistoryRoutes(router, { authOk, identify }) {
       sessionId: gen.sessionId || null, projectId: gen.projectId || null,
       done: !!gen.done, startedAt: gen.startedAt || 0, elapsedMs: Math.max(0, Date.now() - (gen.startedAt || Date.now())),
     });
-    for (const event of gen.events) genWrite(res, event);
+    // 缓冲只供重建对话，不能把用户关掉的工作台再打开。不要改原事件，其他订阅者还在直播。
+    for (const event of gen.events) genWrite(res, { ...event, replay: true });
     if (gen.done) { res.end(); return; }
     genSubscribe(gen, res);
   });
@@ -155,7 +161,11 @@ export function registerCodexHistoryRoutes(router, { authOk, identify }) {
     const ctx = codexCtx(req, res); if (!ctx) return;
     const body = await readJsonBody(req, res); if (!body) return;
     const text = (v, max) => (typeof v === 'string' && v && v.length <= max ? v : null);
-    if (body.sessionId) return replyJson(res, 200, compactView(ctx));
+    if (body.sessionId) {
+      const id = text(body.sessionId, 128);
+      if (!id || !ownsThread(ctx, id)) return replyJson(res, 404, { error: '线程不存在' });
+      return replyJson(res, 200, body.breakdown === true ? await sessionContext(ctx, id, text(body.codexModel, 300)) : compactView(ctx));
+    }
     let cwd = null;
     if (body.projectId && body.projectId !== PROJECTLESS) {
       const p = chatProjectOf(ctx, null, body.projectId);
@@ -173,7 +183,9 @@ export function registerCodexHistoryRoutes(router, { authOk, identify }) {
     if (!sid) { try { sid = String(JSON.parse(await readBody(req) || '{}').sessionId || ''); } catch {} }
     const gen = genFor(ctx, sid);
     if (gen && !gen.done) { try { gen.abort.abort(); } catch {} }
-    else if (sid && ownsThread(ctx, sid)) stopEntering(sid);
+    else if (sid && ownsThread(ctx, sid)) { stopEntering(sid); cancelRecovery(ctx, sid); cancelIdleCompact(ctx, sid); }
+    await stopChildTurns(ctx, sid || gen?.sessionId);
+    if (!recoverySaved()) return replyJson(res, 503, { ok: false, error: SAVE_ERROR });
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true }));
   });
@@ -243,6 +255,10 @@ export function registerCodexHistoryRoutes(router, { authOk, identify }) {
     const sid = url.searchParams.get('id') || '';
     const data = codexHist.loadConversation(sid, ctx.codexHist, { home: drawnIn(ctx, sid) });
     if (!data) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('not found'); return; }
+    if (ctx.kind === 'admin' && ownsThread(ctx, sid)) data.accountSince = threadPlacedAt(sid);
+    if (data.contextUsage && data.last?.model) {
+      try { Object.assign(data.contextUsage, cacheEstimate(ctx, data.last.model)); } catch {}
+    }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(data));
   });
@@ -297,7 +313,7 @@ export function registerCodexHistoryRoutes(router, { authOk, identify }) {
         const ext = path.extname(file).slice(1).toLowerCase();
         const isVideo = THUMB_VIDEO_EXT.has(ext);
         if (!stat.isFile() || !(isVideo ? ['1', 'grid'] : ['grid', 'preview']).includes(tier)) throw new Error('no thumbnail');
-        const poster = isVideo || THUMB_EXT.has(ext) ? await imageThumb(file, stat, isVideo, THUMB_TIERS[tier]) : null;
+        const poster = isVideo || THUMB_EXT.has(ext) ? await imageThumb(file, stat, isVideo, THUMB_TIERS[tier], res) : null;
         if (res.destroyed) return;
         if (poster) return streamFile(req, res, poster, { contentType: 'image/webp', cacheControl: 'private, no-cache', validators: true });
         // 抽帧失败不能把整个视频发给 img；图片（含 gif）做不出缩略档就照常回原图。

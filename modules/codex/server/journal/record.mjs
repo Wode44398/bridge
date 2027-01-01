@@ -15,6 +15,8 @@ export function turnRecord(gen, state, model) {
   const switches = switchesOf(gen).slice(saved?.switches || 0)
     .map(({ to, reason, because, crossed, chose, back, own, label }) => (reason === 'member' ? { to, because, crossed, chose, back, own, label } : { to, reason }));
   return {
+    // 自动续跑保留原消息编号。离线设备仍需知道最后一段是否换过原生轮次。
+    ...(gen.turnId && gen.turnId !== (gen.continues || gen.rootTurnId || gen.turnId) ? { nativeId: gen.turnId } : {}),
     at: Date.now(), turnId: gen.continues || gen.rootTurnId || gen.turnId || '', model: model || gen.collabModel || '', report, ...(switches.length ? { switches } : {}),
     ...(diff ? (diff.length <= 262144 ? { diff } : { incomplete: true }) : {}),
   };

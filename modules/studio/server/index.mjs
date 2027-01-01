@@ -69,16 +69,17 @@ export { hub, hubFor } from './hub-bridge.mjs';
 // 成员自己填了媒体服务的照样给：花他自己 Key 的不看这两个开关，花服主的仍在任务里拦（jobs.mjs）
 const ownsMedia = (ctx) => ctx?.kind === 'user' && usableProviders(lookupOwner(ctx)).some((p) => p.owner === ctx.key && p.enabled && p.models.some((m) => m.enabled));
 const mediaOn = (ctx) => { const r = memberRules(ctx); return r.media || r.video || ownsMedia(ctx); };
-const CLAUDE_KINDS = ['image', 'video', 'speech', 'music'];
-const claudeKinds = () => CLAUDE_KINDS.filter((k) => !agentMediaDeny('claude', k));
+const mediaKinds = (agent) => ['image', 'video', 'speech', 'music'].filter((k) => !agentMediaDeny(agent, k));
 export const claude = {
   nudge: (ctx) => {
     if (!ctx || !ctx.allowStudio || !mediaOn(ctx)) return '';
     const v = getStudioHostSettings();
-    return mediaNudgeFor({ proactive: v.claudeProactive, kinds: claudeKinds(), videoCap: v.agentVideoMaxRes });
+    return mediaNudgeFor({ proactive: v.claudeProactive, kinds: mediaKinds('claude'), videoCap: v.agentVideoMaxRes });
   },
-  mcp: (ctx, { getGen } = {}) => {
-    if (!ctx || !ctx.allowStudio || !mediaOn(ctx) || !claudeKinds().length) return {};
-    return { media: makeMediaMcp({ ctx, genKey: ctx.key, getGen }) };
+  mcp: (ctx, { getGen, agent = 'claude', callId } = {}) => {
+    // Codex 复用同一个 MCP 工厂。只信服务端建组时传入的身份，不能由工具参数改写。
+    if (agent !== 'claude' && agent !== 'codex') return {};
+    if (!ctx || !ctx.allowStudio || !mediaOn(ctx) || !mediaKinds(agent).length) return {};
+    return { media: makeMediaMcp({ ctx, genKey: ctx.key, getGen, agent, callId }) };
   },
 };

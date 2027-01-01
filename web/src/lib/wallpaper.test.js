@@ -28,7 +28,8 @@ const compile = (file) => fixImports(compileModule(readFileSync(join(here, file)
 const IMG = { 'wallpapers/dolomites.jpg': '/app/assets/dolomites-H1.jpg', 'wallpapers/depth/dolomites.png': '/app/assets/dolomites-H2.png',
   'wallpapers/moonbridge-light.jpg': '/app/assets/moon-L.jpg', 'wallpapers/moonbridge-dark.jpg': '/app/assets/moon-D.jpg',
   'wallpapers/moondust-light.jpg': '/app/assets/dust-L.jpg', 'wallpapers/moondust-dark.jpg': '/app/assets/dust-D.jpg',
-  'wallpapers/xiandu-light.jpg': '/app/assets/xiandu-L.jpg', 'wallpapers/xiandu-dark.jpg': '/app/assets/xiandu-D.jpg' };
+  'wallpapers/xiandu-light.jpg': '/app/assets/xiandu-L.jpg', 'wallpapers/xiandu-dark.jpg': '/app/assets/xiandu-D.jpg',
+  'wallpapers/moonwalk-light.jpg': '/app/assets/walk-L.jpg', 'wallpapers/moonwalk-dark.jpg': '/app/assets/walk-D.jpg' };
 const stubImages = (code) => code.replace(/import\s+(\w+)\s+from\s+['"]\.\.\/visuals\/([^'"]+)['"];?/g, (m, name, rel) => {
   if (!IMG[rel]) throw new Error('测试没给这张原版图片配地址：' + rel);
   return `const ${name} = ${JSON.stringify(IMG[rel])};`;
@@ -90,7 +91,7 @@ test('内置：默认两个主题都是月尘（明暗通用）；多洛米蒂�
 
 test('明暗通用（月桥）：一选占两个槽；之后单独换一个槽，另一个槽照旧留着它；底色与缩略图按主题取', async () => {
   const a = await boot();
-  assert.deepEqual([...a.m.DUAL_IDS], ['moonbridge', 'xiandu', 'moondust']);
+  assert.deepEqual([...a.m.DUAL_IDS], ['moonbridge', 'xiandu', 'moondust', 'moonwalk']);
   assert.equal(a.m.wpIsDual('moonbridge'), true);
   assert.equal(a.m.wpIsDual('flux'), false);
   assert.equal(a.m.wpDualSlots('moonbridge'), '');
@@ -139,6 +140,29 @@ test('明暗通用不止一张（月桥、月尘）：换另一张是两个槽�
   assert.equal(a.m.wp.light, 'moondust');
   assert.equal(a.m.wpDualActive(), false);
   assert.equal(a.m.wpDualSlots('moondust'), 'light');
+});
+
+test('走月：明暗通用、本身三维；没有选过壁纸的人默认仍是月尘', async () => {
+  const a = await boot();
+  assert.equal(a.m.wpIsDual('moonwalk'), true);
+  assert.equal(a.m.wpDualSlots('moonwalk'), '', '新加的壁纸不抢默认');
+  a.m.setWp('dark', 'moonwalk');
+  assert.deepEqual(a.saved(), { light: 'moonwalk', dark: 'moonwalk' });
+  const l = a.m.wpDef('moonwalk', 'light'), d = a.m.wpDef('moonwalk', 'dark');
+  assert.match(l.page, /^wallpaper\/moonwalk\.html/);
+  assert.equal(l.page, d.page);
+  assert.equal(l.thumb, '/app/assets/walk-L.jpg');
+  assert.equal(d.thumb, '/app/assets/walk-D.jpg');
+  assert.ok(l.css.includes(l.thumb) && d.css.includes(d.thumb), '静态退路与壁纸库的明暗定格一致');
+  assert.equal(a.m.spatialActive('light', 'moonwalk'), true);
+  const again = await boot({ storage: { [LS]: sel(a.saved()) } });
+  assert.equal(again.m.wpDualSlots('moonwalk'), 'both');
+  again.m.setWp('dark', 'flux');
+  assert.deepEqual(again.saved(), { light: 'moonwalk', dark: 'flux' });
+  assert.equal(again.m.wpDualActive(), false);
+  const previous = await boot({ storage: { [LS]: sel({ light: 'dolomites', dark: 'flux' }) } });
+  assert.equal(previous.m.wp.light, 'dolomites');
+  assert.equal(previous.m.wp.dark, 'flux');
 });
 
 test('空间效果：带深度图的静态壁纸默认关；本身三维的月桥没拨过开关时默认开，拨过就照拨的算', async () => {

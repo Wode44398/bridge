@@ -5,8 +5,7 @@
 // 走 CPU 的 zscale + tonemap（hable）：GPU 的 libplacebo（BT.2390 + 色域映射）出来的颜色几乎一样，
 // 但每起一个 ffmpeg 要多 1–2 秒初始化 Vulkan，流畅档每次跳出缓冲区都要重开流，等不起。
 // 先缩到目标尺寸再映射（映射在 float RGB 里做，4K 原尺寸做太慢）：本机 4K60 HLG → 1080p 约 1.6 倍实时，抽一帧 0.6 秒，与不映射一样。
-import { toolSpawn } from '../runtime/member-box.mjs';
-import { FF_INPUT_GUARD } from './file-media.mjs';
+import { probeMedia } from './file-media/tools.mjs';
 
 const KIND_BY_TRC = { smpte2084: 'pq', 'arib-std-b67': 'hlg' };
 
@@ -23,37 +22,13 @@ export const SDR_TAGS = Object.freeze(['-color_primaries', 'bt709', '-color_trc'
 /** 在已有的 -vf 段后面按需接上映射 */
 export const withTonemap = (vf, kind) => (kind ? vf + ',' + TONEMAP_SDR : vf);
 
-// 只读首个视频流的 color_transfer；按 (路径|mtime|大小) 记住结果，同一文件只问一次
-const cache = new Map();
-const inflight = new Map();
-
-/** 视频的 HDR 类型：'pq' | 'hlg' | ''。ffprobe 失败（不是视频、超时）一律当 SDR，不挡后面的抽帧 / 转码 */
-export function videoHdr(file, stat) {
-  const key = stat ? `${file}|${stat.mtimeMs}|${stat.size}` : file;
-  if (cache.has(key)) return Promise.resolve(cache.get(key));
-  if (inflight.has(key)) return inflight.get(key);
-  const job = new Promise((resolve) => {
-    let out = '';
-    let child;
-    try {
-      child = toolSpawn(file, 'ffprobe', [
-        '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=color_transfer', '-of', 'csv=p=0',
-        ...FF_INPUT_GUARD, file,
-      ], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
-    } catch { resolve(''); return; }
-    const timer = setTimeout(() => { try { child.kill(); } catch {} }, 10_000);
-    child.stdout.on('data', (d) => { if (out.length < 200) out += d; });
-    child.on('error', () => { clearTimeout(timer); resolve(''); });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      const kind = code === 0 ? hdrKind(out.trim().split(/\r?\n/)[0]) : '';
-      if (code === 0) {
-        if (cache.size > 2000) cache.clear();
-        cache.set(key, kind);
-      }
-      resolve(kind);
-    });
-  }).finally(() => inflight.delete(key));
-  inflight.set(key, job);
-  return job;
+/** 探测失败回退 SDR，调用方取消时不再继续抽帧。 */
+export async function videoHdr(file, stat, signal) {
+  try {
+    const { streams } = await probeMedia(file, stat, signal);
+    return hdrKind(streams?.find((s) => s.codec_type === 'video')?.color_transfer);
+  } catch {
+    signal?.throwIfAborted();
+    return '';
+  }
 }

@@ -1,36 +1,55 @@
 // 在等人回答的卡：bridge 的 agent 操作（agent-ops.mjs 的 chat.pending / chat.answer / overview）与协作驱动的
-// pending / answer（collab/manage.mjs）共用。只 import 核心的 gen / questions，不碰 collab.mjs（避免成环）。
+// pending / answer（collab/manage.mjs）共用。不碰 collab.mjs（避免成环）。
 //
 // 只能用户本人答的卡（userOnly）：会话工具要用户同意的调用（删除会话、动权限类设置，SESSIONS_GROUP.mustAsk 回 'consent'）
 // 由工具中枢弹的那张卡。它就是「用户同意」本身，agent 替它点了等于自己批准自己——不列出来、也不许答。
 
 import { getLiveGens } from '@bridge/core/runtime/gen.mjs';
-import { sessionQuestions } from '@bridge/core/runtime/questions.mjs';
+import { pendingQuestions, sessionQuestions } from '@bridge/core/runtime/questions.mjs';
 import { codexGenKey } from './agents/codex/gen.mjs';
+import { pendingForAgents } from './subagents/approvals.mjs';
 
 const clip = (s, n) => { s = String(s || ''); return s.length > n ? s.slice(0, n) + '…' : s; };
 const keyOf = (ctx) => codexGenKey(ctx?.key || 'admin');
 export const USER_ONLY_REASON = '这张卡只能用户本人在界面上答';
 
+// 主轮结束、被下一轮替换，或 SSE 缓冲过期，都不能让尚在运行的子线程丢掉答卡入口。
+// 子卡只当作卡面来源，不占用主轮槽位，也不把子任务报告成一轮新的主对话。
+export function cardSources(ctx, sessionId = null) {
+  const sources = getLiveGens(keyOf(ctx)).filter((g) => g.sessionId && (!sessionId || g.sessionId === sessionId));
+  const ids = sessionId ? [sessionId] : sessionQuestions.keysFor(ctx.key);
+  for (const sid of ids) {
+    const events = pendingForAgents(ctx, sid);
+    if (events.length) sources.push({ sessionId: sid, events });
+  }
+  return sources;
+}
+
+export function pendingForSession(ctx, sessionId) {
+  if (!sessionId || !sessionQuestions.has(sessionId)) return [];
+  return cardSources(ctx, sessionId).flatMap((s) => pendingOfGen(ctx, s));
+}
+
 /** 这一轮里 agent 能看、能答的卡：从事件缓冲里取卡面（选项、预览），待回答表里有的才算；userOnly 的不算。 */
 export function pendingOfGen(ctx, gen) {
   if (!gen || gen.done || !gen.sessionId) return [];
   const open = new Set(sessionQuestions.list(gen.sessionId)
-    .filter((e) => (!e.ownerKey || e.ownerKey === ctx.key) && !e.userOnly).map((e) => String(e.qid)));
+    .filter((e) => (!e.ownerKey || e.ownerKey === ctx.key) && !e.userOnly && !pendingQuestions.get(e.qid)?.userOnly).map((e) => String(e.qid)));
   if (!open.size) return [];
   const out = [];
   for (const ev of gen.events) {
     if (!open.has(String(ev.qid || '')) || ev.userOnly) continue;
+    const child = ev.codex?.threadId ? { agentThreadId: ev.codex.threadId, agentPath: ev.codex.agentPath } : {};
     if (ev.type === 'perm_request') {
       out.push({
-        id: ev.qid, sessionId: gen.sessionId, kind: 'approval', tool: ev.tool || ev.preview?.kind || '',
+        id: ev.qid, sessionId: gen.sessionId, ...child, kind: 'approval', tool: ev.tool || ev.preview?.kind || '',
         title: clip(ev.title || ev.displayName || '', 300),
         ...(ev.preview?.command ? { command: clip(ev.preview.command, 1000) } : {}),
         answerWith: `decision: once（允许这一次）${ev.canAlways ? '| always（本会话都允许）' : ''}| deny（拒绝）；或 cancel=true`,
       });
     } else if (ev.type === 'question') {
       out.push({
-        id: ev.qid, sessionId: gen.sessionId, kind: 'question', message: clip(ev.message || '', 2000),
+        id: ev.qid, sessionId: gen.sessionId, ...child, kind: 'question', message: clip(ev.message || '', 2000),
         questions: (ev.questions || []).map((q) => ({ header: q.header || '', question: q.question || '', multiSelect: !!q.multiSelect, options: (q.options || []).map((o) => o.label).filter(Boolean) })),
         answerWith: 'answers: 每个问题一项——选项文字（字符串）或 {selected:[…], custom:"…"}；或 cancel=true',
       });
@@ -44,14 +63,14 @@ export function pendingOfGen(ctx, gen) {
 export function userOnlyWaiting(ctx, gen) {
   if (!gen || gen.done || !gen.sessionId) return false;
   return sessionQuestions.list(gen.sessionId).some((e) => (!e.ownerKey || e.ownerKey === ctx.key)
-    && (e.userOnly || gen.events.some((ev) => ev.userOnly && String(ev.qid || '') === String(e.qid))));
+    && (e.userOnly || pendingQuestions.get(e.qid)?.userOnly || gen.events.some((ev) => ev.userOnly && String(ev.qid || '') === String(e.qid))));
 }
 
 // 这张卡是不是只能用户本人答（卡面或待回答表任一处标了就算）
-function userOnlyCard(ctx, qid) {
-  for (const g of getLiveGens(keyOf(ctx))) {
+function userOnlyCard(sources, qid) {
+  for (const g of sources) {
     if (!g.sessionId) continue;
-    if (sessionQuestions.list(g.sessionId).some((e) => String(e.qid) === qid && e.userOnly)) return true;
+    if (sessionQuestions.list(g.sessionId).some((e) => String(e.qid) === qid && (e.userOnly || pendingQuestions.get(qid)?.userOnly))) return true;
     if ((g.events || []).some((e) => e && String(e.qid || '') === qid && e.userOnly)) return true;
   }
   return false;
@@ -74,10 +93,10 @@ function answerItem(q, a) {
  */
 export function answerPlan(ctx, args = {}, { sessionId = null } = {}) {
   const qid = String(args.id || '');
-  if (qid && userOnlyCard(ctx, qid)) return { code: 'forbidden', message: USER_ONLY_REASON };
+  const sources = cardSources(ctx, sessionId);
+  if (qid && userOnlyCard(sources, qid)) return { code: 'forbidden', message: USER_ONLY_REASON };
   let gen = null, ev = null;
-  for (const g of getLiveGens(keyOf(ctx))) {
-    if (sessionId && g.sessionId !== sessionId) continue;
+  for (const g of sources) {
     const hit = pendingOfGen(ctx, g).find((p) => p.id === qid);
     if (hit) { gen = g; ev = g.events.find((e) => e.qid === qid && (e.type === 'perm_request' || e.type === 'question')); break; }
   }

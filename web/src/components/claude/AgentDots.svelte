@@ -11,7 +11,9 @@
 
   const c = $derived(counts || { done: 0, running: 0, stalled: 0, error: 0, pending: 0, total: 0 });
   // 容量：指定 cols 不限；wrap 35×maxRows；单行 36
-  const cap = $derived(cols ? Number.MAX_SAFE_INTEGER : wrap ? 35 * maxRows : 36);
+  // 窄栏实际不足 35 列时，固定容量会把排在末尾的失败、等待格裁掉。
+  let pixels = $state(278);
+  const cap = $derived(cols ? Number.MAX_SAFE_INTEGER : wrap ? Math.max(4, Math.floor(((pixels || 278) + 2) / 8)) * maxRows : 36);
 
   // 官方 ZO：【只在】总数超容量时按比例分配（最大余数法），每个非零状态至少 1 格；
   // 压缩后 stalled 并入 running（counts.running 本就含 stalled）。容量够就一状态一格——
@@ -67,11 +69,11 @@
 </script>
 
 {#if gridMode}
-  <span class="dots grid" class:fit={!!cols} class:full={!cols} role="img" aria-label={summary} title={summary} style={gridStyle}>
+  <span bind:clientWidth={pixels} class="dots grid" class:fit={!!cols} class:full={!cols} role="img" aria-label={summary} title={summary} style={gridStyle}>
     {#each cells as st, i (i)}
       <span class="cell {st}" data-cell={st} title={cellTitle(st, i)} style={st === 'running' ? pulseStyle(i) : ''}></span>
     {/each}
-    {#if anticipate}<span class="cell ghost" data-cell="ghost" title="More agents may appear"></span>{/if}
+    {#if anticipate && cells.length < cap}<span class="cell ghost" data-cell="ghost" title="More agents may appear"></span>{/if}
   </span>
 {:else}
   <span class="dots row" role="img" aria-label={summary} title={summary}>

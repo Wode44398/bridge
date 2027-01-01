@@ -58,7 +58,7 @@
       <span class="um-l">{t('返回成员门户')}</span>
     </button>
   {/if}
-  <button class="um-i" role="menuitem" onclick={() => pick(() => openSettings())}><span class="ic" aria-hidden="true">&#xe0d6;</span><span class="um-l">{t('设置')}</span></button>
+  <button class="um-i" role="menuitem" onclick={() => pick(() => openSettings(onhome && updateInfo.available ? 'device/update' : null))}><span class="ic" aria-hidden="true">&#xe0d6;</span><span class="um-l">{t('设置')}</span>{#if onhome && updateInfo.available}<span class="badge">{t('新版本')}</span>{/if}</button>
   {#if !onhome}
     <button class="um-i" role="menuitem" onclick={() => pick(() => openSettings(updateInfo.available ? 'device/update' : 'tail/about'))}>
       <span class="ic" aria-hidden="true">&#xe08f;</span><span class="um-l">{t('关于')}</span>

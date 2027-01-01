@@ -426,6 +426,11 @@ export class OpenAIStream {
     if (this.done) return '';
     return this.#start() + sse('ping', { type: 'ping' });
   }
+  // 有些模型先开始推理，几秒后才有摘要，甚至直接转到工具或正文。只有真实摘要才发 delta。
+  startThinking() {
+    if (this.done || this.block?.kind === 'thinking') return '';
+    return this.#start() + this.#open('thinking', { type: 'thinking', thinking: '', signature: '' });
+  }
   #close() {
     if (!this.block) return '';
     const s = sse('content_block_stop', { type: 'content_block_stop', index: this.block.index });
@@ -447,7 +452,7 @@ export class OpenAIStream {
     const d = ch.delta || {};
     const reasoning = d.reasoning_content ?? d.reasoning;
     if (reasoning) {
-      if (!this.block || this.block.kind !== 'thinking') s += this.#open('thinking', { type: 'thinking', thinking: '', signature: '' });
+      s += this.startThinking();
       s += sse('content_block_delta', { type: 'content_block_delta', index: this.block.index, delta: { type: 'thinking_delta', thinking: String(reasoning) } });
     }
     if (d.content) {

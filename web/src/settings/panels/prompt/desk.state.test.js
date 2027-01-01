@@ -28,6 +28,7 @@ for (const [f, code] of Object.entries({
   'caps.js': `export const loadCaps = async () => ({}); export const claudeDefaultModel = () => 'm';`,
   'codex/api.js': `export const codexApi = { models: async () => ({ merged: [{ id: 'gone', hidden: true }, { id: 'x1', displayName: 'X 1' }, { id: 'x2', isDefault: true }] }), projects: async () => ({ projects: [{ id: 'p', name: 'P', path: 'E:/p' }, { id: 'none', name: '空' }] }) };`,
   'codex/store/state.svelte.js': `export const codex = { sessionId: '', projectId: '' };`,
+  'codex/settings.svelte.js': `import { proxy } from '${SV['svelte/internal/client']}'; const settings = proxy({ instructions: '' }); export const behavior = () => settings;`,
   'agy/api.js': `export const agyApi = { status: async () => ({}), listProjects: async () => ({ projects: [] }) };`,
   'agy/settings.svelte.js': `export const agyPrefs = { status: null, settings: { defaultModel: 'g2' } }; export const ensureAgySettingsLoaded = async () => {}; export const settingsFallbackCaps = () => ({}); export const settingsModelCatalog = () => [{ models: [{ id: 'g1', name: 'G 1' }] }, { models: [{ id: 'g2', name: 'G 2' }] }];`,
 })) writeFileSync(at('web/src/lib/' + f), code);
@@ -290,6 +291,25 @@ test('设置页记着的预设、项目与没存成的字按产品分开', async
   const back = mount(codexProduct); await tick();
   assert.deepEqual([back.cur, back.cwd, back.s.append], ['a', 'E:/codex', '只给 Codex 的字']);
   back.forgetAll(); claude.pick('default'); stops.forEach((f) => f());
+});
+
+test('Codex 共用指令修改或清空后刷新全文，不写入预设', async (t) => {
+  const { behavior } = await load('web/src/lib/codex/settings.svelte.js');
+  const sv = server(), store = codexProduct.store;
+  store.pp.rev = 0; await store.loadPresets();
+  let desk;
+  const stop = effect_root(() => { desk = createDesk(codexProduct); desk.watch(); });
+  t.after(stop);
+  desk.model = 'x1'; flushSync();
+  for (const [i, text] of ['原指令', '新指令', ''].entries()) {
+    behavior().instructions = text; flushSync();
+    assert.equal(desk.fresh, false);
+    await new Promise((resolve) => setTimeout(resolve, 100)); await tick();
+    assert.equal(desk.fresh, true);
+    assert.equal(sv.of('preview').length, i + 1);
+    assert.deepEqual(sv.of('preview')[i].patch, {});
+  }
+  assert.deepEqual(sv.of('save'), []);
 });
 
 test('Codex 与 Antigravity 没有记忆、工具、技能、附件这几样，也没有对应的来源', () => {

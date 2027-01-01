@@ -1,7 +1,6 @@
 package com.claudebridge.app.nh;
 
 import android.app.Activity;
-import android.graphics.Color;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -12,6 +11,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
+
+import com.claudebridge.app.WebBackdrop;
 
 import org.json.JSONObject;
 
@@ -42,7 +43,7 @@ public final class NativeWall implements NhRenderer.Listener, SurfaceHolder.Call
 
     private final Activity act;
     private final WebView web;
-    private final int webBg;
+    private final WebBackdrop backdrop;
     private final Host host;
     private final FrameLayout root;
     private final SurfaceView sv;
@@ -54,10 +55,10 @@ public final class NativeWall implements NhRenderer.Listener, SurfaceHolder.Call
     private float dpr = 3;
     private String parallaxKey = "";
 
-    public static NativeWall create(Activity act, WebView web, int webBg, Host host) { return new NativeWall(act, web, webBg, host); }
+    public static NativeWall create(Activity act, WebView web, WebBackdrop backdrop, Host host) { return new NativeWall(act, web, backdrop, host); }
 
-    private NativeWall(Activity act, WebView web, int webBg, Host host) {
-        this.act = act; this.web = web; this.webBg = webBg; this.host = host;
+    private NativeWall(Activity act, WebView web, WebBackdrop backdrop, Host host) {
+        this.act = act; this.web = web; this.backdrop = backdrop; this.host = host;
         root = new FrameLayout(act);
         sv = new SurfaceView(act);
         sv.getHolder().addCallback(this);
@@ -146,7 +147,7 @@ public final class NativeWall implements NhRenderer.Listener, SurfaceHolder.Call
             root.setVisibility(View.VISIBLE);
             r.reannounce();
         } else {
-            web.setBackgroundColor(webBg);
+            backdrop.setWallpaperReady(false);
             root.setVisibility(View.GONE);
             setRunning(false);
             r.setGlass(null);
@@ -173,7 +174,7 @@ public final class NativeWall implements NhRenderer.Listener, SurfaceHolder.Call
     public void release() { tilt.set(false); r.release(); }
 
     @Override public void onShown() {
-        ui.post(() -> { if (active) web.setBackgroundColor(Color.TRANSPARENT); });
+        ui.post(() -> { if (active) backdrop.setWallpaperReady(true); });
     }
 
     @Override public void onThemeCross(boolean dark) {

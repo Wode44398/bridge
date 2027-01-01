@@ -22,6 +22,7 @@ const Store = await import('./store.mjs');
 const T = await import('./tokens.mjs');
 const O = await import('./oauth.mjs');
 const J = await import('./jwt.mjs');
+const { readSse, sseEvent } = await import('../responses/sse.mjs');
 const { chatToResponses } = await import('./chat-in.mjs');
 const { ChatFromResponses } = await import('./chat-out.mjs');
 const { sanitizeResponses, classify } = await import('./upstream.mjs');
@@ -79,7 +80,7 @@ AUTH = `http://127.0.0.1:${auth.address().port}`;
 
 // —— 假的订阅接口 ——
 const planHits = [];
-const planBehavior = new Map();   // 'A' | 'B' → (body) => 'limit' | 'stream-fail' | null
+const planBehavior = new Map();   // 'A' | 'B' → (body, res) => 'limit' | 'stream-fail' | 'handled' | null
 const sse = (res, evs) => {
   res.writeHead(200, { 'content-type': 'text/event-stream' });
   for (const e of evs) res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
@@ -101,7 +102,8 @@ const plan = http.createServer(async (req, res) => {
   if (req.method === 'POST' && req.url === '/v1/responses') {
     const b = JSON.parse(body);
     planHits.push({ tok, body: b, sid: req.headers.session_id });
-    const how = planBehavior.get(acct)?.(b);
+    const how = planBehavior.get(acct)?.(b, res);
+    if (how === 'handled') return;
     if (how === 'limit') return j(429, { error: { code: 'subscription_sharing_usage_limit_exceeded', message: 'limit', type: 'usage' } });
     if (how === 'stream-fail') return sse(res, [{ type: 'response.created', response: { id: 'r0' } }, { type: 'response.failed', response: { error: { code: 'subscription_sharing_usage_limit_exceeded', message: 'limit' } } }]);
     const last = b.input[b.input.length - 1];
@@ -192,7 +194,9 @@ test('新登录：授权地址按动态注册的规矩拼，回调到本机监�
   assert.equal(new URL(v2.authUrl).searchParams.get('ext_agent_host_id'), q.get('ext_agent_host_id'));
   C.cancelChatgptLogin(v2.id);
   // 建服务
-  const r = C.createFromLogin({ loginId: v.id, assign: [{ id: 'gpt-6.2-sol', agents: ['claude', 'dimensio', 'codex'] }] });
+  assert.equal(s.models[0].contextWindow, 872000, '登录后待勾选的列表显示最大窗口');
+  const agents = ['claude', 'dimensio', 'codex', 'agy'];
+  const r = C.createFromLogin({ loginId: v.id, assign: [{ id: 'gpt-6.2-sol', agents }] });
   sid = r.service.id;
   lineA = r.service.lines[0].id;
   assert.equal(r.service.kind, 'chatgpt');
@@ -213,15 +217,28 @@ test('新登录：授权地址按动态注册的规矩拼，回调到本机监�
   assert.equal(pub.models[0].effortDefault, 'low');
   assert.equal(pub.models[0].audio, false);
   assert.deepEqual(pub.models[0].speeds, ['fast']);
-  assert.deepEqual([pub.models[0].contextWindow, pub.models[0].maxContextWindow], [500000, 872000]);
-  assert.equal(R.catalogView(sid).models[0].maxContextWindow, 872000);
+  const model = r.service.models[0];
+  assert.deepEqual([model.contextWindow, model.auto.contextWindow, model.eff.contextWindow, model.standardContextWindow], [872000, 872000, 872000, 500000]);
+  assert.equal(model.custom, false);
+  assert.equal(JSON.parse(disk).services[0].models[0].contextWindow, 500000, '快照保留上游标准值');
+  const published = (value) => {
+    for (const agent of agents) assert.equal(S.modelServices(agent).find((x) => x.sid === sid).models[0].contextWindow, value, agent);
+  };
+  published(872000);
+  R._resetHubForTests(path.join(tmp, 'hub'));
+  R.refreshHub();
+  published(872000);
+  const cat = R.catalogView(sid).models[0];
+  assert.deepEqual([cat.contextWindow, cat.maxContextWindow, cat.standardContextWindow], [872000, 872000, 500000]);
   const edit = (over) => R.setHubModelAdvanced(sid, 'gpt-6.2-sol', { over }).service.models[0];
-  assert.equal(edit({ contextWindow: 872000 }).eff.contextWindow, 872000);
-  await R.detectHub({ id: sid });
-  for (const agent of ['codex', 'dimensio', 'claude']) {
-    assert.equal(S.modelServices(agent).find((x) => x.sid === sid).models[0].contextWindow, 872000);
-  }
-  assert.equal(edit(null).eff.contextWindow, 500000);
+  assert.equal(edit({ contextWindow: 500000 }).eff.contextWindow, 500000);
+  published(500000);
+  assert.equal(edit({ contextWindow: 384000 }).eff.contextWindow, 384000);
+  const detected = await R.detectHub({ id: sid });
+  assert.equal(detected.models[0].contextWindow, 872000);
+  published(384000);
+  assert.equal(edit(null).eff.contextWindow, 872000);
+  published(872000);
   assert.ok(S.modelServices('codex').some((x) => x.sid === sid && x.responsesUrl));
   // 共享给成员：新建默认不共享，能照普通服务打开 / 关掉，发布出去的跟着变
   assert.equal(pub.members, false);
@@ -304,6 +321,73 @@ test('网关：下一轮把上一步的加密推理塞回调用前面；非流�
   assert.equal(j2.choices[0].message.content, 'done');
   assert.equal(j2.choices[0].finish_reason, 'stop');
   assert.equal(j2.usage.prompt_tokens, 120);
+});
+
+test('Claude 流式续聊：推理条目一到就开思考块，不等摘要，也不把空白当正文或思考内容', async () => {
+  const P = await import('../../claude-providers.mjs');
+  const X = await import('../../claude-providers-proxy.mjs');
+  const { provider } = P.providerFromModelService(S.modelServices('claude').find((x) => x.sid === sid));
+  const model = provider.models.find((m) => m.id === 'gpt-6.2-sol');
+  const env = await X.providerEngineEnv({ PATH: 'x' }, { provider, model, effort: 'high' });
+  const messages = [{ role: 'user', content: '1' }, { role: 'assistant', content: '2' }, { role: 'user', content: '3' }];
+  for (const summary of ['', '摘要']) {
+    let upstream;
+    planBehavior.set('A', (_, res) => {
+      upstream = res;
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(sseEvent({ type: 'response.created' }));
+      if (summary) res.write(sseEvent({ type: 'response.output_item.added', item: { type: 'message' } }));
+      res.write(sseEvent({ type: 'response.output_item.added', item: { type: 'reasoning', id: 'rs' } }));
+      return 'handled';
+    });
+    try {
+      // 先等下游的思考信号，再放行上游余下内容；不能靠把事件一口气发完后检查顺序来证明流式生效。
+      const res = await fetch(`${env.ANTHROPIC_BASE_URL}/v1/messages`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(4000),
+        body: JSON.stringify({ model: model.id, max_tokens: 1000, stream: true, messages }),
+      });
+      assert.equal(res.status, 200);
+      const events = readSse(res.body);
+      assert.equal((await events.next()).value.event, 'message_start');
+      const first = JSON.parse((await events.next()).value.data);
+      assert.equal(first.type, 'content_block_start');
+      assert.equal(first.content_block.type, 'thinking');
+      assert.equal(first.index, 0);
+      if (summary) upstream.write(sseEvent({ type: 'response.reasoning_summary_text.delta', delta: summary }));
+      upstream.write(sseEvent({ type: 'response.output_item.done', item: { type: 'reasoning', id: 'rs' } }));
+      upstream.write(sseEvent({ type: 'response.output_text.delta', delta: '4' }));
+      upstream.end(sseEvent({ type: 'response.completed', response: { usage: { input_tokens: 10, output_tokens: 5 } } }));
+      const rest = [];
+      for await (const ev of events) rest.push(JSON.parse(ev.data));
+      assert.deepEqual(rest.filter((x) => x.content_block).map((x) => [x.index, x.content_block.type]), [[1, 'text']]);
+      assert.deepEqual(rest.filter((x) => x.delta?.type === 'thinking_delta').map((x) => x.delta.thinking), summary ? [summary] : []);
+      assert.deepEqual(rest.filter((x) => x.delta?.type === 'text_delta').map((x) => x.delta.text), ['4']);
+      assert.deepEqual(rest.filter((x) => x.type === 'content_block_stop').map((x) => x.index), [0, 1]);
+      assert.equal(rest.at(-1).type, 'message_stop');
+      const log = X.providerLog(provider.id)[0];
+      assert.ok(log.reasoningStartMs >= 0 && log.firstMs >= log.reasoningStartMs);
+    } finally { upstream?.end(); planBehavior.delete('A'); }
+  }
+});
+
+test('Claude：正文已从 done 补出后，后续推理条目不能插到正文之前', async () => {
+  planBehavior.set('A', (_, res) => {
+    sse(res, [
+      { type: 'response.output_item.done', item: { type: 'message', content: [{ type: 'output_text', text: 'ok' }] } },
+      { type: 'response.output_item.added', item: { type: 'reasoning' } },
+      { type: 'response.completed', response: {} },
+    ]);
+    return 'handled';
+  });
+  try {
+    const res = await fetch(G.gatewayUrl(sid, 'openai') + '/chat/completions', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-bridge-agent': 'claude' },
+      body: JSON.stringify({ model: 'gpt-6.2-sol', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
+    });
+    const text = await res.text();
+    assert.match(text, /"content":"ok"/);
+    assert.doesNotMatch(text, /^:/m);
+  } finally { planBehavior.delete('A'); }
 });
 
 test('令牌快过期：先用刷新令牌换一组新的（带签发的 client_id 与 resource），新的刷新令牌存回去', async () => {
@@ -485,6 +569,26 @@ test('删账号：本地清凭据并吊销刷新令牌；最后一个账号不�
   await new Promise((r) => setTimeout(r, 300));
   assert.ok(revoked.some((x) => /^rt-A-/.test(x.token) && x.client_id === 'oaiapp_A' && x.token_type_hint === 'refresh_token'));
   assert.ok(!S.modelServices('claude').some((x) => x.sid === sid));
+});
+
+test('订阅窗口按型号跟随上限，缺失或不合法时使用标准窗口', () => {
+  const rows = [
+    { id: 'astra', contextWindow: 272000, maxContextWindow: 872000 },
+    { id: 'small', contextWindow: 128000, maxContextWindow: 256000 },
+    { id: 'fallback', contextWindow: 64000 },
+    { id: 'invalid', contextWindow: 32000, maxContextWindow: 16000 },
+  ];
+  const { service, lineId } = R.createHubChatgpt({ catalog: rows, attach() {}, assign: rows.map(({ id }) => ({ id, agents: ['claude'] })) });
+  const windows = () => R.getHubService(service.id).models.map((m) => m.eff.contextWindow);
+  try {
+    assert.deepEqual(windows(), [872000, 256000, 64000, 32000]);
+    R.setHubModelAdvanced(service.id, 'small', { over: { contextWindow: 256000 } });
+    R.touchHubLine(service.id, lineId, rows.map((m) => ({ ...m, source: 'api', maxContextWindow: 960000 })));
+    assert.deepEqual(windows(), [960000, 256000, 960000, 960000], '手动固定的数值即使等于旧上限也不跟随');
+    const { model } = R.catalogAddModel(service.id, { id: 'small', kind: 'text' });
+    assert.equal(model.contextWindow, 960000);
+    assert.deepEqual(model, R.catalogView(service.id).models.find((m) => m.id === 'small'));
+  } finally { R.deleteHubV2(service.id); }
 });
 
 test('单元：翻译与错误分类', () => {

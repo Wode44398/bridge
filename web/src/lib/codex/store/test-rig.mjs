@@ -30,7 +30,18 @@ put('i18n.js', 'export const t = String, tr = String;');
 put('api.js', 'export const api = {};');
 put('bus.js', 'export let emit; export const busOn = fn => { emit = fn; };');
 put('notices.svelte.js', 'export const noticeSessionSeen = () => {};');
-put('dock.svelte.js', 'export const noteCodexAgentBrowser = () => {};');
+put('dock.svelte.js', `
+  export const dock = {}, calls = [];
+  export const codexHost = { state: {}, openFiles: nav => calls.push(['files', nav]),
+    noteBrowser: url => calls.push(['browser', url]), noteTerm: () => calls.push(['term']) };
+`);
+mkdirSync(join(root, 'files'), { recursive: true });
+put('files/fsBroadcast.js', 'export const notifyCrossWindowFs = () => {}, onCrossWindowFs = () => {};');
+put('localfs.js', 'export const localFileUrl = () => "", localReadBlob = () => null;');
+put('preview.svelte.js', 'export const opened = [], openPreview = file => opened.push(file);');
+for (const name of ['uiReport.js', 'phonecmd.js', 'codex/store/workbench.js']) {
+  put(name, readFileSync(new URL('../../' + name, import.meta.url), 'utf8'));
+}
 put('fsSync.svelte.js', 'export const noteFsChange = () => {};');
 put('codex/settings-logic.js', 'export const visibleCodexAccounts = () => [];');
 put('codex/feedback.js', 'export const haptic = () => {}, processHaptic = haptic, resetProcessHaptic = haptic, chime = haptic;');

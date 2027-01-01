@@ -265,6 +265,30 @@ test('readSse：signal 中断时取消上游的流并抛 AbortError；调用方�
   assert.equal(cancelled, 2);
 });
 
+test('readSse：正常终帧不等 HTTP 尾包，读尽后释放连接；超量、超时或中止仍取消', async () => {
+  for (const how of ['end', 'size', 'timeout', 'abort']) {
+    let ctrl, cancelled = false;
+    const ac = new AbortController();
+    const stream = new ReadableStream({
+      start(c) { ctrl = c; c.enqueue(enc.encode('data: finished\n\n')); },
+      cancel() { cancelled = true; },
+    });
+    let finished = false;
+    for await (const ev of readSse(stream, ac.signal, { drainOnReturn: () => finished })) {
+      finished = ev.data === 'finished';
+      break;
+    }
+    assert.equal(cancelled, false);
+    assert.equal(stream.locked, true);
+    if (how === 'end') { ctrl.enqueue(enc.encode('data: [DONE]\n\n')); ctrl.close(); }
+    if (how === 'size') ctrl.enqueue(new Uint8Array(8192));
+    if (how === 'abort') ac.abort();
+    await new Promise((r) => setTimeout(r, how === 'timeout' ? 350 : 0));
+    assert.equal(stream.locked, false, how);
+    assert.equal(cancelled, how !== 'end', how);
+  }
+});
+
 test('Anthropic 流 → Responses SSE：thinking / text / tool_use；usage 的输入含缓存读写；error 事件 → 失败', async () => {
   const text = msgSse([
     { type: 'message_start', message: { id: 'msg_1', usage: { input_tokens: 10, cache_read_input_tokens: 70, cache_creation_input_tokens: 20, output_tokens: 1 } } },

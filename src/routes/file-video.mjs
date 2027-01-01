@@ -1,18 +1,16 @@
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { requireReadCtx } from '../runtime/identity.mjs';
-import { boxed, toolSpawn } from '../runtime/member-box.mjs';
+import { boxed } from '../runtime/member-box.mjs';
 import { safeJoin } from '../runtime/http-file.mjs';
 import { bad, scopeCtx } from './file-core.mjs';
-import { FF_INPUT_GUARD } from './file-media.mjs';
-import { hdrKind, SDR_TAGS, withTonemap } from './video-hdr.mjs';
+import { BusyError, mediaGate, responseSignal, sharedMediaJob } from './file-media/jobs.mjs';
+import { FF_INPUT_GUARD, probeMedia, runMediaProcess } from './file-media/tools.mjs';
+import { hdrKind, SDR_TAGS, videoHdr, withTonemap } from './video-hdr.mjs';
 
 const STREAM_VIDEO_EXT = new Set(['mp4', 'mov', 'webm', 'mkv', 'avi', 'm4v', '3gp']);
-const STREAM_MAX_CONC = 2;
-const REMUX_MAX_CONC = 4;
-let streamCount = 0;
-let remuxCount = 0;
+const streamGate = mediaGate(2, 0);
+const remuxGate = mediaGate(4, 0);
 
 const H264_PROFILE_HEX = {
   'Constrained Baseline': '4240',
@@ -41,68 +39,38 @@ function mseCodecString(video) {
   return null;
 }
 
-let nvencProbe;
-function nvencAvailable() {
-  if (nvencProbe) return nvencProbe;
-  nvencProbe = new Promise((resolve) => {
-    const child = spawn(
-      'ffmpeg',
-      ['-v', 'error', '-f', 'lavfi', '-i', 'color=black:s=256x256:d=0.1', '-frames:v', '1', '-c:v', 'h264_nvenc', '-f', 'null', '-'],
-      { windowsHide: true },
-    );
-    child.on('error', () => resolve(false));
-    child.stderr.on('data', () => {});
-    child.on('close', (code) => resolve(code === 0));
-  });
-  return nvencProbe;
+let nvencReady;
+function nvencAvailable(signal) {
+  if (nvencReady !== undefined) return nvencReady;
+  return sharedMediaJob('nvenc', async (jobSignal) => {
+    try {
+      // 固定的内置色块用于检查编码器，无需访问用户文件。
+      await runMediaProcess('ffmpeg', [
+        '-v', 'error', '-f', 'lavfi', '-i', 'color=black:s=256x256:d=0.1', '-frames:v', '1', '-c:v', 'h264_nvenc', '-f', 'null', '-',
+      ], { file: '', signal: jobSignal, timeout: 10000 });
+      nvencReady = true;
+    } catch {
+      jobSignal.throwIfAborted();
+      nvencReady = false;
+    }
+    return nvencReady;
+  }, signal);
 }
 
-const probeCache = new Map();
-function ffprobeMeta(file) {
-  return new Promise((resolve, reject) => {
-    const child = toolSpawn(file, 'ffprobe', [
-      '-v', 'error',
-      '-show_entries', 'stream=codec_type,codec_name,profile,level,width,height,color_transfer:format=duration,bit_rate',
-      '-of', 'json',
-      ...FF_INPUT_GUARD, file,
-    ], { windowsHide: true });
-    let output = '';
-    let errorOutput = '';
-    child.stdout.on('data', (data) => { output += data; });
-    child.stderr.on('data', (data) => { if (errorOutput.length < 2000) errorOutput += data; });
-    child.on('error', reject);
-    child.on('close', (code) => {
-      if (code !== 0) return reject(new Error(`ffprobe exit ${code} ${errorOutput.slice(0, 120)}`));
-      try {
-        const parsed = JSON.parse(output);
-        const streams = parsed.streams || [];
-        const video = streams.find((stream) => stream.codec_type === 'video') || {};
-        resolve({
-          duration: parseFloat(parsed.format?.duration) || 0,
-          width: video.width || 0,
-          height: video.height || 0,
-          vcodec: video.codec_name || '',
-          bitrate: parseInt(parsed.format?.bit_rate, 10) || 0,
-          hasAudio: streams.some((stream) => stream.codec_type === 'audio'),
-          mseCodecs: mseCodecString(video),
-          hdr: hdrKind(video.color_transfer),   // 'pq' | 'hlg' | ''：流畅档按它决定要不要做色调映射
-        });
-      } catch (error) {
-        reject(error);
-      }
-    });
-  });
-}
-
-async function metaOf(file, stat) {
-  const key = `${file}|${stat.mtimeMs}|${stat.size}`;
-  let metadata = probeCache.get(key);
-  if (!metadata) {
-    metadata = await ffprobeMeta(file);
-    if (probeCache.size > 200) probeCache.clear();
-    probeCache.set(key, metadata);
-  }
-  return metadata;
+async function metaOf(file, stat, signal) {
+  const parsed = await probeMedia(file, stat, signal);
+  const streams = parsed.streams || [];
+  const video = streams.find((stream) => stream.codec_type === 'video') || {};
+  return {
+    duration: parseFloat(parsed.format?.duration) || 0,
+    width: video.width || 0,
+    height: video.height || 0,
+    vcodec: video.codec_name || '',
+    bitrate: parseInt(parsed.format?.bit_rate, 10) || 0,
+    hasAudio: streams.some((stream) => stream.codec_type === 'audio'),
+    mseCodecs: mseCodecString(video),
+    hdr: hdrKind(video.color_transfer),   // 'pq' | 'hlg' | ''：流畅档按它决定要不要做色调映射
+  };
 }
 
 export async function handleStream(req, res, url, identify) {
@@ -118,23 +86,34 @@ export async function handleStream(req, res, url, identify) {
   const ext = path.extname(file).slice(1).toLowerCase();
   if (!STREAM_VIDEO_EXT.has(ext)) return bad(res, 415, 'not a video');
 
-  if (url.searchParams.get('probe') === '1') {
-    try {
-      const metadata = await metaOf(file, stat);
-      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'private, max-age=3600' });
-      res.end(JSON.stringify(metadata));
-    } catch (error) {
-      // 细节（stderr 里有服务器绝对路径）只进日志，客户端只拿通用错误码
-      console.warn('[file-video] probe_failed', String(error?.message || error).slice(0, 300));
-      bad(res, 500, 'probe_failed');
-    }
-    return;
-  }
-
+  const signal = responseSignal(res);
+  const probe = url.searchParams.get('probe') === '1';
   const remux = url.searchParams.get('remux') === '1';
-  if (remux ? remuxCount >= REMUX_MAX_CONC : streamCount >= STREAM_MAX_CONC) {
-    return bad(res, 503, 'transcoder busy');
+  try {
+    if (probe) {
+      const metadata = await metaOf(file, stat, signal);
+      if (signal.aborted) return;
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'private, max-age=3600' });
+      return res.end(JSON.stringify(metadata));
+    }
+    // 在第一次等待前占位，编码器与 HDR 探测期间也算在转码预算里。
+    const gate = remux ? remuxGate : streamGate;
+    await gate(() => sendStream(file, stat, remux, url, res, signal), signal);
+  } catch (error) {
+    if (signal.aborted || res.destroyed) return;
+    if (res.headersSent) return res.destroy();
+    if (error instanceof BusyError) {
+      res.setHeader('Retry-After', '3');
+      return bad(res, 503, probe ? 'media tools busy' : 'transcoder busy');
+    }
+    // stderr 可能包含服务器上的绝对路径。
+    const code = probe ? 'probe_failed' : 'transcode_failed';
+    console.warn('[file-video]', code, String(error?.message || error).slice(0, 300));
+    bad(res, 500, code);
   }
+}
+
+async function sendStream(file, stat, remux, url, res, signal) {
   let time = parseFloat(url.searchParams.get('t') || '0');
   if (!Number.isFinite(time) || time < 0) time = 0;
 
@@ -152,9 +131,9 @@ export async function handleStream(req, res, url, identify) {
     ];
   } else {
     // 沙箱里没有显卡设备，用 CPU 编
-    const nvenc = !boxed(file) && await nvencAvailable();
+    const nvenc = !boxed(file) && await nvencAvailable(signal);
     // HDR 源（PQ / HLG）缩完再做色调映射，不然 8 位 BT.709 的流畅档整片发灰；探测失败当 SDR，不挡转码
-    const hdr = (await metaOf(file, stat).catch(() => null))?.hdr || '';
+    const hdr = await videoHdr(file, stat, signal);
     const videoEncoder = nvenc
       ? ['-c:v', 'h264_nvenc', '-preset', 'p4', '-rc', 'vbr', '-cq', '26', '-maxrate', '6M', '-bufsize', '12M']
       : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-maxrate', '6M', '-bufsize', '12M'];
@@ -175,45 +154,20 @@ export async function handleStream(req, res, url, identify) {
     ];
   }
 
-  const child = toolSpawn(file, 'ffmpeg', args, { windowsHide: true });
-  if (remux) remuxCount += 1;
-  else streamCount += 1;
-  let done = false;
-  const finish = () => {
-    if (done) return;
-    done = true;
-    if (remux) remuxCount -= 1;
-    else streamCount -= 1;
-    try { child.kill(); } catch {}
-  };
-  let errorOutput = '';
   let started = false;
-  child.stderr.on('data', (data) => { if (errorOutput.length < 2000) errorOutput += data; });
-  child.stdout.on('data', (chunk) => {
-    if (done) return;
-    if (!started) {
-      started = true;
-      res.writeHead(200, { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store' });
-    }
-    if (!res.write(chunk)) {
-      child.stdout.pause();
-      res.once('drain', () => { try { child.stdout.resume(); } catch {} });
-    }
+  await runMediaProcess('ffmpeg', args, {
+    file, signal, timeout: 0,   // 播放器可长期暂停，对流不设整段超时
+    onData(chunk, source) {
+      if (!started) {
+        started = true;
+        res.writeHead(200, { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store' });
+      }
+      if (!res.write(chunk)) {
+        source.pause();
+        res.once('drain', () => source.resume());
+      }
+    },
   });
-  child.stdout.on('end', () => {
-    if (started && !done) { try { res.end(); } catch {} }
-  });
-  const fail = () => {
-    if (!started && !res.headersSent) {
-      if (errorOutput.trim()) console.warn('[file-video] transcode_failed', errorOutput.trim().slice(0, 300));
-      bad(res, 500, 'transcode_failed');
-    }
-    finish();
-  };
-  child.on('error', fail);
-  child.on('close', (code) => {
-    if (code !== 0 || !started) fail();
-    else finish();
-  });
-  res.on('close', finish);
+  if (!started) throw new Error('empty stream');
+  if (!signal.aborted) res.end();
 }

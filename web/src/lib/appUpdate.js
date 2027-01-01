@@ -99,7 +99,9 @@ export function updateBlocked() {
  * 只问自己连着的这台服务器（S1-4：App 跟着服务端走，版本对齐策略见服务端 src/runtime/apk-source.mjs）。
  */
 export async function fetchLatest() {
-  const r = await fetch(apiUrl('/api/app/version'), { cache: 'no-store' });
+  // 限时：线路换了以后，发往旧地址的请求可能一直不回，自动检查同时只有一个，会把后面的全堵住
+  const signal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(15_000) : undefined;
+  const r = await fetch(apiUrl('/api/app/version'), { cache: 'no-store', signal });
   if (!r.ok) throw new Error('HTTP ' + r.status);
   const v = await r.json();
   updateInfo.latest = v;
@@ -160,6 +162,7 @@ export async function startUpdate(latest = {}) {
   }
   const a = A();
   if (!a) return null;   // 网页：刷新即最新，绝不把带令牌的安装包地址交给浏览器
+  try { a.remove?.('bridge-update-later'); } catch {}   // 用户自己点的下载：选过「稍后」也照常在下好时发通知
   if (hasSilentUpdate()) return a.autoFetchUpdate(downloadUrl(), latest.code || 0, latest.sha256 || '');
   if (a.startUpdate) return a.startUpdate(downloadUrl());
   // 很老的安卓壳（没有下载桥）：只能交给 WebView 打开下载地址
@@ -189,42 +192,14 @@ export function setAutoUpdateEnabled(on) {
   try { localStorage.setItem(AUTO_KEY, on ? '1' : '0'); } catch {}
 }
 
-// —— 更新推送（Android 壳）——
-// 静默下载本身是无声的：包早就躺在手机里，用户却要哪天逛到设置页才发现「一键更新」。
-// 落地即发一条系统通知（点击进 app），每个 versionCode 只推一次（localStorage 记账，
-// 免得每次启动都响）。桌面壳有自己的更新 UI，不走这条。
-const NOTIFIED_KEY = 'bridge-update-notified';
-const notifiedCode = () => { try { return +localStorage.getItem(NOTIFIED_KEY) || 0; } catch { return 0; } };
-function pushReadyNotice(latest = {}) {
-  const code = latest.code || 0;
-  if (!code || code <= nativeVersion() || notifiedCode() >= code) return;
-  try {
-    A()?.showNotification?.(
-      t('The Bridge · 新版本已就绪'),
-      t('v{version} 已下载完成。点击打开，然后在「设置 › 关于」中安装。', { version: latest.name || code }),
-    );
-    localStorage.setItem(NOTIFIED_KEY, String(code));
-  } catch { /* 没给通知权限 / 旧壳没这个接口：静默跳过 */ }
+// 启动、重连到新版服务器、切回前台时调用（时机在 lib/updatePrompt.svelte.js）：两种本地壳都只在确认新版后静默下载；网页版不做。
+// 设置里关了「自动检查更新」就什么都不做。安卓有可更新的版本时回那一版的信息（更新卡据此弹出），查过了没有回 null，没查（开关关着）或没查成回 undefined。
+let checking = null;
+export function autoCheckUpdate() {
+  return (checking ||= runAutoCheck().finally(() => { checking = null; }));
 }
-// 下载跑在系统 DownloadManager 里，落地时机不定：探到 ready 就推。
-// 有界轮询（3s × 100 ≈ 5 分钟）并在失败/超时收尾——不留无限循环。
-// 'none' 要连着三拍才算失败：刚入队时 autoFetchUpdate 还在 UI 线程上排队、
-// 状态尚未落到 SharedPreferences，首拍误判会把表停在起跑线上。
-function watchUntilReady(latest) {
-  let left = 100, gone = 0;
-  const timer = setInterval(() => {
-    const st = updateState();
-    if (st.state === 'ready' && st.code === latest.code) { clearInterval(timer); pushReadyNotice(latest); return; }
-    if (st.state === 'failed') { clearInterval(timer); return; }
-    gone = st.state === 'none' ? gone + 1 : 0;
-    if (--left <= 0 || gone >= 3) clearInterval(timer);   // 超时/失败：下次启动再说
-  }, 3000);
-}
-
-// boot 时调用：两种本地壳都只在确认新版后静默下载，不阻塞启动；网页版不做。
-// 设置里关了「自动检查更新」就什么都不做。
-export async function autoCheckUpdate() {
-  if (!autoUpdateEnabled()) return;
+async function runAutoCheck() {
+  if (!autoUpdateEnabled()) return undefined;
   try {
     if (desktopUpdates) {
       const checked = await desktopUpdates.check();
@@ -232,24 +207,18 @@ export async function autoCheckUpdate() {
       if (checked?.available && !['downloading', 'ready', 'installing', 'waiting-idle', 'handing-off'].includes(updateState().state)) {
         await desktopUpdates.download();
       }
-      return;
+      return null;
     }
-    if (!isOffline() || !hasSilentUpdate()) return;
+    if (!isOffline() || !hasSilentUpdate()) return null;
     const v = await fetchLatest();
-    if (!v || v.available === false || (v.code || 0) <= nativeVersion()) return;
+    if (!v || v.available === false || (v.code || 0) <= nativeVersion()) return null;
     // 这一版上次因签名不同被拒装：别每次启动都再下一遍十几 MB（设置里写明要卸载重装）
-    if (updateInfo.blocked) return;
+    if (updateInfo.blocked) return null;
     const st = updateState();
-    // 已在途/已就绪：不重复入队，但仍要把「就绪」推给用户（可能是上次启动下完的，
-    // 他根本不知道包已经躺在那儿了）。
-    if (st.state !== 'none' && st.state !== 'failed' && st.code === v.code) {
-      if (st.state === 'ready') pushReadyNotice(v);
-      else if (st.state === 'downloading') watchUntilReady(v);
-      return;
-    }
-    A().autoFetchUpdate(downloadUrl(), v.code, v.sha256 || '');
-    watchUntilReady(v);
-  } catch { /* 离线/失败静默，下次启动或设置页手动重试 */ }
+    // 已在途 / 已就绪：不重复入队
+    if (st.state === 'none' || st.state === 'failed' || st.code !== v.code) A().autoFetchUpdate(downloadUrl(), v.code, v.sha256 || '');
+    return v;
+  } catch { return undefined; /* 离线 / 失败静默，下次再说或设置页手动重试 */ }
 }
 
 /**
@@ -295,7 +264,7 @@ export async function appVersionLine() {
 //             比离线退避（5s 起 ×1.6、封顶 60s）快得多——装更新要停一两分钟，退避早就拉到半分钟以上了；
 //   cancelled / expired：挂起时提示过的话，说一声这次不重启 / 不更新了。
 // 回来以后（离线恢复，或总线重连收到 hello）问一次 /api/app/version：版本变了说「已更新到 x」；服务器发的网页（浏览器、
-// 连远端的桌面壳）还是旧前端，提示刷新；离线 App 顺手按 S1-4 把同版本的 App 下好（autoCheckUpdate）。
+// 连远端的桌面壳）还是旧前端，提示刷新；离线 App 由 lib/updatePrompt.svelte.js 在重连时检查并下好同版本的 App。
 let restartToastKey = '';
 let goingFrom = null;       // { current, reason, at, sawDown }：动手前那个进程的版本；sawDown = 之后真断过
 let comebackTimer = null;
@@ -381,7 +350,6 @@ async function onComeback(sure = false) {
   const now = v.server && v.server.name ? String(v.server.name) : '';
   if (now && from.current && now !== from.current) {
     restartToast(isOffline() ? t('服务器已更新到 v{v}', { v: now }) : t('服务器已更新到 v{v}，刷新页面即可使用新版本', { v: now }));
-    if (platform() === 'android') autoCheckUpdate();
   } else restartToast(t('服务器已恢复'));
 }
 

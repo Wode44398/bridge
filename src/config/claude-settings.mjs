@@ -167,7 +167,7 @@ export const CLAUDE_SETTINGS = Object.freeze([
 
   // —— 此电脑（主机级，管理员）——
   { key: 'keepAwake', group: 'host', scope: 'host', type: 'bool', default: true, admin: true,
-    label: 'Claude 工作时保持唤醒', desc: '会话运行期间阻止电脑进入睡眠，屏幕仍会正常关闭。' },
+    label: 'Claude 或 Codex 工作时保持唤醒', desc: '会话运行期间阻止电脑进入睡眠，屏幕仍会正常关闭。' },
   { key: 'keepAwakeOnBattery', group: 'host', scope: 'host', type: 'bool', default: true, admin: true, dependsOn: 'keepAwake',
     label: '使用电池时也保持唤醒' },
 

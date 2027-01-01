@@ -194,7 +194,10 @@ export function fileIcon(name, { size = 32, type = null } = {}) {
     const k = label ? 1.12 : 1.25, cy = label ? 32.4 : 37.6;
     body = shadow(SHEET) + `<path class="pp" d="${SHEET}" stroke-width="${n(hair)}"/><path class="fd" d="${FOLD}" stroke-width="${n(hair)}" stroke-linejoin="round"/>`;
     if (t.glyph) body += glyphGroup(G[t.glyph], k, 32, cy, tpx / (k * u));
-    if (label) body += `<text class="lb" x="32" y="54.2" text-anchor="middle" font-size="${label.length > 4 ? 6.6 : 7.4}">${label}</text>`;
+    if (label) {
+      const text = label.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+      body += `<text class="lb" x="32" y="54.2" text-anchor="middle" font-size="${label.length > 4 ? 6.6 : 7.4}">${text}</text>`;
+    }
   } else if (t.shape === 'card') {
     const d = rect(6, 12, 52, 40, 6.5), sw = n(tpx / u);
     body = shadow(d) + `<path class="pp" d="${d}" stroke-width="${n(hair)}"/>`;

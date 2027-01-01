@@ -751,8 +751,10 @@
   /* 原生相机：画面在 WebView 底下，页面整层透明，只留扫码层（其余界面藏起来，不然透出来） */
   :global(html.ncam), :global(html.ncam body) { background: transparent !important; }
   :global(html.ncam body *) { visibility: hidden; }
-  :global(html.ncam .ps), :global(html.ncam .ps *) { visibility: visible; }
-  .ps.native { background: transparent; }
+  /* 只放行本组件的取景层，登录页桥拱和部分图标也用了 .ps。 */
+  :global(html.ncam) .ps, :global(html.ncam) .ps :global(*) { visibility: visible; }
+  /* 折叠屏展开时，浏览器会为保留焦点而滚动取景层，原生画面却不跟着滚。 */
+  .ps.native { background: transparent; overflow: clip; }
   .ps { position: fixed; inset: 0; z-index: 400; overflow: hidden; color: #fff;
     background: radial-gradient(120% 80% at 50% 38%, #1d1b18 0%, #0c0b0a 70%);
     font-family: var(--font-brand-sans), -apple-system, BlinkMacSystemFont, system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;

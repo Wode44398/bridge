@@ -3,9 +3,10 @@
 // 只为读数起的进程几分钟没人用就停（hosts.mjs probeHost）。读数不落盘：窗口一重置，存下来的数就是错的。
 
 import { LOCAL_ID, activeAccountId, accountIsFrozen, getAccount, listAccounts } from './accounts.mjs';
-import { hostStatus, probeHost } from './hosts.mjs';
+import { ensureHost, hostStatus, probeHost } from './hosts.mjs';
 import { limitsOutdated, readLimits } from './limits.mjs';
-import { loggedIn } from './router.mjs';
+import { eligible, loggedIn, smartRouting } from './router.mjs';
+import { catalogOutdated, modelsFor } from '../models/catalog.mjs';
 
 const RETRY_MS = 10 * 60_000;   // 自动读没读到的（起不来、登录失效），隔这么久再试，免得每次打开页面都起一遍
 const AT_ONCE = 3;              // 号多时别一口气起一排进程
@@ -30,12 +31,13 @@ function hiddenTwin(list) {
   return keepLocal ? other.id : LOCAL_ID;
 }
 
-function wanted(a, { force, now, hidden }) {
+function wanted(a, { force, now, hidden, catalogs }) {
   if (a.disabled || a.kind === 'apikey' || a.id === hidden || !loggedIn(a)) return false;
   if (hostStatus(a.id).state !== 'stopped') return false;   // 在跑的由 readLimits 直接读；退避中的不催
   if (force) return true;
   // 冻结是让它歇着，不自动起；手动刷新是人要看，照读
-  return !accountIsFrozen(a) && limitsOutdated(a.id, now) && now - (triedAt.get(a.id) || 0) >= RETRY_MS;
+  const due = catalogs ? catalogOutdated(a.id, now) : limitsOutdated(a.id, now);
+  return !accountIsFrozen(a) && due && now - (triedAt.get(a.id) || 0) >= RETRY_MS;
 }
 
 async function slot(fn) {
@@ -44,14 +46,15 @@ async function slot(fn) {
   finally { const next = queue.shift(); if (next) next(); else busy -= 1; }   // 名额直接交给下一个
 }
 
-function wakeOne(id, now) {
+function wakeOne(id, now, force) {
   triedAt.set(id, now);
   running.set(id, slot(async () => {
     // 排队期间可能被停用、删掉，或者已经有人用起来了
     const a = getAccount(id);
-    if (!a || a.disabled || !loggedIn(a)) return;
+    if (!a || a.disabled || !loggedIn(a) || (!force && accountIsFrozen(a))) return;
     if (hostStatus(id).state === 'stopped') await probeHost(id);
-    await readLimits(id, { force: true });
+    // 额度和模型目录共用一次唤醒，避免额度刚读到但备用账号的速度档仍为空。
+    await Promise.all([readLimits(id, { force: true }), modelsFor(id, { force: true })]);
   }).catch((e) => { console.warn(`[codex] 读取停着的号的额度失败（${id}）：`, String(e?.message || e).split('\n')[0].slice(0, 200)); })
     .finally(() => running.delete(id)));
 }
@@ -62,9 +65,28 @@ function wakeOne(id, now) {
  * @returns {{ ids: string[], done: Promise<any> }} 此刻正在读的号（含之前叫起、还没读完的）
  */
 export function wakeForLimits({ force = false, now = Date.now() } = {}) {
+  return probeAccounts({ force, now });
+}
+
+function probeAccounts({ force = false, now = Date.now(), candidates = null }) {
   const list = listAccounts(), hidden = hiddenTwin(list);
-  for (const a of list) if (!running.has(a.id) && wanted(a, { force, now, hidden })) wakeOne(a.id, now);
+  for (const a of candidates || list) {
+    if (!running.has(a.id) && wanted(a, { force, now, hidden, catalogs: !!candidates })) wakeOne(a.id, now, force);
+  }
   return { ids: [...running.keys()], done: Promise.all(running.values()) };
+}
+
+// 智能分派要在发第一条消息前知道备用号支持的档位。沿用额度探测的并发上限、退避和空闲回收。
+export function wakeSpeedCatalogs(ctx) {
+  if (ctx.kind === 'admin' && smartRouting(ctx)) return probeAccounts({ candidates: eligible(ctx) });
+}
+
+// 续聊不能把尚未读到的原账号目录当成缺档，否则会平白搬动会话。只等本轮原本就会使用的进程。
+export async function preparePinnedCatalog(ctx, id) {
+  if (!id || id === 'hub' || !smartRouting(ctx) || !catalogOutdated(id) || !eligible(ctx).some(a => a.id === id)) return;
+  const job = running.get(id) || ensureHost(id).then(() => modelsFor(id));
+  try { await Promise.race([job, new Promise(r => setTimeout(r, 8000).unref?.())]); }
+  catch { /* 目录未知时保留原号，启动错误由实际开轮报告。 */ }
 }
 
 export function _resetWakeForTest() { triedAt.clear(); running.clear(); queue.length = 0; busy = 0; }

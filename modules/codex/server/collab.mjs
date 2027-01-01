@@ -25,6 +25,8 @@ import { billingUser, quotaBlock } from '@bridge/core/runtime/quota.mjs';
 import { noteTurnStart } from '@bridge/core/users.mjs';
 import { labelOf } from '@bridge/core/collab/drivers.mjs';
 import { codexGenKey } from './agents/codex/gen.mjs';
+import { cancelRecovery, hasRecovery, recoverySaved, SAVE_ERROR } from './recovery/state.mjs';
+import { stopChildTurns } from './subagents/requests.mjs';
 import { listProjects, getProject, createProject, authorizeProjectPath } from './codex-projects.mjs';
 import * as codexHist from './codex-history.mjs';
 import { ownsThread, threadTraces } from './ownership.mjs';
@@ -328,11 +330,18 @@ export const codexCollabDriver = {
       return { ok: false, ...(r?.gone ? { gone: true } : {}), reason: r?.reason || 'Codex 没收下' };
     } catch (e) { return { ok: false, reason: String((e && e.message) || e) }; }
   },
-  // 停：同 /api/codex/stop（abort 这一轮；编排收尾时照常走收工回调）
+  autoResuming: hasRecovery,
+  // 父会话可能已收尾，仍有原生子任务或自动继续在等待。工作组暂停也必须收掉它们。
   async stop(ctx, sid) {
     const g = genOf(ctx, sid);
-    if (!g || g.done) return { ok: true, wasRunning: false };
-    try { g.abort.abort(); return { ok: true, wasRunning: true }; }
+    try {
+      const pending = cancelRecovery(ctx, sid);
+      const live = g && !g.done;
+      if (live) g.abort.abort();
+      const children = await stopChildTurns(ctx, sid);
+      if (!recoverySaved()) return { ok: false, wasRunning: true, reason: SAVE_ERROR };
+      return { ok: true, wasRunning: !!(pending || live || children) };
+    }
     catch (e) { return { ok: false, wasRunning: true, reason: String((e && e.message) || e) }; }
   },
   // —— 管会话（约定见 src/collab/drivers.mjs；实现在 collab/manage.mjs）——

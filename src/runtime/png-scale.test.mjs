@@ -35,6 +35,18 @@ test('非整数比例与只缩不放', () => {
   assert.equal(scalePng(buf, 3000), buf, '目标更大就原样返回');
 });
 
+test('只取一块再缩：取的是那块的内容，越出原图的部分截掉', () => {
+  const buf = encodePng(image(200, 100, 3, (x, y) => [x, y, 9]));
+  const same = decodePng(scalePng(buf, 40, 20, { x: 60, y: 30, width: 40, height: 20 }));
+  assert.deepEqual([same.width, same.height], [40, 20]);
+  assert.deepEqual([...same.data.subarray(0, 3)], [60, 30, 9], '不缩就是原样');
+  const half = decodePng(scalePng(buf, 20, 0, { x: 60, y: 30, width: 40, height: 20 }));
+  assert.deepEqual([half.width, half.height], [20, 10]);
+  assert.deepEqual([...half.data.subarray(0, 3)], [61, 31, 9], '2×2 平均');
+  const edge = decodePng(scalePng(buf, 10, 0, { x: 190, y: 90, width: 40, height: 40 }));
+  assert.deepEqual([edge.width, edge.height], [10, 10]);
+});
+
 test('不是 PNG 就报错', () => {
   assert.throws(() => decodePng(Buffer.from('nope')), /不是 PNG/);
 });

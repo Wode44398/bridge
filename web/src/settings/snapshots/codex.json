@@ -47,6 +47,12 @@
    "codex.mySandbox：status",
    "codex.myRuns：status"
   ],
+  "agents/codex/chat ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"]": [
+   "[recovery]",
+   "codex.autoResumeOnRestart：toggle",
+   "codex.autoResumeOnNetwork：toggle",
+   "codex.autoContinueOnLimit：toggle"
+  ],
   "agents/codex/dispatch ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:trusted": [
    "[main]",
    "codexDispatch.policy：panel Dispatch",
@@ -66,6 +72,7 @@
    "codexLocal.promptSuggestions：toggle",
    "codexLocal.splitUltra：toggle",
    "codexLocal.brief：toggle",
+   "codexLocal.showEditedFiles：toggle",
    "codexLocal.tokenUsage：toggle",
    "codexLocal.tokenSpeed：toggle",
    "[feel]",
@@ -136,20 +143,26 @@
    "codex.verbosity：choice",
    "codex.summary：choice"
   ],
-  "agents/codex/chat ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:admin": [
-   "[main]",
+  "agents/codex/chat ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"]": [
+   "[main] | who:admin",
    "codex.askUser：toggle",
    "codex.askWait：toggle",
    "codex.goals：toggle",
-   "[style]",
+   "codex.subagentLimit：number",
+   "[recovery]",
+   "codex.autoResumeOnRestart：toggle",
+   "codex.autoResumeOnNetwork：toggle",
+   "codex.autoContinueOnLimit：toggle",
+   "[cache] | who:admin",
+   "codex.cacheExpiry：choice",
+   "codex.cacheMinutes：choice ? 非（codex.cacheExpiry = \"off\"）",
+   "[style] | who:admin",
    "codex.baseStyle：choice",
    "codex.warmth：choice",
    "codex.enthusiasm：choice",
    "codex.formatting：choice",
    "codex.emoji：choice",
-   "codex.resetStyle：action ? codex.styled",
-   "[words]",
-   "codex.instructions：text，改成  时确认"
+   "codex.resetStyle：action ? codex.styled"
   ],
   "agents/codex/prompt ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:admin": [
    "[main]",
@@ -158,7 +171,9 @@
    "codexPrompt.presets › codexPrompt.g-base",
    "codexPrompt.presets › codexPrompt.append",
    "codexPrompt.presets › codexPrompt.files",
-   "codexPrompt.presets › codexPrompt.assign"
+   "codexPrompt.presets › codexPrompt.assign",
+   "[words]",
+   "codex.instructions：text，改成  时确认"
   ],
   "agents/codex/dispatch ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:trusted": [
    "[main]",
@@ -203,6 +218,7 @@
    "codexLocal.promptSuggestions：toggle",
    "codexLocal.splitUltra：toggle",
    "codexLocal.brief：toggle",
+   "codexLocal.showEditedFiles：toggle",
    "codexLocal.tokenUsage：toggle",
    "codexLocal.tokenSpeed：toggle",
    "[feel]",
@@ -282,20 +298,26 @@
    "codex.verbosity：choice",
    "codex.summary：choice"
   ],
-  "agents/codex/chat ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:admin": [
-   "[main]",
+  "agents/codex/chat ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"]": [
+   "[main] | who:admin",
    "codex.askUser：toggle",
    "codex.askWait：toggle",
    "codex.goals：toggle",
-   "[style]",
+   "codex.subagentLimit：number",
+   "[recovery]",
+   "codex.autoResumeOnRestart：toggle",
+   "codex.autoResumeOnNetwork：toggle",
+   "codex.autoContinueOnLimit：toggle",
+   "[cache] | who:admin",
+   "codex.cacheExpiry：choice",
+   "codex.cacheMinutes：choice ? 非（codex.cacheExpiry = \"off\"）",
+   "[style] | who:admin",
    "codex.baseStyle：choice",
    "codex.warmth：choice",
    "codex.enthusiasm：choice",
    "codex.formatting：choice",
    "codex.emoji：choice",
-   "codex.resetStyle：action ? codex.styled",
-   "[words]",
-   "codex.instructions：text，改成  时确认"
+   "codex.resetStyle：action ? codex.styled"
   ],
   "agents/codex/prompt ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:admin": [
    "[main]",
@@ -304,7 +326,9 @@
    "codexPrompt.presets › codexPrompt.g-base",
    "codexPrompt.presets › codexPrompt.append",
    "codexPrompt.presets › codexPrompt.files",
-   "codexPrompt.presets › codexPrompt.assign"
+   "codexPrompt.presets › codexPrompt.assign",
+   "[words]",
+   "codex.instructions：text，改成  时确认"
   ],
   "agents/codex/dispatch ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:trusted": [
    "[main]",
@@ -349,6 +373,7 @@
    "codexLocal.promptSuggestions：toggle",
    "codexLocal.splitUltra：toggle",
    "codexLocal.brief：toggle",
+   "codexLocal.showEditedFiles：toggle",
    "codexLocal.tokenUsage：toggle",
    "codexLocal.tokenSpeed：toggle",
    "[feel]",
@@ -427,20 +452,26 @@
    "codex.verbosity：choice",
    "codex.summary：choice"
   ],
-  "agents/codex/chat ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:admin": [
-   "[main]",
+  "agents/codex/chat ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"]": [
+   "[main] | who:admin",
    "codex.askUser：toggle",
    "codex.askWait：toggle",
    "codex.goals：toggle",
-   "[style]",
+   "codex.subagentLimit：number",
+   "[recovery]",
+   "codex.autoResumeOnRestart：toggle",
+   "codex.autoResumeOnNetwork：toggle",
+   "codex.autoContinueOnLimit：toggle",
+   "[cache] | who:admin",
+   "codex.cacheExpiry：choice",
+   "codex.cacheMinutes：choice ? 非（codex.cacheExpiry = \"off\"）",
+   "[style] | who:admin",
    "codex.baseStyle：choice",
    "codex.warmth：choice",
    "codex.enthusiasm：choice",
    "codex.formatting：choice",
    "codex.emoji：choice",
-   "codex.resetStyle：action ? codex.styled",
-   "[words]",
-   "codex.instructions：text，改成  时确认"
+   "codex.resetStyle：action ? codex.styled"
   ],
   "agents/codex/prompt ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:admin": [
    "[main]",
@@ -449,7 +480,9 @@
    "codexPrompt.presets › codexPrompt.g-base",
    "codexPrompt.presets › codexPrompt.append",
    "codexPrompt.presets › codexPrompt.files",
-   "codexPrompt.presets › codexPrompt.assign"
+   "codexPrompt.presets › codexPrompt.assign",
+   "[words]",
+   "codex.instructions：text，改成  时确认"
   ],
   "agents/codex/dispatch ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:trusted": [
    "[main]",
@@ -494,6 +527,7 @@
    "codexLocal.promptSuggestions：toggle",
    "codexLocal.splitUltra：toggle",
    "codexLocal.brief：toggle",
+   "codexLocal.showEditedFiles：toggle",
    "codexLocal.tokenUsage：toggle",
    "codexLocal.tokenSpeed：toggle",
    "[feel]",
@@ -572,20 +606,26 @@
    "codex.verbosity：choice",
    "codex.summary：choice"
   ],
-  "agents/codex/chat ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:admin": [
-   "[main]",
+  "agents/codex/chat ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"]": [
+   "[main] | who:admin",
    "codex.askUser：toggle",
    "codex.askWait：toggle",
    "codex.goals：toggle",
-   "[style]",
+   "codex.subagentLimit：number",
+   "[recovery]",
+   "codex.autoResumeOnRestart：toggle",
+   "codex.autoResumeOnNetwork：toggle",
+   "codex.autoContinueOnLimit：toggle",
+   "[cache] | who:admin",
+   "codex.cacheExpiry：choice",
+   "codex.cacheMinutes：choice ? 非（codex.cacheExpiry = \"off\"）",
+   "[style] | who:admin",
    "codex.baseStyle：choice",
    "codex.warmth：choice",
    "codex.enthusiasm：choice",
    "codex.formatting：choice",
    "codex.emoji：choice",
-   "codex.resetStyle：action ? codex.styled",
-   "[words]",
-   "codex.instructions：text，改成  时确认"
+   "codex.resetStyle：action ? codex.styled"
   ],
   "agents/codex/prompt ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:admin": [
    "[main]",
@@ -594,7 +634,9 @@
    "codexPrompt.presets › codexPrompt.g-base",
    "codexPrompt.presets › codexPrompt.append",
    "codexPrompt.presets › codexPrompt.files",
-   "codexPrompt.presets › codexPrompt.assign"
+   "codexPrompt.presets › codexPrompt.assign",
+   "[words]",
+   "codex.instructions：text，改成  时确认"
   ],
   "agents/codex/dispatch ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:trusted": [
    "[main]",
@@ -639,6 +681,7 @@
    "codexLocal.promptSuggestions：toggle",
    "codexLocal.splitUltra：toggle",
    "codexLocal.brief：toggle",
+   "codexLocal.showEditedFiles：toggle",
    "codexLocal.tokenUsage：toggle",
    "codexLocal.tokenSpeed：toggle",
    "[feel]",
@@ -717,20 +760,26 @@
    "codex.verbosity：choice",
    "codex.summary：choice"
   ],
-  "agents/codex/chat ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:admin": [
-   "[main]",
+  "agents/codex/chat ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"]": [
+   "[main] | who:admin",
    "codex.askUser：toggle",
    "codex.askWait：toggle",
    "codex.goals：toggle",
-   "[style]",
+   "codex.subagentLimit：number",
+   "[recovery]",
+   "codex.autoResumeOnRestart：toggle",
+   "codex.autoResumeOnNetwork：toggle",
+   "codex.autoContinueOnLimit：toggle",
+   "[cache] | who:admin",
+   "codex.cacheExpiry：choice",
+   "codex.cacheMinutes：choice ? 非（codex.cacheExpiry = \"off\"）",
+   "[style] | who:admin",
    "codex.baseStyle：choice",
    "codex.warmth：choice",
    "codex.enthusiasm：choice",
    "codex.formatting：choice",
    "codex.emoji：choice",
-   "codex.resetStyle：action ? codex.styled",
-   "[words]",
-   "codex.instructions：text，改成  时确认"
+   "codex.resetStyle：action ? codex.styled"
   ],
   "agents/codex/prompt ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:admin": [
    "[main]",
@@ -739,7 +788,9 @@
    "codexPrompt.presets › codexPrompt.g-base",
    "codexPrompt.presets › codexPrompt.append",
    "codexPrompt.presets › codexPrompt.files",
-   "codexPrompt.presets › codexPrompt.assign"
+   "codexPrompt.presets › codexPrompt.assign",
+   "[words]",
+   "codex.instructions：text，改成  时确认"
   ],
   "agents/codex/dispatch ? agent:codex 且 agents.need.codex 属于 [\"\",\"login\"] 且 who:trusted": [
    "[main]",
@@ -784,6 +835,7 @@
    "codexLocal.promptSuggestions：toggle",
    "codexLocal.splitUltra：toggle",
    "codexLocal.brief：toggle",
+   "codexLocal.showEditedFiles：toggle",
    "codexLocal.tokenUsage：toggle",
    "codexLocal.tokenSpeed：toggle",
    "[feel]",

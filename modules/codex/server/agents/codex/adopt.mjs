@@ -15,6 +15,7 @@ import { askWait } from './ask-wait.mjs';
 import { behaviorSettings } from '../../settings.mjs';
 import * as codexHist from '../../codex-history.mjs';
 import { HUB_ID } from '../../hub/provider.mjs';
+import { clampTurn } from '../../models/catalog.mjs';
 import { messageOf } from '../../runtime/client.mjs';
 import { threadPolicy, threadSetup } from './thread-setup.mjs';
 import { codexMemoryRoots } from '../../collab-memory.mjs';
@@ -29,6 +30,9 @@ import * as tools from '../../tools/index.mjs';
 import * as approvals from '../../approvals/index.mjs';
 import { openLane, switchEvent } from '../../member/lane.mjs';
 import { takeMove } from '../../member/place.mjs';
+import { watchRecovery } from '../../recovery/track.mjs';
+import { trackAgentRequests } from '../../subagents/requests.mjs';
+import { cancelAgentCards } from '../../subagents/approvals.mjs';
 
 const MAX_OWNERS = 500;
 const owners = new Map();   // threadId -> { ctx, histDir, project, cwd, approvalPolicy, sandbox, accountId, home, seat? }
@@ -47,7 +51,10 @@ export function notePass(threadId) { passes.set(threadId, (passes.get(threadId) 
 /** 用掉一次；没有可用的回 false。排队的那条被删掉、没开成的也从这里减。 */
 export function dropPass(threadId) { const n = passes.get(threadId) || 0; if (n > 1) passes.set(threadId, n - 1); else passes.delete(threadId); return n > 0; }
 export function ownerOf(threadId) { return owners.get(threadId) || null; }
-export function forgetOwner(threadId) { owners.delete(threadId); }
+export function forgetOwner(threadId) {
+  owners.delete(threadId);
+  if (threadId) cancelAgentCards({ sessionId: threadId });
+}
 
 const textOf = (content) => (Array.isArray(content) ? content : [])
   .map((c) => (c?.type === 'text' ? String(c.text || '') : '')).filter(Boolean).join('\n').trim();
@@ -56,6 +63,7 @@ const textOf = (content) => (Array.isArray(content) ? content : [])
 export function installAdopter(server) {
   if (!server || installed.has(server)) return;
   installed.add(server);
+  server.agentRequests = trackAgentRequests(server, ownerOf);
   server.onUnsolicitedTurn = (threadId, turn) => adopt(server, threadId, turn);
 }
 
@@ -156,7 +164,7 @@ async function againParams(server, threadId, { ctx, histDir, project, cwd, accou
   return {
     ...threadPolicy(ctx, meta),
     // 速度档每轮都要明说，不带会落回标准
-    serviceTier: !viaHub && meta.serviceTier === 'fast' ? 'priority' : null,
+    serviceTier: viaHub ? null : clampTurn(server.id, meta).serviceTier,
     // 等答复时进程可能退出过：重新载线程要带齐工具与指令
     thread: await threadSetup(ctx, { projectId: project?.id, threadId, cwd, server, tooling: meta.tooling || null, resume: true, viaHub, model: meta.model || null }),
     ...(roots.length ? { writableRoots: roots } : {}),
@@ -203,6 +211,7 @@ function adopt(server, threadId, turn) {
   const owner = owners.get(threadId);
   // 成员沙箱里的进程可以报任何线程号：登记的主人得就在它这个座位上，不然等于替别人开了一轮（工具、审批都按那个人的来）
   if (!owner || (owner.seat?.key || '') !== (server.seat?.key || '')) return;
+  if (owner.serverId && server.id !== owner.serverId) return;   // 换号后旧进程的迟到通知
   const { ctx, histDir, project, cwd, approvalPolicy, sandbox, accountId, home } = owner;
   // 上一轮正停在提问上：这条线程已经往下走了，那个提问作废，让它收尾腾出槽位
   server.holds?.get(threadId)?.supersede();
@@ -262,6 +271,7 @@ function adopt(server, threadId, turn) {
     // 没有发起请求的人在等：卡片 30 分钟没人答就拒掉并停下这一轮（目标续跑时尤其如此）
     // family.origin = auto：Codex 自己续跑的轮，不算「用户在聊」（开工回调按非真人发话处理，不清零连续唤醒等计数）
     Object.assign(gen, { cwd, home, approvalPolicy, sandbox, ctxKey: ctx.key, turnOrigin: null, unattended: true, family: { origin: { kind: 'auto' } } });
+    watchRecovery(ctx, gen);
     const artifacts = artifactCollector({ cwd, home, uploads: ctx.uploads, threadId });
     const asking = askWait(ctx, { gen, send, enabled: () => behaviorSettings().askWait });
     const { callbacks, state, resume } = streamCallbacks({ send, gen, cwd, artifacts, ctx, quiet: asking.holds, meta: { accountId, adopted: true }, onThread: () => {} });
@@ -337,6 +347,9 @@ function adopt(server, threadId, turn) {
       const attachments = artifacts.collect(threadId, r.text);
       // 压缩、审查这类轮没有用户消息也没有正文：不是「一问一答」，不落 sidecar、不按失败报
       if (!identity && !String(r.text || '').trim() && r.status === 'completed') {
+        if (gen.events.some(e => e.type === 'compacted' || e.tool?.kind === 'compaction')) {
+          codexHist.saveCompactedUsage(threadId, histDir, r.contextUsage || state.contextUsage);
+        }
         send({ type: 'done', result: '', status: 'completed', isError: false, cost: 0, sessionId: threadId, usage: r.usage || undefined, attachments, adopted: true });
         return;
       }
@@ -345,6 +358,7 @@ function adopt(server, threadId, turn) {
         meta: { record: turnRecord(gen, state), contextUsage: r.contextUsage || state.contextUsage, projectId: project?.id, projectName: project?.name, userAttachments, assistantAttachments: attachments },
       });
       recordQueued(queued, { threadId, histDir, result: r });
+      gen.recovery?.finish(r, queued.at(-1));
     } catch (e) {
       try { send({ type: 'error', message: 'Codex 调用失败：' + String(e?.message || e) }); } catch {}
     } finally {
@@ -358,5 +372,6 @@ function adopt(server, threadId, turn) {
 
 /** 某个身份不能再用 Codex 了（账号停用、删除、降档）：忘掉它名下的线程主人，它的线程之后自己续跑的轮不再替它认领。 */
 export function forgetOwnersOf(key) {
+  if (key) cancelAgentCards({ key });
   for (const [id, o] of owners) if (o?.ctx?.key === key) owners.delete(id);
 }

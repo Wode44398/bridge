@@ -176,7 +176,7 @@ export const BUILTIN_PLUGINS = [
   },
   {
     id: 'keep-awake', name: '保持唤醒', category: 'system', restart: true,
-    description: 'Claude 工作时阻止此电脑进入睡眠，在「设置 › 服务器 › 运行状况（旧版为『Claude › 此电脑』）」中设置。',
+    description: 'Claude 或 Codex 工作时阻止此电脑进入睡眠，可在设置 › 服务器 › 运行状况中调整。',
     available: () => DEPLOY.keepAwake !== 'none',
     load: async () => {
       const { initKeepAwake, _setKeepAwakeDriver } = await import('../runtime/keep-awake.mjs');

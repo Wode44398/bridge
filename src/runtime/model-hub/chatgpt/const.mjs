@@ -1,6 +1,8 @@
 // ChatGPT 订阅（Sign in with ChatGPT 的「套餐额度」通道）的固定值。出处：developers.openai.com/siwc/token-sharing-open-source。
 
 export const KIND = 'chatgpt';
+// 网关 → Claude 本机代理的内部 SSE 注释；不往 Chat Completions 的正文或推理摘要里塞占位符。
+export const REASONING_START = ': bridge-reasoning-start';
 export const PLAN_BASE = 'https://api.openai.com/v1';
 // resource 参数与访问令牌的 aud：固定是这个值（不随测试换地址）
 export const RESOURCE = PLAN_BASE;

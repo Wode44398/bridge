@@ -9,9 +9,8 @@ export function registerApiGuards(app: express.Express, API_TOKEN: string, EXTRA
   // agent runs shells and a browser on this very loopback interface. So "loopback"
   // and "an allowed browser Origin" prove nothing: every API request must carry the
   // token (bridge: process-only token; standalone dev: the printed dev token).
-  app.use((req, res, next) => {
-    if (!req.path.startsWith("/api/")) return next();
-
+  // 与处理器共用 Express 的路径匹配规则，静态页面仍由后面的静态路由提供。
+  app.use("/api", (req, res, next) => {
     const browserOrigin = allowedBrowserOrigin(req.get("origin"), PORT, EXTRA_ORIGINS);
     if (browserOrigin) {
       res.setHeader("Access-Control-Allow-Origin", browserOrigin);
@@ -58,10 +57,8 @@ export function registerApiGuards(app: express.Express, API_TOKEN: string, EXTRA
 
   // 租户实例的接口闸（多用户服务端上每个用户一个 harness，见 tenant.ts）：连用户的 Edge（主机主人的真实登录态）整组关掉；
   // 没有命令行的租户连终端也关。工作区类路径的限制在各处理器里。（本机模型 12-04 起归 bridge 插件，dimensio 里没有它的接口了）
-  app.use((req, res, next) => {
-    if (!tenantMode()) return next();
-    const p = req.path;
-    if (p.startsWith("/api/dock/term/") && !tenantShell()) {
+  app.use("/api/dock/term", (_req, res, next) => {
+    if (tenantMode() && !tenantShell()) {
       res.status(403).json({ error: "this account has no command line" });
       return;
     }

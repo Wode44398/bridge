@@ -51,7 +51,7 @@ import { setChatgptRoot } from './chatgpt/store.mjs';
 import { startKeepAlive } from './chatgpt/tokens.mjs';
 import { handlePluginUpstream } from './plugin-upstream.mjs';
 import { serviceCatalog, forgetAccounts, accountsOf } from './chatgpt/accounts.mjs';
-import { planAudio, planCaps, planThinking, syncPlanModels } from './chatgpt/capabilities.mjs';
+import { planAudio, planCaps, planThinking, planWindowView, syncPlanModels } from './chatgpt/capabilities.mjs';
 
 export const HUB_PLUGIN = 'model-hub';
 export const HUB_NAME = '模型中心';
@@ -87,8 +87,9 @@ const newId = (p) => p + randomBytes(4).toString('hex');
 const posInt = (v, lo, hi) => (Number.isFinite(v) && v >= lo && v <= hi ? Math.round(v) : undefined);
 const hostOf = (u) => { try { return new URL(u).host; } catch { return ''; } };
 const short = (id) => String(id).slice(0, 60);
-// 生效的上下文窗口：用户在高级设置里改过的优先（Claude 至少要 4096 也按它判）
-const ctxOf = (m) => m?.over?.contextWindow || m?.contextWindow;
+// 只有订阅的已添加模型保留 planCaps 校验过的上限。按快照动态取值，旧服务不必重加，手动覆盖仍优先。
+const autoCtxOf = (m) => m.maxContextWindow || m.contextWindow;
+const ctxOf = (m, over = m.over) => over?.contextWindow || autoCtxOf(m);
 
 // 模型中心的开关（用户能改的设置，不是一次性记号）：
 //   agentMediaConfig  允许 AI 读写媒体模型的调用配置（参数覆盖、调用配方）并预演 / 试跑；12-13 起默认开（维护者：能力默认不砍，
@@ -431,7 +432,7 @@ function normalizeModels(v, protocol, { strict = false, dflt = DEFAULT_TEXT_AGEN
     const over = media ? undefined : cleanOver(o.over);
     const params = media ? undefined : cleanParams(o.params);
     const probe = media ? undefined : cleanProbe(o.probe);
-    const agents = cleanAgents(id, kind, explicit ? o.agents : dflt, protocol, { strict: strict && explicit, ctx: over?.contextWindow || c.contextWindow });
+    const agents = cleanAgents(id, kind, explicit ? o.agents : dflt, protocol, { strict: strict && explicit, ctx: ctxOf(c, over) });
     if (!agents.length) continue;
     if (media ? nMedia >= MAX_MEDIA : nText >= MAX_TEXT) { if (strict) throw bad(media ? `媒体模型最多 ${MAX_MEDIA} 个` : `文本模型最多 ${MAX_TEXT} 个`); continue; }
     if (media) nMedia += 1; else nText += 1;
@@ -544,7 +545,7 @@ function autoSpec(m, protocol, route = '') {
   if (proBaseOf(m.id)) { const t = thinkingTemplate('gpt6', protocol, { dflt: 'medium' }); if (t) Object.assign(g, t); }
   const thinks = g.thinking && g.thinking !== 'none' && g.efforts?.length;
   return {
-    contextWindow: m.contextWindow || known?.contextWindow || g.contextWindow,
+    contextWindow: autoCtxOf(m) || known?.contextWindow || g.contextWindow,
     ...(m.maxContextWindow ? { maxContextWindow: m.maxContextWindow } : {}),
     ...(m.inputModalities ? { inputModalities: m.inputModalities } : {}),
     maxOutput: saneMaxOutput(m, g) || known?.maxOutput || g.maxOutput,
@@ -769,12 +770,11 @@ function applyAssign(s, changes, catOf, catMedia) {
     if (!old && !cat) throw bad(`目录中未找到「${short(id)}」，请先识别模型，或手动添加该模型 ID。`);
     const kind = cat && cat.kind !== 'other' ? cat.kind : old ? old.kind : 'other';
     if (kind === 'other') throw bad(`「${short(id)}」属于向量或识别类模型，无法添加`);
-    // 上下文窗口：已添加的按它自己记的，新加的按目录（Claude 至少要 4096）
-    const ctx = kind === 'text' ? (old ? ctxOf(old) : caps(cat).contextWindow) : undefined;
-    const agents = cleanAgents(id, kind, c.agents.map(String), s.kind, { strict: true, mediaKinds, ctx });
     const base = old ? { ...old } : { id, ...(cat.label && cat.label !== id ? { label: cat.label } : {}), ...(kind === 'text' ? caps(cat) : {}),
       ...(s.kind === CHATGPT ? planCaps(cat) : {}),
       ...(kind === 'text' && cat.probe ? { probe: cat.probe } : {}) };
+    const ctx = kind === 'text' ? ctxOf(base) : undefined;
+    const agents = cleanAgents(id, kind, c.agents.map(String), s.kind, { strict: true, mediaKinds, ctx });
     if (kind !== 'text') { delete base.contextWindow; delete base.maxOutput; delete base.vision; delete base.over; delete base.params; delete base.cacheTtl; delete base.probe; }
     cur.set(id, { ...base, kind, agents });
   }
@@ -1086,7 +1086,7 @@ function serviceView(s, sec = secrets()) {
     }),
     ...(plan ? { chatgpt: { usageUrl: USAGE_URL, accounts: plan } } : {}),
     // hostedForeign：自带适配的服务里托管的别家型号——dimensio 那边按这里的档位表发，思考写法对它也生效
-    models: s.models.map((m) => ({ ...m, agents: seen(m.agents), vendor: vendorOf(m.id) || '', ...(m.kind === 'text' ? textExtras(s, m, route) : {}),
+    models: s.models.map((m) => ({ ...(plan ? planWindowView(m) : m), agents: seen(m.agents), vendor: vendorOf(m.id) || '', ...(m.kind === 'text' ? textExtras(s, m, route) : {}),
       ...(s.native && hostedForeign(s.native, m.id) ? { hostedForeign: true } : {}) })),
     counts,
     agents: seen(ALL_AGENTS).filter((a) => s.models.some((m) => m.agents.includes(a))),
@@ -1641,7 +1641,7 @@ function applyPlanCatalog(cur, models) {
   syncPlanModels(cur, cat.models);
   cur.detectedAt = Date.now();
   save(); changed();
-  return { conn: null, models: cat.models, media: null, warnings: [], native: '' };
+  return { conn: null, models: cat.models.map(planWindowView), media: null, warnings: [], native: '' };
 }
 
 /** 目录（契约 GET /catalog）→ { at, models }：已添加但目录里没有的补在后面（source 'manual'）。 */
@@ -1650,7 +1650,8 @@ function catalogView(id) {
   const c = readCatalog(s.id);
   const have = new Set(c.models.map((m) => m.id));
   const extra = s.models.filter((m) => !have.has(m.id)).map((m) => cleanCatalogModel({ ...m, source: 'manual' }, 'manual')).filter(Boolean);
-  return { at: c.at, models: [...c.models, ...extra] };
+  const models = [...c.models, ...extra];
+  return { at: c.at, models: s.kind === CHATGPT ? models.map(planWindowView) : models };
 }
 /** 手动加一个模型 ID 进目录（契约 POST /catalog/add 的前一半）→ { model }。只进目录，要用还得 assign。 */
 function catalogAddModel(id, model) {
@@ -1658,7 +1659,7 @@ function catalogAddModel(id, model) {
   const m = addCatalogModel(s.id, model, { protocol: protoOf(s) });
   notify();
   if (m.kind === 'text' && !m.pro && isOfficialOpenAI(s)) refreshProSupport(s.id);   // 手动加的新型号：后台探 Pro 支持
-  return { model: m };
+  return { model: s.kind === CHATGPT ? planWindowView(m) : m };
 }
 /**
  * 契约 POST /catalog/add：加进目录，型号表不认识的文本模型顺手探测一次能力（probeHubModel）→ { model, probe?, probeError? }。

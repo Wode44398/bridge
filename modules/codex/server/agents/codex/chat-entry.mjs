@@ -111,7 +111,7 @@ export function codexChatEntry(req, res, { parsed, message, sessionId, ctx, atta
     continues: sessionId ? idish(parsed.codexContinue) : undefined,   // 接着跑没跑成的那一轮（它的编号）；这时 message 只是给不认识这个字段的服务端看的
     codexPromptPreset: pick(parsed.codexPromptPreset, 48),   // 新对话点名的系统提示词预设；没选过不带，按文件夹指派
     // 这条消息从哪台客户端发来：设备工具的默认目标、手机工具能不能用、图表按手机版还是桌面版出
-    turnOrigin: client?.origin || null,
+    turnOrigin: client?.origin ? { ...client.origin, clientId: idish(parsed.codexUiClient) } : null,
     vizPlatform: vizPlatform({ phone: client?.fromPhone === true, narrow: client?.narrow === true }),
   });
 }

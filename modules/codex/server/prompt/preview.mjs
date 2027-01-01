@@ -15,6 +15,7 @@ import { hasExtAgents } from '../tools/index.mjs';
 import { CODEX_EFFORT_DEFAULT, CODEX_MODEL_DEFAULT } from '@bridge/core/config/capabilities.mjs';
 import { officialParts } from './capture.mjs';
 import { officialFor } from './official.mjs';
+import { dynamicToolTokens } from '../context/parts.mjs';
 import { OFFICIAL_SWITCH, SECTIONS, filterParts, renderBlocks } from './sections.mjs';
 
 // 随文件夹变的：给出的是哪个文件夹的就是哪个，不拿默认目录的冒充共有内容
@@ -36,10 +37,10 @@ const shared = (blocks) => blocks.map((b) => b.filter(([name]) => !OF_FOLDER.inc
  * capture: false = 不开临时线程去截官方附加的那几段（只要个大概时）。
  * 回包同 runtime/claude-prompt/preview.mjs；partsMissing = 官方附加的那几段没截到。
  */
-export async function previewPrompt(ctx, { preset, cwd = null, model: want, retry = false, capture = true } = {}) {
+export async function previewPrompt(ctx, { preset, cwd = null, model: want, account = null, retry = false, capture = true } = {}) {
   const model0 = String(want || '').trim() || CODEX_MODEL_DEFAULT;
   let route = null;
-  try { route = await routeFor(ctx, model0); } catch (e) { console.warn('[codex-prompt] 预览没有可用的账号：', e?.message || e); }
+  try { route = await routeFor(ctx, model0, { account }); } catch (e) { console.warn('[codex-prompt] 预览没有可用的账号：', e?.message || e); }
   const model = route?.model || model0, home = route?.home || null;
   const setup = await threadSetup(ctx, { cwd: cwd || ctx.cwd || os.homedir(), server: route?.server || null, viaHub: !!route?.viaHub, model, promptPreset: 'default' });
   setup.onFailed?.();   // 只借参数，不真开线程：老形态的工具令牌当场作废
@@ -92,5 +93,6 @@ export async function previewPrompt(ctx, { preset, cwd = null, model: want, retr
     }),
     total: segs.reduce((n, s) => n + s.tokens, 0),
     toolTokens: sent?.toolTokens || 0,
+    dynamicToolTokens: dynamicToolTokens(setup.params.dynamicTools),
   };
 }

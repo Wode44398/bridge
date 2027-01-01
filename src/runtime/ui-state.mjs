@@ -49,7 +49,7 @@ export function noteUiState(key, clientId, client, state, { device = null, visib
 
 // 该身份的全部快照（十倍陈旧的清掉），按最近活跃倒序（[0] = 用户最近在用的那一端）。
 // fresh = 90 秒内联系过（视图变化或心跳）；不等于用户一定看得见——看 visible。
-export function getUiState(key) {
+export function getUiState(key, preferredClient = '') {
   const m = states.get(key);
   if (!m) return [];
   const now = Date.now();
@@ -58,7 +58,7 @@ export function getUiState(key) {
     if (now - v.at > FRESH_MS * 10) { m.delete(clientId); continue; }   // 十倍陈旧直接清
     out.push({ clientId, client: v.client, state: v.state, at: v.at, activeAt: v.activeAt || v.at, fresh: now - v.at <= FRESH_MS, device: v.device || null, visible: v.visible ?? null });
   }
-  out.sort((a, b) => b.activeAt - a.activeAt);
+  out.sort((a, b) => Number(b.clientId === preferredClient) - Number(a.clientId === preferredClient) || b.activeAt - a.activeAt);
   return out;
 }
 
@@ -73,15 +73,17 @@ export function makeUiRequest(gen, key, op, payload = {}, { timeoutMs = 25_000 }
       pending.delete(id);
       reject(new Error('前端没有应答（用户端可能不在线、App 版本较旧、或该内容不支持此操作）'));
     }, timeoutMs);
-    pending.set(id, { resolve, reject, timer, key });
-    genEmit(gen, { type: 'wsx', op, id, ...payload, at: Date.now() });
+    // Codex 会自动跟随其他窗口发起的轮。截图和草稿只问发消息的窗口，防止镜像先回一张空画面。
+    const client = gen.agent === 'codex' && gen.turnOrigin?.clientId;
+    pending.set(id, { resolve, reject, timer, key, client });
+    genEmit(gen, { type: 'wsx', op, id, ...payload, at: Date.now(), ...(client ? { client } : {}) });
   });
 }
 
 // 前端应答落地。身份 key 必须与发起时一致（别的账号拿到 id 也答不进来）。
 export function answerUiRequest(key, id, result) {
   const p = pending.get(id);
-  if (!p || p.key !== key) return false;
+  if (!p || p.key !== key || (p.client && result?.client !== p.client)) return false;
   const r = result || {};
   if (p.take && !p.take(r)) return true;   // 回执收下了，但还要接着等（见 waitUiAck 的 needOk）
   pending.delete(id);

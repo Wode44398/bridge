@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import readline from 'node:readline';
 import { toolSpawn, withToolOutput } from './member-box.mjs';
-import { DATA_ROOT } from './paths.mjs';
+import { DATA_ROOT, tarOperand } from './paths.mjs';
 import { fileExtension, isPathInside, mimeType, streamFile } from './http-file.mjs';
 
 const ROOT = DATA_ROOT;
@@ -238,7 +238,7 @@ export async function streamFolderZip(req, res, dir, { name = '' } = {}) {
   const tmp = path.join(ZIP_CACHE, crypto.randomBytes(8).toString('hex') + '.zip');
   // hdrcharset=UTF-8：bsdtar 造 zip 默认按系统 ANSI 码页（中文 Windows=GBK）写文件名且
   // 不设 UTF-8 标志——手机端解压中文名全乱码（实测）。显式 UTF-8 + EFS 标志根治。
-  const args = ['--options', 'hdrcharset=UTF-8', '-a', '-cf', tmp, '--exclude', '*node_modules*', '--exclude', '*/.git/*', '--exclude', '.git', '-C', path.dirname(dir), path.basename(dir)];
+  const args = ['--options', 'hdrcharset=UTF-8', '-a', '-cf', tmp, '--exclude', '*node_modules*', '--exclude', '*/.git/*', '--exclude', '.git', '-C', path.dirname(dir), tarOperand(dir)];
   let code = -1;
   await withToolOutput(dir, tmp, async (to, out) => {
     code = await new Promise((resolve) => {

@@ -48,6 +48,7 @@ function noteFamily(live, { from, family } = {}) {
   try {
     for (const f of (Array.isArray(from) ? from : [])) if (f) (live.familyTouched ||= new Set()).add(String(f));
     for (const c of (family && Array.isArray(family.calls) ? family.calls : [])) if (c) (live.familyCalls ||= new Set()).add(String(c));
+    live.recovery?.snapshot();
   } catch {}
 }
 

@@ -45,6 +45,7 @@ export function askWait(ctx, { gen, send, enabled }) {
       const item = params?.item;
       if (method === 'item/completed' && isQuestion(item) && !items.has(item.id) && !signal.aborted && enabled()) {
         items.add(item.id);
+        gen.recovery?.asking();
         waiting.push({ threadId: params.threadId, turnId: params.turnId, itemId: item.id, questions: item.questions });
         hold(server, params.threadId);
         return;

@@ -1,6 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseConnectPayload, normalizeServerAddress, isPrivateHost, looksLikeCode, looksLikeDigits } from './connectPayload.js';
+import { parseConnectPayload, normalizeServerAddress, isPrivateHost, looksLikeCode, looksLikeDigits, automaticOrigin, lanCandidates } from './connectPayload.js';
+
+test('离线壳自动选线只接受合法来源，保留局域网、Tailscale 和 HTTPS', () => {
+  for (const origin of ['http://localhost', 'http://[::1]', 'http://nas.local', 'http://100.64.0.1:8787', 'https://bridge.example']) {
+    assert.equal(automaticOrigin(origin), origin);
+  }
+  for (const origin of ['http://bridge.example', 'http://10.home.example', 'http://192.0.2.1', 'https://user@bridge.example',
+    'http://localhost:0', 'http://localhost/sub', 'http://localhost?q', 'ftp://localhost']) {
+    assert.equal(automaticOrigin(origin), '');
+  }
+  assert.deepEqual(lanCandidates(['192.168.1.8', '172.16.1.2', '100.127.1.3', '192.0.2.1', '10.2.3.999', '10.home.example'], 8787),
+    ['http://192.168.1.8:8787', 'http://172.16.1.2:8787', 'http://100.127.1.3:8787']);
+  for (const port of [0, 65536, null, '']) assert.deepEqual(lanCandidates(['127.0.0.1'], port), []);
+});
+
+test('配对码拒绝公网明文来源和无效端口', () => {
+  assert.equal(parseConnectPayload('blob:https://bridge.example/id?connect=' + ID + '.' + SEC), null);
+  assert.equal(parseConnectPayload('http://bridge.example/?connect=' + ID + '.' + SEC), null);
+  assert.deepEqual(parseConnectPayload('https://bridge.example/?connect=' + ID + '.' + SEC + '&lan=10.1.1.1:65536').lan, []);
+});
 
 const ID = 'AbCdEfGhIjKl', SEC = 'MnOpQrStUvWxYz0123456789';
 

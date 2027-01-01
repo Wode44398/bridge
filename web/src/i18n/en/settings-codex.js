@@ -1,6 +1,13 @@
 // 英文界面文案 · settings-codex：设置 › Codex 的共用数据面（lib/codex/settings-logic.js、settings.svelte.js）。
 // 选项名照 Codex 官方桌面版英文（Never ask for approval / On request / Workspace write / Full access…）（键 = 中文原文，见 lib/i18n.js）
 export default {
+  '服务重启后自动继续': 'Resume after a server restart',
+  '仅恢复本账号未完成的任务。自动继续会消耗额度，可在对话中取消等待。': 'Only unfinished tasks for this account resume. Resuming uses quota. Cancel a pending restart in the conversation.',
+  '上下文缓存': 'Context cache',
+  '临期处理': 'Before expiry',
+  '预计有效期': 'Estimated lifetime',
+  '跟随模型': 'Use model default',
+  '缓存时间为估计值。自动压缩仅适用于管理员自己的空闲长对话，可能消耗额度。': 'Cache lifetime is an estimate. Automatic compaction applies only to the administrator’s own long, idle conversations and may use quota.',
   '桌面端导入与同步': 'Desktop import and sync',
   '自动同步': 'Automatic sync',
   '从 Codex 桌面端导入': 'Import from Codex Desktop',
@@ -167,6 +174,7 @@ export default {
   '在后台跑完时响一声': 'Play a sound when a task finishes in the background',
   '输出时触感反馈': 'Streaming haptics',
   '简略信息流': 'Compact activity',
+  '每轮末尾显示已编辑的文件': 'Show edited files after each turn',
   '本轮 Token 消耗': 'Token usage this turn',
   'Token 平均输出速度': 'Average token output speed',
   'Codex 简略信息流': 'Codex compact activity',

@@ -8,8 +8,9 @@
 // 手指走全站长按拿起（lib/dragdrop.svelte.js，载荷 { type: CX_THREAD_REF | CX_PROJ_REF, id, name[, path] }），
 // 原地按住再松手 = 这一行的菜单。
 
-import { codex } from '../store.svelte.js';
-import { draft, focusComposer, settleAtts, addAttachments } from '../composer/atts.svelte.js';
+import { codex, openThread } from '../store.svelte.js';
+import { attachmentsOf } from '../composer/drafts.svelte.js';
+import { draft, currentDraft, focusComposer, addAttachments } from '../composer/atts.svelte.js';
 import { dropToast } from '../../dragdrop.svelte.js';
 import { t } from '../../i18n.js';
 import {
@@ -80,7 +81,18 @@ export function refCxFolder({ path, name = '' } = {}) {
 export function canQuoteRef(ref, curId = codex.sessionId) {
   if (!ref) return false;
   if (!ref.id) return true;
-  return canQuoteInto(draft.atts, ref, { selfAgent: 'codex', selfId: curId || '' });
+  return canQuoteInto(attachmentsOf(curId), ref, { selfAgent: 'codex', selfId: curId || '' });
+}
+
+// openThread 同步选择目标，异步补历史。松手这一拍就让 quoteRef 持有目标草稿；
+// 等历史回来再读当前线程，期间点开的另一条线程就会收到这张卡。
+export function quoteIntoThread(id, ref) {
+  if (!id) return false;
+  if (id !== codex.sessionId) {
+    codex.drawer = false;
+    openThread(id);
+  }
+  return codex.sessionId === id && quoteRef(ref);
 }
 /** 只给自家线程 id 的旧口子（侧栏行之间互拖）。 */
 export const canQuoteCx = (id, curId = codex.sessionId) => !!id && canQuoteRef({ agent: 'codex', id }, curId);
@@ -89,8 +101,10 @@ let seq = 0;
 /** 引进当前输入栏：先放一张「整理中」的卡，被引的那一家整理好再填路径（lib/sessionRef 的 quoteIntoDraft）。 */
 export async function quoteRef(ref) {
   if (!ref?.id || !isRefAgent(ref.agent)) return false;
+  const owner = currentDraft();
+  const before = owner.atts.length;
   const p = quoteIntoDraft(ref, {
-    list: draft.atts,
+    list: owner.atts,
     selfAgent: 'codex',
     selfId: codex.sessionId || '',
     make: (r) => ({
@@ -106,7 +120,9 @@ export async function quoteRef(ref) {
     },
   });
   focusComposer();
-  try { return await p; } finally { settleAtts(); }
+  if (owner.atts.length === before) return p;
+  owner.edit();
+  try { return await p; } finally { owner.settle(); }
 }
 /** 自家线程（{ id, title }）的旧口子。 */
 export const quoteCxThread = ({ id, title = '' }) => quoteRef({ agent: 'codex', id, title, cwd: '' });

@@ -681,6 +681,24 @@ test('Claude 工具：图片回执报实际像素；明显低于下发档位时�
   assert.equal(belowSize(undefined, 512, 512), false);
 });
 
+test('Codex 的一次多件共用调用编号，开始、进度、完成与回执使用同一批作品编号', async () => {
+  const { makeAdapter } = await import('./mcp/media-phone.mjs');
+  const gen = { agent: 'codex', events: [], subscribers: new Set() };
+  const adapter = makeAdapter({ ctx: admin, getGen: () => gen, agent: 'codex', callId: 'call_img' });
+  adapter.generate = async (_kind, _body, { id, onProgress }) => {
+    onProgress(7);
+    const second = media.newId();
+    return { id, file: id + '.png', more: [{ id: second, file: second + '.jpg' }] };
+  };
+  const tool = buildMediaTools({ flavor: 'phone', adapter }).find((t) => t.name === 'generate_image');
+  const res = await tool.handler({ prompt: 'test' });
+  const [one, progress, first, two, second] = gen.events;
+  assert.deepEqual(gen.events.map((e) => e.type), ['gen_media_start', 'gen_media_progress', 'gen_media', 'gen_media_start', 'gen_media']);
+  assert.ok(gen.events.every((e) => e.callId === 'call_img' && e.kind === 'image'));
+  assert.deepEqual([progress.id, progress.elapsed, first.id, second.id], [one.id, 7, one.id, two.id]);
+  assert.ok(res.content[0].text.includes(one.id + '.png') && res.content[0].text.includes(two.id + '.jpg'));
+});
+
 test('Claude 工具（2026-11-18）：卡上参数 / 负面词 / 素材 / 续改 / 一次多件 / 中断即取消 / 查模型；不认识的模型照实报错', async () => {
   const { makeAdapter, studioInput } = await import('./mcp/media-phone.mjs');
   const ad = makeAdapter({ ctx: admin, genKey: 'admin', getGen: () => null });

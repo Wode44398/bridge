@@ -12,7 +12,7 @@ import { pluginPermission } from '../../plugins/claude-tools.mjs';
 import { lastRealUserUuid } from './transcript.mjs';
 import { applyRetraction } from './frames.mjs';
 import { NO_SHELL_MSG } from './prompts.mjs';
-import { sandboxFence } from './sandbox.mjs';
+import { sandboxFence, SHELL_DENY } from './sandbox.mjs';
 import { collabAskHit } from '../../mcp/session-tools.mjs';
 import { turnCwd } from '../../collab/spaces.mjs';
 
@@ -103,10 +103,10 @@ function keepsChosenAuto(run, sid, mode, trigger) {
 export function armPermGate(run) {
   const { source, ctx, snap, permPolicy, sessionsOn, bridgeOn, projPolicy, mem } = run.plan;
   // 共用记忆目录在成员工作目录之外时，复检用的围栏同样多认它（同 options.mjs 的 PreToolUse 主闸，collab-memory.mjs 的 fenceRoots）
-  const fenceOpts = mem && mem.on && mem.fenceRoots && mem.fenceRoots.length ? { extraRoots: mem.fenceRoots } : {};
+  const fenceOpts = { home: run.plan.engineEnv?.HOME || run.plan.engineEnv?.USERPROFILE, extraRoots: mem?.on ? mem.fenceRoots : undefined };
   run.permGate = makePermissionGate({
     ctx, policy: permPolicy, send: (ev) => run.send(ev), sid: () => run.gen.sessionId, currentMode: () => run.runPermMode,
-    guard: ctx.sandbox ? (name, input) => ((!ctx.shell && (name === 'Bash' || name === 'PowerShell')) ? NO_SHELL_MSG : sandboxFence(ctx, name, input, fenceOpts)) : null,
+    guard: ctx.sandbox ? (name, input) => ((!ctx.shell && SHELL_DENY.includes(name)) ? NO_SHELL_MSG : sandboxFence(ctx, name, input, fenceOpts)) : null,
     onInterrupt: () => { run.softStopping = true; },
     planFrom: () => run.planFrom || null,
     autoBlock: () => run.autoBlock || '',

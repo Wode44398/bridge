@@ -7,12 +7,31 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import {
   createFrameGate, createWatchHold, fromFrame, makeNonce, confirmParts, confirmDesc,
   CONFIRM_TITLE_MAX, CONFIRM_DESC_LINES, CONFIRM_DESC_MAX, CONFIRM_YES_MAX, WATCH_HOLD_MS, PROBE_ASK_MS, PROBE_MS,
 } from './pluginFrameGate.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
+
+test('工作台的嵌入、切换与手机独立页都保留 Codex 线程身份', () => {
+  const frame = readFileSync(join(here, '../components/ext/PluginFrame.svelte'), 'utf8');
+  const panels = readFileSync(join(here, 'pluginPanels.svelte.js'), 'utf8');
+  const sdk = readFileSync(join(here, '../../../src/plugins/sdk/bridge-plugin.js'), 'utf8');
+  const readCtx = runInNewContext(sdk.slice(sdk.indexOf('const readCtx ='), sdk.indexOf('function hashFile()')) + '\nreadCtx');
+  const ctxNow = frame.match(/const ctxNow = .*?;/)[0];
+  const setHash = panels.match(/hash\.set\('agent', .*?;/)[0];
+  for (const agent of ['codex', 'claude', 'dimensio', 'unknown']) {
+    const context = { agent, sessionId: 'work-1' };
+    const expected = agent === 'unknown' ? 'claude' : agent;
+    const hash = new URLSearchParams();
+    runInNewContext(setHash, { hash, context });
+    const embedded = runInNewContext(ctxNow + 'ctxNow()', { context, fileOf: () => null });
+    assert.equal(readCtx(embedded).agent, expected);
+    assert.equal(readCtx({ agent: hash.get('agent') }).agent, expected);
+  }
+});
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const N = makeNonce();
 const D1 = 'a'.repeat(24);

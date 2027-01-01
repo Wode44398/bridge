@@ -17,7 +17,7 @@ export const codexHost = createDockHost({
   keys: () => [...KEYS, ...workbenchKeys('codex')],
   sortable: () => ['term', 'review', 'agents', 'browser', 'files', 'memory'],
   colOf: (k) => (k === 'term' || k === 'review' || k === 'agents' ? 'a' : 'b'),
-  extra: { agentStack: [], agentBase: 0 },
+  extra: { agentStack: [], agentBase: 0, agentScope: null },
   caps: { filesRoot: 'ws', previewHost: 'codex-workspace' },
 });
 Object.defineProperty(codexHost, 'collabMemory', { get: () => collabMemoryAt(codexHost.state.ws, codexHost.state.meta?.worktree), enumerable: true });
@@ -35,7 +35,8 @@ export const codexTools = () => buildTools({
 
 const state = codexHost.state;
 /** 打开子智能体卡：给了 id 直接看它的转录，不给停在列表。 */
-export function openCodexAgents(id = '') {
+export function openCodexAgents(id = '', scope = null) {
+  state.agentScope = scope;
   state.agentStack = id ? [id] : [];
   state.agentBase = state.agentStack.length;
   codexHost.open('agents');
@@ -53,6 +54,6 @@ export function setCodexDockSession(sid) {
   const next = /^[A-Za-z0-9_-]{1,80}$/.test(sid || '') ? sid : '';
   untrack(() => {
     if (state.sessionId === next) return;
-    Object.assign(state, { sessionId: next, agentStack: [], agentBase: 0 });
+    Object.assign(state, { sessionId: next, agentStack: [], agentBase: 0, agentScope: null, browserLive: '' });
   });
 }

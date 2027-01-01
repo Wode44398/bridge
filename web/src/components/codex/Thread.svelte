@@ -8,6 +8,7 @@
   import { flushSync, tick, untrack } from 'svelte';
   import Icon from './Icon.svelte';
   import Turn from './Turn.svelte';
+  import Recovery from './Recovery.svelte';
   import { t } from '../../lib/i18n.js';
   import { codex, current, loadOlder, loadThread } from '../../lib/codex/store.svelte.js';
   import { ui } from '../../lib/state.svelte.js';
@@ -287,6 +288,10 @@
           {#if !thread.loaded && thread.id}<div class="n-act"><button class="tbtn" onclick={() => loadThread(thread.id)}>{t('重试')}</button></div>{/if}
         </div>
       {/if}
+    {/if}
+    {#if !thread.running && codex.recoveries[thread.id]}
+      {@const waiting = codex.recoveries[thread.id]}
+      {#key thread.id + ':' + (waiting.waitId || waiting.turnId)}<Recovery item={waiting} />{/key}
     {/if}
   </div>
 </section>

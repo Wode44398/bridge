@@ -2,7 +2,7 @@
   // 审批 / 提问面板：输入栏原地变成它（变形由 Composer 编排，这里只管内容和选择）。
   // 选项竖着排，一块高亮底跟着 ↑↓ 或鼠标滑过去，当前那项的数字键变实心；数字键直接选，回车选当前。
   // 按下的那项先往回收（110ms）再作答；拒绝时在这一项下面长出输入框：写了理由 = 拒绝后再插一句话。
-  import { untrack, tick } from 'svelte';
+  import { tick } from 'svelte';
   import { t, tr } from '../../lib/i18n.js';
   import Icon from './Icon.svelte';
   import { displayCommand, diffStat } from '../../lib/codex/turns.js';
@@ -11,6 +11,14 @@
   import { reduced } from '../../lib/codex/motion.js';
   import { haptic } from '../../lib/codex/feedback.js';
   import { copyText as copyToClipboard } from '../../lib/clipboard.js';
+  import { ui } from '../../lib/state.svelte.js';
+  import { layout } from '../../lib/layout.svelte.js';
+  import { codexDock } from '../../lib/dock.svelte.js';
+  import { keyYield } from '../../lib/permissions.svelte.js';
+  import { codex, current } from '../../lib/codex/store/state.svelte.js';
+  import { cxPop } from '../../lib/codex/ui.svelte.js';
+  import { liveAsk, choiceKey } from '../../lib/codex/chrome/ask-guard.js';
+  import { askFor } from '../../lib/codex/agents/requests.svelte.js';
 
   let {
     ask,                   // th.ask 的快照（kind:'perm' | 'question'）
@@ -29,6 +37,21 @@
   let busy = $state(false);
   let err = $state('');
   let copied = $state(false);
+  const foreground = $derived(liveAsk(ui, codex, {
+    active, qid: ask?.qid, currentId: askFor(current())?.qid,
+    compact: !layout.side, dock: codexDock.open, pop: cxPop.id,
+  }));
+  function available() {
+    return foreground && !document.hidden && list?.isConnected &&
+      !list.closest('[inert]') && list.getClientRects().length > 0;
+  }
+  let shownAt = 0;
+  let pressTimer;
+  $effect(() => {
+    void ask?.qid;
+    if (foreground) shownAt = performance.now();
+    return () => { clearTimeout(pressTimer); pressed = -1; };
+  });
 
   // 提问：第几题、每题的作答、当前题的多选与自己写的
   let qi = $state(0);
@@ -90,18 +113,9 @@
   function optDesc(o) {
     if (o.key === 'always') return pv.kind === 'command' ? t('此线程中的同类命令不再询问') : t('此线程中的同类操作不再询问');
     if (o.key === 'rule') return t('所有线程中匹配此前缀的命令不再询问');
-    if (o.key === 'deny') return t('并告知 Codex 应如何处理');
+    if (o.key === 'deny') return ask.child || ask.agent ? '' : t('并告知 Codex 应如何处理');
     return o.desc ? tr(o.desc) : '';
   }
-
-  // 换了一张卡：从头来
-  $effect(() => {
-    void ask?.qid;
-    untrack(() => {
-      cur = 0; pressed = -1; denying = false; denyText = ''; busy = false; err = ''; copied = false;
-      qi = 0; answers = []; picked = []; custom = '';
-    });
-  });
 
   /* ---------------- 高亮底块 ---------------- */
   function placeHl(instant) {
@@ -124,6 +138,26 @@
     tick().then(() => requestAnimationFrame(() => placeHl(instant)));
   });
 
+  // 折叠屏展开、分栏或字体加载后，同一选项可能变成多行，连带改变后面各项的位置。
+  $effect(() => {
+    if (!list || !active) return;
+    const observer = new ResizeObserver(() => placeHl(true));
+    observer.observe(list);
+    return () => observer.disconnect();
+  });
+
+  $effect(() => {
+    void qi;
+    const panel = list?.closest('.comp-ask');
+    if (panel) panel.scrollTop = 0;
+  });
+
+  // 面板达到高度上限后，新增的拒绝理由或错误可能出现在可视区下方。
+  function revealBottom(node) {
+    const panel = node.closest('.comp-ask');
+    if (panel) panel.scrollTop = panel.scrollHeight;
+  }
+
   function setCur(i) {
     const n = opts.length;
     if (!n) return;
@@ -132,20 +166,28 @@
 
   /* ---------------- 作答 ---------------- */
   async function submit(payload, idx, extra = {}) {
-    if (busy) return;
+    if (busy || !available()) return;
+    const qid = ask.qid;
     busy = true;
     err = '';
     const e = await onanswer?.(payload, idx, extra);
+    if (qid !== ask?.qid) return;
     busy = false;
     if (e) { err = e; haptic('error'); }
   }
 
-  function press(i) {
-    if (busy || pressed >= 0) return;
+  function press(i, keyboard = false) {
+    if (busy || pressed >= 0 || !available()) return;
     setCur(i);
     if (reduced()) { act(i); return; }
     pressed = i;
-    setTimeout(() => { pressed = -1; act(i); }, 110);
+    const qid = ask.qid;
+    pressTimer = setTimeout(() => {
+      pressed = -1;
+      if (ask?.qid !== qid || !available()) return;
+      if (keyboard && (!list.contains(document.activeElement) || keyYield({}, list))) return;
+      act(i);
+    }, 110);
   }
 
   async function act(i) {
@@ -153,10 +195,12 @@
     if (!o) return;
     if (isPerm) {
       if (o.key === 'deny') {
+        // 子线程没有插话通道。拒绝只回答这一张，不能把拒绝理由误发给主对话。
+        if (ask.child || ask.agent) { submit({ decision: 'deny' }, i); return; }
         if (denying) { sendDeny(); return; }
         denying = true;
         await tick();
-        setTimeout(() => list?.querySelector('.deny-box input')?.focus({ preventScroll: true }), 60);
+        setTimeout(() => { if (denying && available() && !keyYield({}, list)) list.querySelector('.deny-box input')?.focus({ preventScroll: true }); }, 60);
         return;
       }
       submit({ decision: o.key }, i);
@@ -185,6 +229,7 @@
   }
 
   function commitQuestion(sel, idx = -1) {
+    if (busy || !available()) return;
     const a = questionAnswer(q, sel ?? picked, custom);
     if (!a) { err = t('请选择一个选项或输入回答'); return; }
     const next = [...answers];
@@ -198,6 +243,8 @@
     custom = '';
     cur = 0;
     err = '';
+    // 换题会替换整组选项，键盘用户的焦点不能跟着旧按钮一起消失。
+    if (list.contains(document.activeElement)) tick().then(focusFirst);
   }
   function customKey(e) {
     if (e.key === 'Enter' && !e.isComposing && !e.shiftKey) { e.preventDefault(); commitQuestion(multi ? picked : []); }
@@ -211,26 +258,27 @@
 
   /** 打开时：焦点落在第一项（键盘直接能选）。 */
   export function focusFirst() {
-    list?.querySelector('.aopt')?.focus({ preventScroll: true });
+    if (!available() || keyYield({}, list)) return;
+    const el = document.activeElement;
+    if (el && el !== document.body && !el.closest('.comp-ask, .comp-face')) return;
+    if (el?.matches('input, textarea, [contenteditable="true"]') && !el.closest('[inert]')) return;
+    list.querySelector('.aopt')?.focus({ preventScroll: true });
   }
 
-  // 键盘：↑↓ 移、回车选当前、数字键直接选。焦点在输入框里（拒绝理由、自己写）时不抢；
-  // 带修饰键的回车（比如 Ctrl+回车 稍后发送）不能顺手把命令批了。
-  $effect(() => {
-    if (!active) return;
-    const onKey = (e) => {
-      const ae = document.activeElement;
-      if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) return;
-      if (denying || busy) return;
-      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setCur(cur + (e.key === 'ArrowDown' ? 1 : -1)); return; }
-      if (e.key === 'Enter') { if (document.activeElement?.closest?.('.aopt') || document.activeElement === document.body || list?.contains(document.activeElement)) { e.preventDefault(); press(cur); } return; }
-      const n = parseInt(e.key, 10);
-      if (n >= 1 && n <= opts.length) { e.preventDefault(); press(n - 1); }
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  });
+  // 只接收本卡选项上的按键。即使让路，也得拦住按钮由 Enter/空格派生的原生 click。
+  function optionKey(e) {
+    if (!e.target.closest?.('.aopt')) return;
+    const key = choiceKey(e, performance.now() - shownAt);
+    const blocked = !key || denying || busy || !available() || keyYield(e, list);
+    if (e.key === 'Enter' || e.key === ' ') e.preventDefault();
+    if (blocked) return;
+    e.preventDefault();
+    if (key === 'ArrowDown' || key === 'ArrowUp') {
+      setCur(cur + (key === 'ArrowDown' ? 1 : -1));
+      list.querySelectorAll('.aopt')[cur]?.focus();
+    } else if (key === 'Enter' || key === ' ') press(cur, true);
+    else if (+key <= opts.length) press(+key - 1, true);
+  }
 </script>
 
 {#if ask}
@@ -281,9 +329,10 @@
     </p>
   {/if}
 
-  <div class="ask-list" class:denying bind:this={list} role="listbox" aria-label={title}>
+  <div class="ask-list" class:denying bind:this={list} role="listbox" tabindex="-1" aria-label={title} onkeydown={optionKey}>
     <span class="ask-hl sq" bind:this={hl}></span>
     {#each opts as o, i (qi + ':' + i + ':' + o.key)}
+      {@const desc = optDesc(o)}
       <button
         type="button"
         class="aopt"
@@ -299,12 +348,14 @@
         onfocus={() => { if (!denying) setCur(i); }}
       >
         <kbd>{i + 1}</kbd>
-        <span class="l">{optLabel(o)}{#if o.key === 'rule' && rule}<code>{rule}</code>{/if}</span>
-        <span class="d">{optDesc(o)}</span>
+        <span class="opt-text">
+          <span class="l">{optLabel(o)}{#if o.key === 'rule' && rule}<code>{rule}</code>{/if}</span>
+          {#if desc}<span class="d" class:perm-desc={isPerm}>{desc}</span>{/if}
+        </span>
         {#if multi}<span class="mk" class:on={picked.includes(o.label)}><Icon name="check" size={16} /></span>{:else}<span class="ent">⏎</span>{/if}
       </button>
       {#if o.key === 'deny' && denying}
-        <div class="deny-box" transition:growY={{ dur: 360 }}>
+        <div class="deny-box" transition:growY={{ dur: 360 }} onintroend={(e) => revealBottom(e.currentTarget)}>
           <div class="sq">
             <input bind:value={denyText} placeholder={t('告知 Codex 应如何处理（Enter 发送 · Esc 返回）')} onkeydown={denyKey} aria-label={t('拒绝原因')} />
             <button type="button" class="tbtn pri" disabled={busy} onclick={sendDeny}>{denyText.trim() ? t('拒绝并发送') : t('拒绝')}</button>
@@ -332,10 +383,11 @@
     </div>
   {/if}
 
-  {#if err}<p class="ask-err sel-text" role="alert"><Icon name="warn" size={14} />{err}</p>{/if}
+  {#if err}<p class="ask-err sel-text" role="alert" use:revealBottom><Icon name="warn" size={14} />{err}</p>{/if}
 {/if}
 
 <style>
+  .ask-ttl span { overflow-wrap: anywhere; }
   .gap { height: 12px; }
   .ask-cmd .c { max-height: min(240px, 32vh); overflow-y: auto; }
   .ask-hd .tbtn { flex: none; color: var(--fg2); font-weight: 400; }

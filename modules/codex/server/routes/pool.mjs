@@ -3,7 +3,7 @@
 import * as accounts from '../pool/accounts.mjs';
 import { poolSnapshot } from '../pool/index.mjs';
 import { startDeviceLogin, cancelLogin, loginStatus, addApiKeyAccount, deleteAccount } from '../pool/login.mjs';
-import { ensureHost, dropHost, hostOf } from '../pool/hosts.mjs';
+import { busy, ensureHost, dropHost, hostOf } from '../pool/hosts.mjs';
 import { clearCooldown } from '../pool/limits.mjs';
 import { listResetCards, useResetCard } from '../pool/reset-cards.mjs';
 import { codexCtxOf, adminCtxOf, readJsonBody, replyJson, replyError } from './common.mjs';
@@ -109,7 +109,7 @@ export function registerCodexPoolRoutes(router, { identify }) {
     const id = String(body.id || '');
     if (!accounts.getAccount(id)) { replyJson(res, 404, { error: '账号不存在' }); return; }
     const server = hostOf(id);
-    if (server && (server.turns.size || server.holds?.size || server.serverRequests.size)) { replyJson(res, 409, { error: '该账号仍有任务在运行' }); return; }
+    if (busy(server)) { replyJson(res, 409, { error: '该账号仍有任务在运行' }); return; }
     try {
       if (server) { await server.stop({ graceful: true }); server.resetBackoff(); }
       clearCooldown(id);

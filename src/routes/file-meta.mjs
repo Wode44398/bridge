@@ -12,36 +12,25 @@ import path from 'node:path';
 import { mkdir, readdir, realpath, rename, stat, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { requireReadCtx } from '../runtime/identity.mjs';
-import { boxed, imageSource, memberExecFile } from '../runtime/member-box.mjs';
+import { imageSource } from '../runtime/member-box.mjs';
 import { DATA_ROOT } from '../runtime/paths.mjs';
 import { imageMetadata, maybeTransient } from '../runtime/image-pool.mjs';
 import { safeJoin, withinRoot } from '../runtime/http-file.mjs';
 import { bad, hiddenInList, okJson, scopeCtx } from './file-core.mjs';
+import { BusyError, mediaGate, responseSignal, sharedMediaJob } from './file-media/jobs.mjs';
+import { probeMedia } from './file-media/tools.mjs';
 
 const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg', 'tif', 'tiff', 'avif', 'heic', 'heif']);
 const VIDEO_EXT = new Set(['mp4', 'webm', 'mov', 'm4v', 'mkv', 'avi', '3gp', 'ts', 'flv', 'wmv', 'mpg', 'mpeg']);
 const AUDIO_EXT = new Set(['mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'flac', 'wma', 'amr']);
 const MAX_ENTRIES = 1500;
 const BUDGET_MS = 350;
-const PROBE_TIMEOUT = 15_000;
 const CACHE_FILE = path.join(DATA_ROOT, 'thumb-cache', 'meta-v1.json');
 const CACHE_CAP = 30_000;
 
-function gate(limit) {
-  let active = 0;
-  const queue = [];
-  return async (fn) => {
-    if (active >= limit) await new Promise((resolve) => queue.push(resolve));
-    active++;
-    try { return await fn(); }
-    finally {
-      active--;
-      queue.shift()?.();
-    }
-  };
-}
-const probeGate = gate(2);   // ffprobe：每个几十毫秒，但一个视频文件夹能有上百个
-const headGate = gate(6);    // sharp 读图片头 / readdir 数子项
+// 目录可以一次有上千项，只让前两项进入与播放器共用的探测队列。
+const probeGate = mediaGate(2);
+const headGate = mediaGate(6);    // sharp 读图片头 / readdir 数子项
 
 // —— 缓存：Map 保持插入顺序，超上限从最旧的删；落盘防抖 + 异步写（满 3 万条时 JSON 有好几 MB，
 //     同步写会把事件循环卡几十毫秒）；上一次还没写完就不叠第二次，写完再补一次 ——
@@ -90,18 +79,6 @@ function remember(key, value, persist = true) {
   if (persist) scheduleSave();
 }
 
-function probe(file) {
-  return new Promise((resolve) => {
-    memberExecFile(file, 'ffprobe', [
-      '-v', 'error', '-select_streams', 'v:0',
-      '-show_entries', 'stream=width,height:stream_side_data=rotation:stream_tags=rotate:format=duration',
-      '-of', 'json', file,
-    ], { timeout: PROBE_TIMEOUT, windowsHide: true, maxBuffer: 1 << 20 }, (error, stdout) => {
-      if (error) { resolve(null); return; }
-      try { resolve(JSON.parse(stdout)); } catch { resolve(null); }
-    });
-  });
-}
 
 const round1 = (n) => Math.round(n * 10) / 10;
 
@@ -117,13 +94,12 @@ async function imageMeta(file) {
   }
 }
 
-async function mediaMeta(file, video) {
-  const out = await probe(file);
-  if (!out) return {};
+async function mediaMeta(file, stat, video, signal) {
+  const out = await probeMedia(file, stat, signal);
   const meta = {};
   const dur = Number(out.format?.duration);
   if (Number.isFinite(dur) && dur > 0) meta.dur = round1(dur);
-  const s = video ? out.streams?.[0] : null;
+  const s = video ? out.streams?.find((stream) => stream.codec_type === 'video') : null;
   if (s?.width && s?.height) {
     const rot = Number(s.side_data_list?.find((d) => d && 'rotation' in d)?.rotation ?? s.tags?.rotate ?? 0);
     const swap = Math.abs(rot) % 180 === 90;
@@ -156,19 +132,14 @@ function miss(key) {
 }
 const isMissed = (key) => missed.get(key) > Date.now();
 
-const jobs = new Map();
-function compute(key, fn, gateFn, persist) {
-  const hit = loadCache().get(key);
-  if (hit || isMissed(key)) return null;
-  let job = jobs.get(key);
-  if (!job) {
-    job = gateFn(fn)
-      .then((value) => { remember(key, value || {}, persist); })
-      .catch(() => { miss(key); })
-      .finally(() => jobs.delete(key));
-    jobs.set(key, job);
-  }
-  return job;
+function compute(key, fn, gate, persist, signal) {
+  if (loadCache().has(key) || isMissed(key)) return null;
+  return sharedMediaJob('list:' + key, (jobSignal) => gate(async () => {
+    const value = await fn(jobSignal);
+    remember(key, value || {}, persist);
+  }, jobSignal), signal).catch((error) => {
+    if (error?.name !== 'AbortError' && !(error instanceof BusyError)) miss(key);
+  });
 }
 
 export async function handleFilesMeta(req, res, url, identify) {
@@ -206,6 +177,8 @@ export async function handleFilesMeta(req, res, url, identify) {
       if (p.link && !(await inScope(abs))) return null;
       return stat(abs).catch(() => null);
     }));
+    const signal = responseSignal(res);
+    if (signal.aborted) return;
     const keys = [];
     const waits = [];
     picked.forEach((p, index) => {
@@ -227,7 +200,7 @@ export async function handleFilesMeta(req, res, url, identify) {
         ? compute(key, () => dirCount(ctx, abs, childRel), headGate, false)
         : kind === 'image'
           ? compute(key, () => imageMeta(abs), headGate, true)
-          : compute(key, () => mediaMeta(abs, kind === 'video'), probeGate, true);
+          : compute(key, (s) => mediaMeta(abs, st, kind === 'video', s), probeGate, true, signal);
       if (job) waits.push(job);
     });
     if (waits.length) {
@@ -238,6 +211,7 @@ export async function handleFilesMeta(req, res, url, identify) {
       ]);
       clearTimeout(timer);
     }
+    if (signal.aborted) return;
     const c = loadCache();
     const items = {};
     let pending = 0;

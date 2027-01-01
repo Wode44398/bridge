@@ -8,7 +8,8 @@ import { hostStatus } from '../pool/hosts.mjs';
 import { locateCodex, BUNDLED_CODEX_DIR } from '../runtime/binary.mjs';
 import { policyDefaults, APPROVAL_POLICIES, SANDBOXES } from '../approvals/index.mjs';
 import { effectiveSettings, cleanApproval, cleanBehavior, behaviorSettings, BEHAVIOR_CHOICES, INSTRUCTIONS_MAX } from '../settings.mjs';
-import { codexCtxOf, adminCtxOf, readJsonBody, replyJson } from './common.mjs';
+import { codexCtxOf, adminCtxOf, readJsonBody, replyJson, replyError } from './common.mjs';
+import { reliabilitySettings, saveReliability } from '../reliability.mjs';
 
 const under = (file, dir) => {
   if (!file || !dir) return false;
@@ -40,7 +41,7 @@ function cliInfo() {
 
 function adminView(ctx) {
   return {
-    effective: effectiveSettings(ctx),
+    effective: { ...effectiveSettings(ctx), reliability: reliabilitySettings(ctx) },
     settings: { ...accounts.poolSettings(), behavior: behaviorSettings() },
     choices: {
       approvals: APPROVAL_POLICIES, sandboxes: SANDBOXES, member: policyDefaults({ kind: 'user' }),
@@ -61,8 +62,21 @@ export function registerCodexSettingsRoutes(router, { identify }) {
 
   router.on('GET', '/api/codex/settings', (req, res) => {
     const ctx = codexCtx(req, res); if (!ctx) return;
-    if (ctx.kind !== 'admin') { replyJson(res, 200, { effective: effectiveSettings(ctx) }); return; }
+    if (ctx.kind !== 'admin') { replyJson(res, 200, { effective: { ...effectiveSettings(ctx), reliability: reliabilitySettings(ctx) } }); return; }
     replyJson(res, 200, adminView(ctx));
+  });
+
+  router.on('POST', '/api/codex/reliability', async (req, res) => {
+    const ctx = codexCtx(req, res); if (!ctx) return;
+    const body = await readJsonBody(req, res);
+    if (res.writableEnded) return;
+    try {
+      const { refreshRecoverySettings } = await import('../recovery.mjs');
+      const reliability = saveReliability(ctx, body);
+      await refreshRecoverySettings(ctx);
+      replyJson(res, 200, ctx.kind === 'admin' ? { ok: true, ...adminView(ctx) } :
+        { ok: true, effective: { ...effectiveSettings(ctx), reliability } });
+    } catch (e) { replyError(res, e, 500); }
   });
 
   router.on('POST', '/api/codex/settings', async (req, res) => {

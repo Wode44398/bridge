@@ -360,6 +360,7 @@ export function registerClaudeDockRoutes(router, { identify }) {
     try {
       const svc = await import('../runtime/claude-term.mjs');
       await svc.readyTerm(g.ref);
+      if (res.destroyed) return;
       const t = svc.ensureTerm(g.ref, url.searchParams.get('cols'), url.searchParams.get('rows'));
       term = { svc, t };
     } catch (e) { return fail(res, e); }
@@ -415,6 +416,7 @@ export function registerClaudeDockRoutes(router, { identify }) {
     const g = dockCtx(req, res, url.searchParams.get('ws'), { session: url.searchParams.get('session'), shell: true });
     if (!g) return;
     const { existingBrowser, touchBrowser, browserIsolated } = await import('../runtime/claude-browser.mjs');
+    if (res.destroyed) return;
     const b = existingBrowser(g.bref);
     if (!b) return json(res, 409, { alive: false });
     writeSseHeaders(res);
@@ -472,7 +474,10 @@ export function registerClaudeDockRoutes(router, { identify }) {
     // 以轻量心跳证明面板仍在看，避免用户直接在 WebContentsView 浏览时被误回收。
     const nativeKeepalive = nativeView ? setInterval(() => touchBrowser(g.bref), 30_000) : null;
     nativeKeepalive?.unref?.();
-    req.on('close', () => {
+    let viewerClosed = false;
+    const closeViewer = () => {
+      if (viewerClosed) return;
+      viewerClosed = true;
       clearInterval(hb);
       if (sid) castFlows.delete(sid);
       if (nativeKeepalive) clearInterval(nativeKeepalive);
@@ -482,7 +487,12 @@ export function registerClaudeDockRoutes(router, { identify }) {
       offViewer();
       offCast?.();
       touchBrowser(g.bref);
-    });
+    };
+    if (res.destroyed) closeViewer();
+    else {
+      req.once('close', closeViewer);
+      res.once('close', closeViewer);
+    }
   });
 
   // 当前画面的一张静态图（JPEG）。桌面壳原生模式下面板弹菜单时用：原生视图恒在 DOM 之上会盖住

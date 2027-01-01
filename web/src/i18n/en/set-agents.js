@@ -72,6 +72,8 @@ export default {
   '批准策略与沙盒设置仅用于管理员的新对话，其余各项对所有人生效。': 'Approval policy and sandbox apply only to admins’ new chats. Everything else applies to everyone.',
   '开启后，Codex 提问时暂停，收到回答后继续。': 'When on, Codex pauses after asking a question and resumes once you answer.',
   '开启后，Codex 会自动继续未完成的目标并持续消耗额度。': 'When on, Codex keeps working toward unfinished goals and keeps using your quota.',
+  '子智能体并发上限': 'Concurrent subagent limit',
+  '每个会话可同时运行 1 至 64 个内置子智能体，不含主智能体。留空跟随 Codex。更改从下一轮生效，有后台任务时延至空闲后生效。': 'Set a limit of 1 to 64 built-in subagents per session, excluding the main agent. Leave blank to use the Codex default. Changes apply on the next turn or once background tasks finish.',
   '清空自定义指令？': 'Clear custom instructions?',
   '已生成的记忆': 'Saved memories',
   '此服务器上的 Codex 账号共用同一份记忆，Codex 桌面端也使用它。': 'All Codex accounts on this server share these memories, including the Codex desktop app.',

@@ -79,7 +79,7 @@ export function registerExtensionRoutes(router, { identify }) {
     if (!gate(req, res)) return;
     try {
       const type = url.searchParams.get('type') || 'skill';
-      const name = decodeURIComponent(url.searchParams.get('name') || 'upload.zip');
+      const name = url.searchParams.get('name') || 'upload.zip';
       const replaceId = url.searchParams.get('replace') || undefined;
       const pkg = url.searchParams.get('pkg') || undefined;
       const scope = url.searchParams.get('scope') || undefined;

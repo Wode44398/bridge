@@ -38,6 +38,8 @@
    "value": {
     "w": 1280,
     "h": 900,
+    "sx": 0,
+    "sy": 0,
     "dpr": 1,
     "touch": 0,
     "coarse": false,
@@ -87,7 +89,7 @@
    "label": "refInfo-1",
    "ok": true,
    "value": {
-    "backendId": 13,
+    "backendId": 5,
     "role": "button",
     "name": "Menu"
    }
@@ -265,6 +267,8 @@
     "measured": {
      "w": 390,
      "h": 844,
+     "sx": 0,
+     "sy": 0,
      "dpr": 1,
      "touch": 5,
      "coarse": true,
@@ -286,6 +290,8 @@
    "value": {
     "w": 390,
     "h": 844,
+    "sx": 0,
+    "sy": 0,
     "dpr": 1,
     "touch": 5,
     "coarse": true,
@@ -313,6 +319,8 @@
     "measured": {
      "w": 1280,
      "h": 800,
+     "sx": 0,
+     "sy": 0,
      "dpr": 1,
      "touch": 0,
      "coarse": false,

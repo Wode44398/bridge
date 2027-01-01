@@ -13,11 +13,12 @@ import { accessTokenFor } from './tokens.mjs';
 import { chatToResponses, cacheKey, safeCacheKey, developerMessage } from './chat-in.mjs';
 import { ChatFromResponses, isContentEvent, isTerminalEvent, failureOf } from './chat-out.mjs';
 import { rememberReasoning, recallReasoning } from './reasoning-cache.mjs';
-import { EP, USAGE_URL, UNSUPPORTED_FIELDS, UNSUPPORTED_TOOLS } from './const.mjs';
+import { EP, USAGE_URL, UNSUPPORTED_FIELDS, UNSUPPORTED_TOOLS, REASONING_START } from './const.mjs';
+import { KEEPALIVE_LONG_IDLE, fetchReconnect } from '../../upstream-conn.mjs';
 import { planRoute } from './capabilities.mjs';
 
 const MIN = 60_000;
-const DIRECT = new Agent({ connect: { timeout: 30_000 } });
+const DIRECT = new Agent({ ...KEEPALIVE_LONG_IDLE, connect: { timeout: 30_000 } });
 const errJson = (status, message, code = 'invalid_request_error', type = 'invalid_request_error') => ({ status, json: { error: { message, type, code } } });
 
 const LIMIT_MSG = `ChatGPT 套餐额度用完了（可能是套餐本身的额度、Plus 的 5 小时窗口，或你给这个应用设的上限）。到 ChatGPT 设置 › 用量 查看：${USAGE_URL}`;
@@ -70,7 +71,7 @@ function post(service, token, body, signal) {
   // 订阅通道只认 session_id 请求头当缓存键（请求体里的 prompt_cache_key 不认，不带头就每次随机一个键、永远不命中），
   // 值就用请求体里那个键：两边一致，response.prompt_cache_key 回显的也是它。缓存的另一半条件见 chat-in.mjs 文件头
   const key = safeCacheKey(body.prompt_cache_key);
-  return fetch(`${EP.plan}/responses`, {
+  return fetchReconnect(`${EP.plan}/responses`, {
     method: 'POST',
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'text/event-stream', ...(key ? { session_id: key } : {}) },
     body: JSON.stringify(body), signal: sig,
@@ -82,27 +83,29 @@ const parseEv = ({ data }) => {
   if (!data || data === '[DONE]') return null;
   try { const j = JSON.parse(data); return j && typeof j === 'object' && typeof j.type === 'string' ? j : null; } catch { return null; }
 };
+async function* planEvents(res, signal) {
+  let finished = false;
+  for await (const raw of readSse(res.body, signal, { drainOnReturn: () => finished })) {
+    const ev = parseEv(raw);
+    if (!ev) continue;
+    finished = ev.type === 'response.completed' || ev.type === 'response.incomplete';
+    yield ev;
+  }
+}
 /** 读到第一条有内容（或结束）的事件为止 → { iter, head: 已读的事件, first }。 */
 async function peek(res, signal) {
-  const iter = readSse(res.body, signal)[Symbol.asyncIterator]();
+  const iter = planEvents(res, signal);
   const head = [];
   for (;;) {
-    const { value, done } = await iter.next();
+    const { value: ev, done } = await iter.next();
     if (done) return { iter, head, first: null };
-    const ev = parseEv(value);
-    if (!ev) continue;
     head.push(ev);
     if (isContentEvent(ev) || isTerminalEvent(ev)) return { iter, head, first: ev };
   }
 }
 async function* events(p) {
-  for (const ev of p.head) yield ev;
-  for (;;) {
-    const { value, done } = await p.iter.next();
-    if (done) return;
-    const ev = parseEv(value);
-    if (ev) yield ev;
-  }
+  yield* p.head;
+  yield* p.iter;
 }
 
 // 被拒的请求体能不能改一下再发一次（同一个账号）：回放的加密推理不认（换过账号 / 过期）→ 不回放；
@@ -199,7 +202,7 @@ const coolOnFail = (service, line) => (fe) => {
 
 // —— Chat Completions ——————————————————————————————————————————
 
-async function chatCompletions(service, body, signal) {
+async function chatCompletions(service, body, signal, headers) {
   let chat;
   try { chat = JSON.parse(Buffer.from(body || []).toString('utf8') || '{}'); } catch { return errJson(400, '请求体不是 JSON'); }
   if (!chat || typeof chat !== 'object' || !Array.isArray(chat.messages)) return errJson(400, '请求里没有 messages');
@@ -235,7 +238,16 @@ async function chatCompletions(service, body, signal) {
     async start(ctrl) {
       const write = (o) => ctrl.enqueue(enc.encode(`data: ${JSON.stringify(o)}\n\n`));
       try {
-        for await (const ev of events(r.p)) { for (const c of tr.push(ev)) write(c); if (tr.done) break; }
+        // 按原顺序回放 peek 的事件：空的 message 条目不算输出，已经出字或调用工具则不能再补开头的思考块。
+        let notify = headers?.['x-bridge-agent'] === 'claude';
+        for await (const ev of events(r.p)) {
+          if (notify && !tr.started && ev.type === 'response.output_item.added' && ev.item?.type === 'reasoning') {
+            ctrl.enqueue(enc.encode(`${REASONING_START}\n\n`));
+            notify = false;
+          }
+          for (const c of tr.push(ev)) write(c);
+          if (tr.done) break;
+        }
         if (!tr.done) for (const c of tr.cut()) write(c);
       } catch (e) {
         if (!tr.done) write({ error: { message: `ChatGPT 的回复流断了：${String(e?.message || e).slice(0, 160)}`, type: 'upstream_error', code: 'server_error' } });
@@ -334,7 +346,7 @@ export async function handleChatgpt({ service, proto, rest, method, headers, bod
       const data = (service.models || []).filter((m) => m.kind === 'text').map((m) => ({ id: m.id, object: 'model', owned_by: 'chatgpt' }));
       return { status: 200, json: { object: 'list', data } };
     }
-    if (method === 'POST' && path === '/chat/completions') return chatCompletions(service, body, signal);
+    if (method === 'POST' && path === '/chat/completions') return chatCompletions(service, body, signal, headers);
     return errJson(404, `ChatGPT 订阅服务不支持 ${method} ${path}`, 'not_found');
   }
   if (proto === 'responses') {

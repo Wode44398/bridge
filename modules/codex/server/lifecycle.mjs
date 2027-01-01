@@ -12,11 +12,13 @@ import { ownerKey, parseOwnerKey } from '@bridge/core/runtime/principal.mjs';
 import { listUsers } from '@bridge/core/users.mjs';
 import { codexGenKey, stopGen } from './agents/codex/gen.mjs';
 import { forgetOwnersOf } from './agents/codex/adopt.mjs';
+import { forgetRecoveries } from './recovery/state.mjs';
 import { LOST, endMember } from './member/accounts.mjs';
 import { keepOf } from './member/launch.mjs';
 import { threadsOwnedBy, forgetThread } from './ownership.mjs';
 import { hostOf } from './pool/hosts.mjs';
-import { LOCAL_ID, getAccount } from './pool/accounts.mjs';
+import { LOCAL_ID, getAccount, onRegistryChange } from './pool/accounts.mjs';
+import { revokeChildAccess } from './subagents/requests.mjs';
 import { isChatgpt } from './pool/lend.mjs';
 import { HUB_ID, hubServer } from './hub/provider.mjs';
 
@@ -37,7 +39,9 @@ async function clearThread(server, threadId) {
 // 先清排队与目标、再停在跑的轮：反过来的话，停下的那一刻 Codex 可能已经接着跑下一条排队消息了
 export async function endCodexForAccount({ key = '', reason = '' } = {}) {
   if (!key || key === 'admin') return { aborted: 0, cleared: 0 };
+  const children = revokeChildAccess(key);
   forgetOwnersOf(key);
+  forgetRecoveries(key);
   let cleared = 0;
   const member = parseOwnerKey(key)?.id || '';
   if (!boxed(member)) for (const t of threadsOwnedBy(key)) {
@@ -47,7 +51,7 @@ export async function endCodexForAccount({ key = '', reason = '' } = {}) {
   }
   let aborted = 0;
   for (const g of getLiveGens(codexGenKey(key))) { try { g.abort.abort(); aborted++; } catch {} }
-  await endMember(member);
+  await Promise.all([endMember(member), children]);
   // 账号删了：他的归属记录也清掉（会话文件随他的工作空间去留，由账号删除那边管）
   if (reason === 'deleted') for (const t of threadsOwnedBy(key)) forgetThread(t.id);
   return { aborted, cleared };
@@ -55,6 +59,7 @@ export async function endCodexForAccount({ key = '', reason = '' } = {}) {
 
 // 服主不再向成员提供 ChatGPT 订阅：没进沙箱的成员和主机共用进程，正跑着的那一轮停下、排着的清掉（进沙箱的见 member/accounts.mjs）
 export async function stopLendingChatgpt() {
+  const children = revokeChildAccess();
   for (const { id, service } of listUsers()) {
     if (service || boxed(id)) continue;
     const key = ownerKey('user', id), lent = (accountId) => isChatgpt(getAccount(accountId || LOCAL_ID));
@@ -63,6 +68,7 @@ export async function stopLendingChatgpt() {
     for (const t of mine) await clearThread(hostOf(t.accountId || LOCAL_ID), t.id);
     for (const g of getLiveGens(codexGenKey(key))) if (lent(g.accountId)) stopGen(g, LOST.hostChatgpt);
   }
+  await children;
 }
 
 let wired = false;
@@ -73,6 +79,9 @@ export function wireAccountLifecycle() {
   // 赶在核心收掉他的内存盘目录之前：官方程序刚续过期的登录只在那里
   accountEvents.prependListener('ended', (e) => keepOf(parseOwnerKey(e?.key)?.id));
   accountEvents.on('ended', run);
+  onRegistryChange((why) => {
+    if (['update', 'upsert', 'remove', 'info'].includes(why)) revokeChildAccess().catch((e) => console.error('[codex] 收回子线程访问权限失败：', e?.message || e));
+  });
   // 降成普通档：开着沙箱的服务器上普通档也可以有 Codex，还给他用的就不收
   for (const ev of ['downgraded', 'narrowed']) accountEvents.on(ev, (e) => { const who = userIdentity(parseOwnerKey(e?.key)?.id); if (!who || !contextFor(who).allowCodex) run(e); });
   onPolicyChange((now, was) => { if (was.member.hostChatgpt && !now.member.hostChatgpt) stopLendingChatgpt().catch((err) => console.error('[codex] 停止向成员提供 ChatGPT 订阅时出错：', err?.message || err)); });

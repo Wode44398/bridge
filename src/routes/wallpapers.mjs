@@ -127,7 +127,7 @@ function receiveRaw(req, res, dest, onDone) {
 function handleUpload(req, res, url, identify) {
   const ctx = requireCtx(identify, req, res); if (!ctx) return;
   const dir = wpDir(ctx);
-  const orig = decodeURIComponent(url.searchParams.get('name') || 'image.jpg');
+  const orig = url.searchParams.get('name') || 'image.jpg';
   const ext = extOf(orig);
   const sys = url.searchParams.get('sys') === 'dark' ? 'dark' : 'light';
   const id = 'up-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -153,7 +153,7 @@ function handleDepth(req, res, url, identify) {
   try { it = readManifest(dir).items.find((x) => x.id === id); }
   catch { req.resume(); return bad(res, 500, 'manifest read error'); }
   if (!it) { req.resume(); return bad(res, 404, 'no such wallpaper'); }
-  const depthExt = extOf(decodeURIComponent(url.searchParams.get('name') || 'depth.png'));
+  const depthExt = extOf(url.searchParams.get('name') || 'depth.png');
   const tmp = path.join(dir, `${id}.depth-${crypto.randomBytes(4).toString('hex')}.tmp`);
   receiveRaw(req, res, tmp, async (cleanupDest) => {
     try {

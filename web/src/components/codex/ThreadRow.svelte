@@ -23,7 +23,7 @@
   import { queueTitleFlight } from '../../lib/codex/chrome/flight.js';
   import {
     CX_THREAD_REF, CX_SIDE_DT, CHAT_GHOST_IC, cxSideDrag, beginCxMouseDrag, endCxMouseDrag,
-    canQuoteRef, quoteRef, refOfPayload, mouseRefOver, mouseRefDrop, endAnyMouseDrag, cxDragGhost,
+    canQuoteRef, quoteIntoThread, refOfPayload, mouseRefOver, mouseRefDrop, endAnyMouseDrag, cxDragGhost,
   } from '../../lib/codex/chrome/sideDnd.svelte.js';
   import { setSessionDT, endSessionDT } from '../../lib/sessionRef.svelte.js';
   import { drag, beginDrag, makeHold, dropZone, dropToast } from '../../lib/dragdrop.svelte.js';
@@ -46,7 +46,8 @@
   // 转来的消息开的线程、标题还是那条消息的开头（转发前缀 + 信封）时只显示正文
   const title = $derived(relayTitle(tr(session.title || '')) || t('新线程'));
   const parts = $derived(markParts(title, q));
-  const st = $derived(leadToken(leadOf(session.id)));
+  const lead = $derived(leadOf(session.id));
+  const st = $derived(lead !== 'ask' && codex.recoveries[session.id] && !codex.liveRuns[session.id] ? 'recover' : leadToken(lead));
   // 会话协作里谁开的这条线程：状态列空着（没在跑、没在等、没有未读）时那一格画开它的那一家的标志（Claude 用 Clawd）
   const origin = $derived(originOf('codex', session.id));
   // 标题：父会话是 Codex 线程时从列表里取（改过名也跟着），取不到或是别家时用链接里记的父会话标题
@@ -144,12 +145,7 @@
     e.stopPropagation();
     hover = false;
     endAnyMouseDrag();
-    await quoteInto(ref);
-  }
-  // 松在另一条线程上：先切过去，再引用进它的输入栏（ref 是任何一家的会话）
-  async function quoteInto(ref) {
-    if (session.id !== codex.sessionId) { codex.drawer = false; await openThread(session.id); }
-    quoteRef(ref);
+    await quoteIntoThread(session.id, ref);
   }
 
   /* ---------- 拖放：手指（长按拎起） ---------- */
@@ -181,7 +177,7 @@
     label: t('引用到「{title}」', { title }),
     effect: 'copy',
     accept: (pl) => canQuoteRef(refOfPayload(pl), session.id),
-    drop: (pl) => quoteInto(refOfPayload(pl)),
+    drop: (pl) => quoteIntoThread(session.id, refOfPayload(pl)),
   });
 
   /* ---------- 小动效 ---------- */
@@ -233,7 +229,13 @@
       aria-current={active ? 'page' : undefined} onclick={go}
       draggable={mouseDnd} ondragstart={onDragStart} ondragend={onDragEnd}
       onpointerdown={onPointerDown} onpointermove={onPointerMove} onpointerup={onPointerUp} onpointercancel={onPointerUp}>
-      <span class="th-lead" data-st={st} bind:this={leadEl}>{#if st === 'err'}<Icon name="warn" />{:else if !st && origin}<span class="th-origin" title={originLabel} role="img" aria-label={originLabel}><CollabAgentMark agent={origin.agent} size={13} dark={ui.theme !== 'light'} /></span>{/if}</span>
+      <span class="th-lead" data-st={st} bind:this={leadEl}
+        role={st === 'ask' ? 'img' : undefined} aria-label={st === 'ask' ? t('待处理') : undefined}
+        title={st === 'ask' ? t('待处理') : undefined}>
+        {#if st === 'recover'}<span role="img" aria-label={t('等待恢复中断的任务')}><Icon name="clock" /></span>
+        {:else if st === 'err'}<Icon name="warn" />
+        {:else if !st && origin}<span class="th-origin" title={originLabel} role="img" aria-label={originLabel}><CollabAgentMark agent={origin.agent} size={13} dark={ui.theme !== 'light'} /></span>{/if}
+      </span>
       <span class="th-title" bind:this={titleEl} use:fadeOverflow>{#each parts as p, i (i)}{#if p.hit}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}</span>
       <span class="th-time">{when}</span>
     </button>

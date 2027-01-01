@@ -4,6 +4,10 @@ export default {
   '正文自下一条消息起生效，追加指令与说明仅在新对话中生效。': 'The body applies from your next message. Appended and other instructions apply in new chats only.',
   '正文下条消息生效，其余限新对话': 'Body next message, rest new chats',
   '在新对话中生效': 'Applies in new chats',
+  '所有 Codex 用户共用。可在「Bridge 说明」的「基础」中按预设关闭。': 'Shared by all Codex users. Turn off for individual presets under Bridge instructions → Basics.',
+  '清空后，所有预设都将失去这份共用指令。': 'Clearing these shared instructions removes them from all presets.',
+  '仅控制当前预设，共用指令在本页底部编辑': 'Applies to this preset only. Edit shared instructions at the bottom of this page.',
+  '默认（已自定义）': 'Default (customized)',
 
   '随 {name} 更新': 'Updates with {name}',
   '未改动的部分随 {name} 更新': 'Parts you haven’t changed update with {name}',

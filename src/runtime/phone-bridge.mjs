@@ -4,18 +4,12 @@
 // phone_cmd 推到【发起本轮对话的那台手机】的活跃 SSE 流 → 手机原生层（SAF）执行 →
 // 手机 POST /api/phone-result 回传 → settle 对应 Promise → 工具拿到结果返回 Claude。
 //
-// 命令天然下发到「当前在对话的那台手机」（gen 按 caller key 分桶），所以多用户隔离
-// 自动成立：每个人的 Claude 只能操作每个人自己手机授权的文件夹。
-//
-// 这是 questions.mjs（AskUserQuestion 反向通道）的同构推广：pendingPhoneCmds 取代
-// pendingQuestions，op/args 取代 question，ownerKey 校验回传方身份一致。
-//
-// ⚠️ 手机原生侧（SAF 目录授权 + JS 桥执行 phone_cmd + POST 回传）尚未实现——等
-// 「工作空间」前端大工程做完再搭。本模块是 PC 侧的完整后端，用 mock 手机客户端可
-// 端到端验证；生产用 config.phoneFs 门控（默认关，挂载见 claude.mjs）。
+// 同一账号的其他手机、甚至同机的分屏窗口也会跟随 Codex 的轮。由发起设备先认领，
+// 只把文件参数交给拿到这条命令的窗口，避免两个窗口或断线回放重复写入。
 import { readBody } from './body.mjs';
 import { contextFor } from './identity.mjs';
 import { getCurrentGen, genEmit } from './gen.mjs';
+import { deviceIdFromReq } from './phone-control.mjs';
 import { randomBytes } from 'node:crypto';
 
 // cmdId -> { ownerKey, settle(result), fail(err) }
@@ -44,6 +38,13 @@ export function requestPhone({ genKey = 'admin', gen: genArg, op, args = {}, tim
     // 所以正常情况 gen 一定在；拿不到就是手机断了/后台被杀。
     if (!gen) { reject(new Error('手机未连接（没有活跃的对话流，无法下发文件命令）')); return; }
 
+    const direct = gen.agent === 'codex';
+    const deviceId = direct ? gen.turnOrigin?.id || 'legacy' : '';
+    // 旧 App 只有机型，同型号的手机可能不止一台。没有唯一设备号就只认本轮的发起窗口。
+    const client = direct && !deviceId.startsWith('d:') ? gen.turnOrigin?.clientId : '';
+    if (direct && !deviceId.startsWith('d:') && !client) {
+      reject(new Error('无法识别发起手机，请更新手机 App 后重试')); return;
+    }
     const cmdId = 'pf-' + randomBytes(6).toString('hex');
     let done = false;
     const signal = gen.abort && gen.abort.signal;
@@ -60,6 +61,8 @@ export function requestPhone({ genKey = 'admin', gen: genArg, op, args = {}, tim
 
     pendingPhoneCmds.set(cmdId, {
       ownerKey: genKey,
+      deviceId, client, expiresAt: Date.now() + timeoutMs,
+      command: direct ? { op, args } : null,
       settle: (result) => { if (!done) { cleanup(); resolve(result); } },
       fail: (err) => { if (!done) { cleanup(); reject(err instanceof Error ? err : new Error(String(err || '失败'))); } },
     });
@@ -68,7 +71,7 @@ export function requestPhone({ genKey = 'admin', gen: genArg, op, args = {}, tim
       signal.addEventListener('abort', onAbort, { once: true });
     }
 
-    genEmit(gen, { type: 'phone_cmd', cmdId, op, args });
+    genEmit(gen, { type: 'phone_cmd', cmdId, op, ...(direct ? { deviceId, claim: true } : { args }) });
   });
 }
 
@@ -88,6 +91,20 @@ export async function handlePhoneResult(req, res, { identify }) {
   // 纵深防御：泄漏的 cmdId 不能被另一账号拿去塞结果）。
   if (entry.ownerKey && entry.ownerKey !== contextFor(id).key) {
     res.writeHead(403, { 'Content-Type': 'text/plain' }); res.end('forbidden'); return;
+  }
+  if ((entry.deviceId && entry.deviceId !== deviceIdFromReq(req)) || (entry.client && entry.client !== body.client)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain' }); res.end('wrong device'); return;
+  }
+  if (body.claim === true) {
+    // 认领与取走参数之间不能 await。先前窗口已经认领的命令，再次收到也不能执行。
+    const command = entry.command;
+    entry.command = null;
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ command, remainingMs: Math.max(0, entry.expiresAt - Date.now()) }));
+    return;
+  }
+  if (entry.command) {
+    res.writeHead(409, { 'Content-Type': 'text/plain' }); res.end('not claimed'); return;
   }
   if (body.ok === false) entry.fail(String(body.error || '手机端执行失败'));
   else entry.settle(body.result === undefined ? null : body.result);

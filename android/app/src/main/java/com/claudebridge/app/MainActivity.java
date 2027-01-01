@@ -70,6 +70,8 @@ public class MainActivity extends Activity {
     private static final int TONE_PICK = 1014;    // 设置 › 通知 › 提示音 › 手机铃声：系统铃声选择器
     // 点会话消息通知进来、页面还没起好时先记下要打开的会话（网页 initNotices 经 takeOpenSession 取走）
     private static volatile String pendingOpenSession = null;
+    // 点更新通知进来、页面还没起好时先记下（网页 initUpdatePrompt 经 takeOpenUpdate 取走）
+    private static volatile boolean pendingOpenUpdate = false;
     // 选择器打开期间 Activity 可能被重建：上传参数放静态字段，回来时照样接得上
     private static String pendingUploadOpts;
     // 插件页宿主能力：插件页（PluginPageActivity，没有原生桥）拦下 bridge-host:// 交过来的
@@ -97,6 +99,7 @@ public class MainActivity extends Activity {
     private static final int AGENT_NOTIF_ID = 7001;   // 固定 id：agent 进度快照（更新即替换、不堆叠）
 
     private WebView web;
+    private WebBackdrop backdrop;
     // 系统启动画面（API 31+）：退场监听里接管它，等网页首帧画出（AndroidStore.bootPainted）再撤——
     // 网页首帧画的是同一枚标记、同一个位置（index.html 问 splashMarkUnit 要大小），交接时画面不变。
     private android.window.SplashScreenView splashView;
@@ -254,6 +257,7 @@ public class MainActivity extends Activity {
             nm.createNotificationChannel(ach);
         } catch (Exception ignored) {}
         MsgNotify.ensureChannel(this, true);   // 会话消息（每个会话一条）
+        UpdateNotify.ensureChannel(this);
     }
 
     /** 点会话消息通知进来：交给网页打开那个会话（页面还没起好就先记下，网页起来后经 takeOpenSession 取）。 */
@@ -269,11 +273,22 @@ public class MainActivity extends Activity {
         web.post(() -> web.evaluateJavascript(js, v -> { if ("\"1\"".equals(v)) pendingOpenSession = null; }));
     }
 
+    /** 点更新通知进来：交给网页打开更新页。只是打开一页，不安装，所以别的应用带着同名 extra 发来也无妨。 */
+    private void handleOpenUpdate(Intent it) {
+        if (it == null || !it.getBooleanExtra(UpdateNotify.EXTRA_OPEN, false)) return;
+        it.removeExtra(UpdateNotify.EXTRA_OPEN);
+        pendingOpenUpdate = true;
+        if (web == null) return;
+        String js = "(function(){try{if(window.__bridgeOpenUpdate){window.__bridgeOpenUpdate();return '1'}}catch(e){}return '0'})()";
+        web.post(() -> web.evaluateJavascript(js, v -> { if ("\"1\"".equals(v)) pendingOpenUpdate = false; }));
+    }
+
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
         handleOpenSession(intent);
+        handleOpenUpdate(intent);
         handlePluginHostIntent(intent);   // 只记下，onResume 再派发（onNewIntent 之后系统必定接着 onResume）
         // 有新的事把主界面叫起来（点通知、插件页又交来一条）：之前攒着的「回来就切回插件页」「清扫完再开插件页」作废，
         // 别一回来就被插件页盖住（清扫本身看不见，照做）
@@ -429,6 +444,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        UpdateNotify.track(getApplication());
 
         // 全进程崩溃上报：任何未捕获异常把堆栈 POST 回 PC 记日志（无 adb 也能远程定位手机端崩溃）。
         PhoneControlService.installCrashReporter(this);
@@ -455,7 +471,7 @@ public class MainActivity extends Activity {
         web.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         // WebView 默认白底：不设的话冷启动在「系统启动窗」和「页面首帧」之间会插一帧白。与 @color/bridge_boot 同值。
-        web.setBackgroundColor(0xFF0F0E0C);
+        backdrop = new WebBackdrop(web::setBackgroundColor, 0xFF0F0E0C);
         setContentView(web);
 
         WebSettings s = web.getSettings();
@@ -690,7 +706,7 @@ public class MainActivity extends Activity {
         // 内置上传器：前端 window.BridgeUpload.pick/list/cancel/retry/forget（见 web/src/lib/uploads.svelte.js）。
         web.addJavascriptInterface(new BridgeUpload(), "BridgeUpload");
         // 「扫一扫」原生相机：网页相机拿不到超广角 / 长焦（WebView 不给变焦能力），这里直接开 Camera2，见 ScanCamera
-        scanCam = new ScanCamera(this, web);
+        scanCam = new ScanCamera(this, web, backdrop);
         web.addJavascriptInterface(new BridgeScan(), "BridgeScan");
         // Antigravity 原生语音输入：直接走 AudioRecord 录 16kHz PCM WAV，规避 WebView AudioManagerAndroid 误报 NotReadableError
         voiceRec = new VoiceRecorder(this, web);
@@ -773,6 +789,7 @@ public class MainActivity extends Activity {
 
         web.loadUrl(INDEX_URL);
         handleOpenSession(getIntent());   // 冷启动就是点会话消息通知进来的：页面起来后打开那个会话
+        if (savedInstanceState == null) handleOpenUpdate(getIntent());   // 系统恢复重建时拿到的还是当初那份 intent，别再开一次
         // 栈里已经没有主界面时，插件页的 nav / pick 交接会新建一个，intent 就是那条 ACTION_PLUGIN_HOST（记录还在、只是实例被回收的，
         // 系统重建后新 intent 走 onNewIntent）。系统恢复重建（savedInstanceState 非空）拿到的是当初那份 intent，
         // removeExtra 改不到系统存的那份，这时再收一遍就是把办过的请求重放，所以跳过。
@@ -1189,7 +1206,7 @@ public class MainActivity extends Activity {
     // 接口见 nh/NativeWall.java 与 web/src/lib/nativeHome.svelte.js ——
     private com.claudebridge.app.nh.NativeWall nw;
     private com.claudebridge.app.nh.NativeWall nw() {
-        if (nw == null && web != null) nw = com.claudebridge.app.nh.NativeWall.create(this, web, 0xFF0F0E0C,
+        if (nw == null && web != null) nw = com.claudebridge.app.nh.NativeWall.create(this, web, backdrop,
                 script -> web.post(() -> web.evaluateJavascript(script, null)));
         return nw;
     }
@@ -3485,6 +3502,8 @@ public class MainActivity extends Activity {
                 startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             } catch (Exception e) { Toast.makeText(MainActivity.this, L.t(MainActivity.this, "打不开通知设置", "Couldn’t open notification settings"), Toast.LENGTH_SHORT).show(); }
         }
+        /** 点更新通知冷启动时记下的（取一次即清）。 */
+        @JavascriptInterface public boolean takeOpenUpdate() { boolean v = pendingOpenUpdate; pendingOpenUpdate = false; return v; }
         /** 点通知冷启动时记下的会话（取一次即清）。 */
         @JavascriptInterface public String takeOpenSession() { String s = pendingOpenSession; pendingOpenSession = null; return s; }
 
@@ -3662,6 +3681,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         inForeground = true;
+        UpdateNotify.clear(this);   // 回到 App 里有更新卡和更新页，通知不必留着
         PerfWatch.foreground(this, web, true);
         syncPipAuto();
         if (nw != null) nw.onResume();

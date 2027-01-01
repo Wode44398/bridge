@@ -20,7 +20,18 @@ after(() => setTimeout(() => process.exit(process.exitCode || 0), 200).unref());
 
 const who = { kind: 'admin', user: null }, KEY = contextFor(who).key;
 const routes = {};
-registerChatRoutes({ on: (m, p, fn) => { routes[m + ' ' + p] = fn; } }, { authOk: () => true, identify: () => who });
+test('Claude 续聊在选择模型之前检查编号和成员归属', async () => {
+  const member = { kind: 'user', user: 'test-member', name: 'Member', tier: 'user' };
+  for (const [sessionId, code] of [['not-a-session', 400], [randomUUID(), 404]]) {
+    const req = Object.assign(Readable.from([Buffer.from(JSON.stringify({ sessionId, message: 'test' }))]),
+      { headers: {}, method: 'POST', url: '/api/chat', member });
+    let result;
+    const res = { writeHead(c) { result = c; }, setHeader() {}, end() {} };
+    await routes['POST /api/chat'](req, res);
+    assert.equal(result, code);
+  }
+});
+registerChatRoutes({ on: (m, p, fn) => { routes[m + ' ' + p] = fn; } }, { authOk: () => true, identify: req => req.member || who });
 let sent = [];
 setQueueReplayer(async (rq) => { sent.push(rq.body.message); return { status: 200 }; });
 

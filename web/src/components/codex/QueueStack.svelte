@@ -8,6 +8,7 @@
   import Icon from './Icon.svelte';
   import { current, updateQueued, removeQueued, reorderQueue, loadQueue, deliverQueued, errText } from '../../lib/codex/store.svelte.js';
   import { dropIndex } from '../../lib/codex/composer/logic.js';
+  import { currentDraft } from '../../lib/codex/composer/drafts.svelte.js';
   import { riseIn, cardOut } from '../../lib/codex/composer/fx.js';
   import { reduced } from '../../lib/codex/motion.js';
   import { haptic } from '../../lib/codex/feedback.js';
@@ -52,6 +53,8 @@
   async function act(q, action) {
     if (!q || acting || !queue.some(x => x.id === q.id)) return;
     const owner = thread;
+    const draft = currentDraft();
+    draft.holds++;
     acting = q.id;
     const sending = action === 'steer' || action === 'interrupt';
     leaving.set(q.id, sending ? 'steer' : 'right');
@@ -59,16 +62,17 @@
       if (sending) await deliverQueued(q.id, action);
       else {
         const restored = await removeQueued(q.id, action === 'recall');
-        if (action === 'recall') {
-          if (current() === owner) onrecall?.(restored || q);
-          else owner.recalled = restored || q;
-        }
+        if (action === 'recall') onrecall?.(restored || q, draft);
       }
       haptic('tick');
     } catch (e) {
       leaving.delete(q.id);
-      if (current() === owner) onerror?.(errText(e, sending ? t('插话失败') : t('撤回失败')));
-    } finally { acting = ''; }
+      if (current() === owner && currentDraft() === draft) onerror?.(errText(e, sending ? t('插话失败') : t('撤回失败')));
+    } finally {
+      acting = '';
+      draft.holds--;
+      draft.release();
+    }
   }
   export function recallLast() { return act(queue.at(-1), 'recall'); }
   export function forceLast() { return act(queue.at(-1), 'interrupt'); }
@@ -144,7 +148,6 @@
     untrack(() => {
       editing = ''; drag = null;
       if (id) loadQueue(th);
-      if (th.recalled) { onrecall?.(th.recalled); delete th.recalled; }
     });
   });
 </script>

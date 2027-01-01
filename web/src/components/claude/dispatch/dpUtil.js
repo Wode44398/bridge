@@ -14,18 +14,21 @@ const floorNum = (v) => (typeof v === 'number' && Number.isFinite(v) ? roundFloo
 
 // —— 草稿 ——
 // 策略里能在子页改的只有四样：名字、四条判定线、四档的指定模型、备注。草稿是它们的深拷贝。
+function dispatchOptions(ov) {
+  return { ...(ov.speed ? { speed: ov.speed } : {}), ...(ov.ultra ? { ultra: true } : {}) };
+}
 export function draftOf(s) {
   const f = (s && s.floors) || {}, o = (s && s.overrides) || {};
   const floors = {}, overrides = {};
   for (const k of TIER_KEYS) {
     floors[k] = floorNum(f[k]);
     const ov = o[k];
-    overrides[k] = ov && typeof ov.model === 'string' && ov.model ? { model: ov.model, effort: typeof ov.effort === 'string' ? ov.effort : '' } : null;
+    overrides[k] = ov && typeof ov.model === 'string' && ov.model ? { ...dispatchOptions(ov), model: ov.model, effort: typeof ov.effort === 'string' ? ov.effort : '' } : null;
   }
   return { id: (s && s.id) || '', name: String((s && s.name) || ''), floors, overrides, note: String((s && s.note) || '') };
 }
 
-const sameOv = (a, b) => (!a && !b) || (!!a && !!b && a.model === b.model && (a.effort || '') === (b.effort || ''));
+const sameOv = (a, b) => (!a && !b) || (!!a && !!b && a.model === b.model && (a.speed || '') === (b.speed || '') && !!a.ultra === !!b.ultra && (a.effort || '') === (b.effort || ''));
 /** 哪几样改过：{ name, floors, overrides, note, any }。 */
 export function draftDiff(a, b) {
   const d = { name: false, floors: false, overrides: false, note: false, any: false };
@@ -48,7 +51,7 @@ export function strategyPayload(d) {
   for (const k of TIER_KEYS) {
     out.floors[k] = floorNum(d.floors[k]);
     const ov = d.overrides[k];
-    out.overrides[k] = ov && ov.model ? { model: ov.model, effort: ov.effort || '' } : null;
+    out.overrides[k] = ov && ov.model ? { ...dispatchOptions(ov), model: ov.model, effort: ov.effort || '' } : null;
   }
   return out;
 }
